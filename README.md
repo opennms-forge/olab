@@ -23,9 +23,20 @@ The wrapper `bin/olab` runs the olab image with your config, your state and the 
 Copy it onto your `PATH` from a checkout of this repository:
 
 ```sh
+mkdir -p ~/.local/bin
 install -m 0755 bin/olab ~/.local/bin/olab
+```
+
+The wrapper runs `git.no42.org/no42/olab` with the tag it was released with.
+The registry is private, so run `docker login git.no42.org` before the first released tag is pulled.
+Until a release exists, build the image from the checkout:
+
+```sh
+make image
 olab --version
 ```
+
+`make image` tags the image `git.no42.org/no42/olab:0.1.0.dev0`, the wrapper's default tag.
 
 The wrapper mounts the current directory at `/work` in the container.
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
@@ -152,6 +163,9 @@ echo 0.1.0 > .olab-version
   The libvirt provider only supports `known_hosts_verify=ignore`.
 - Passphrase-protected SSH keys do not work, because the container has no ssh-agent.
 - Nodes install the QEMU guest agent through cloud-init at first boot, so the first boot needs internet access and takes a few minutes longer.
+- The wrapper always uses `~/.config/olab` and `~/.local/share/olab`.
+  It ignores `OLAB_CONFIG` and `OLAB_STATE_DIR` set on the host.
+- `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
 - The container runs as `root`.
   On a Linux host, files olab writes to `~/.local/share/olab` belong to `root`.
 

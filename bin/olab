@@ -50,7 +50,11 @@ if [ -f "$config" ]; then
     case "$value" in
       "") continue ;;
       \~/*) path="$HOME/${value#\~/}" ;;
-      *) path=$value ;;
+      /*) path=$value ;;
+      *)
+        echo "olab: $config: $key must be an absolute path or start with ~/" >&2
+        exit 2
+        ;;
     esac
     [ -e "$path" ] || continue
     real=$(realpath "$path" 2>/dev/null || printf '%s\n' "$path")
