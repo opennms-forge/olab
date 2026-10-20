@@ -108,7 +108,15 @@ def _check_shape(data: Any) -> None:
 
 def load_spec(path: Path) -> Spec:
     path = Path(path)
-    data = yaml.safe_load(path.read_text())
+    try:
+        data = yaml.safe_load(path.read_text())
+    except OSError as e:
+        raise SpecError("", f"cannot read {path}: {e.strerror or 'I/O error'}") from None
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = getattr(e, "problem", None) or "syntax error"
+        raise SpecError("", f"not valid YAML{where}: {problem}") from None
     _check_shape(data)
 
     components: dict[str, Component] = {}
