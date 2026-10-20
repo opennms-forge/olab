@@ -3,9 +3,10 @@
 FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
 
 ARG OLAB_VERSION=0.1.0.dev0
-ARG TOFU_VERSION=1.13.1
-ARG TOFU_SHA256_AMD64=378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69
-ARG TOFU_SHA256_ARM64=9c1ef375aa1852db0b2888aa921b640c71f8140d4682aa4fec99378a64fa7dc3
+# The OpenTofu pin lives in the Makefile, which passes these as build args.
+ARG TOFU_VERSION
+ARG TOFU_SHA256_AMD64
+ARG TOFU_SHA256_ARM64
 ARG TARGETARCH
 
 # git is for ansible-galaxy git installs, openssh-client for Ansible and the SSH wait.
@@ -14,6 +15,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
+    : "${TOFU_VERSION:?pass TOFU_* build args, use make image}" "${TOFU_SHA256_AMD64:?}" "${TOFU_SHA256_ARM64:?}"; \
     case "${TARGETARCH:-amd64}" in \
       amd64) sum="$TOFU_SHA256_AMD64" ;; \
       arm64) sum="$TOFU_SHA256_ARM64" ;; \

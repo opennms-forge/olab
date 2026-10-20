@@ -26,6 +26,7 @@ jobs:
             printf '%s\n' "$DENYLIST" > "$f"
             echo "OLAB_DENYLIST=$f" >> "$GITHUB_ENV"
           fi
+      - run: make tofu
       - run: make check
 
   image:
