@@ -106,6 +106,10 @@ On KVM it is an isolated libvirt network.
 The next hop is the `via` instance's address on the first internal network both components share.
 It is an error if they share none.
 An `nl6` instance routes `nl6_sim_network`, `10.42.0.0/16` unless its `vars` change it.
+The `labmonkeys.nl6` role installs the native package and has no `nl6_sim_network` variable.
+The name is an olab-side knob only.
+Setting it in the nl6 component's `vars` changes Core's route and the `sim_network` in the endpoints file, not nl6 itself.
+The devices you create (`start_ip`) must fall inside that network.
 Other kinds have no routed network, so a route via them needs `to`.
 
 ## External hosts

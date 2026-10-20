@@ -92,6 +92,8 @@ olab endpoints first-lab --format yaml
 
 The endpoints file lists every host with its management address, its internal network addresses and its ports.
 The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -J root@pve.example.net olab@192.0.2.101`.
+`jump_host` must be the Proxmox node named in `node`.
+The template is built where `prepare` connects, and clones use local storage.
 olab also keeps the file at `~/.local/share/olab/deployments/first-lab/endpoints.json`.
 
 ## Tear it down

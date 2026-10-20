@@ -10,7 +10,7 @@ providers:
     jump_host: root@pve.example.net
     storage: local-lvm
     snippets_datastore: local
-    template_vm_id: 9100                  # written by `olab prepare`
+    template_vm_id: 9100                  # printed by `olab prepare`; set it here
     vm_id_range: "7000-7999"
     mgmt: {bridge: vmbr0, vlan: null, cidr: 192.0.2.0/24, gateway: 192.0.2.1, dns: [192.0.2.1], range: "192.0.2.100-192.0.2.199"}
     internal: {bridge: vmbr1, vlan_range: "3000-3099"}

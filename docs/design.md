@@ -99,7 +99,7 @@ These three hooks are part of the olab interface, together with the endpoints fi
 ### Reaching the VMs
 
 The hypervisor host is the SSH jump host.
-It is named in the user's config (for example `root@pve.example.net`), and olab reaches every VM through it with `ProxyJump`.
+It is named in the user's config (for example `root@pve.example.net`), and olab reaches every VM through it with an explicit `ProxyCommand` (`ssh -W %h:%p`) in the SSH arguments.
 This works the same on Proxmox and KVM and needs no bastion VM in the spec.
 The first lab therefore needs no monitoring host to be reachable.
 
@@ -119,7 +119,9 @@ For the first lab that means:
 
 - Core connects to PostgreSQL 18.
 - Core has a route into nl6's simulated device range through the sim network, so nl6 devices answer SNMP from Core.
-- nl6 runs with what it needs: host networking, the privileges for TUN and sysctl, `rp_filter` set, the sim NIC configured.
+- nl6 is installed from its native package by the `labmonkeys.nl6` role.
+- The VM needs a `FORWARD` policy of `ACCEPT`, so olab leaves it that way.
+- The `nl6_sim_network` name is an olab-side knob for Core's route and the endpoints file. The role does not read it.
 
 ### Endpoints
 
