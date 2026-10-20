@@ -4,10 +4,12 @@ PYTHON ?= python3
 VENV   := build/venv
 BIN    := $(VENV)/bin
 STAMP  := $(VENV)/.stamp
-IMAGE  ?= olab:dev
+VERSION    ?= $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
+IMAGE_REPO := git.no42.org/no42/olab
+IMAGE      := $(IMAGE_REPO):$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help venv check lint test check-identifiers image collections
+.PHONY: help venv check lint test check-identifiers image image-smoke collections
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -42,5 +44,11 @@ test: $(STAMP) ## pytest, then tofu test per provider root (when present)
 check-identifiers: $(STAMP) ## Fail on lab identifiers in tracked files
 	$(BIN)/python scripts/check-identifiers.py
 
-image: ## Build the container image (Dockerfile arrives in a later task)
-	@if [ -f Dockerfile ]; then docker build -t $(IMAGE) .; else echo "image: no Dockerfile yet"; fi
+image: ## Build the container image, tagged with the olab version
+	docker build --build-arg OLAB_VERSION=$(VERSION) -t $(IMAGE) .
+
+image-smoke: image ## Build the image and check olab, tofu, collections and the catalog inside it
+	docker run --rm $(IMAGE) --version | grep -Fx "olab $(VERSION)"
+	docker run --rm --entrypoint tofu $(IMAGE) version
+	docker run --rm --entrypoint sh $(IMAGE) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
+	docker run --rm $(IMAGE) validate -f /opt/olab/catalog/first-lab.yml

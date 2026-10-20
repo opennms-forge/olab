@@ -1,0 +1,76 @@
+#!/bin/sh
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Run olab from its container image.
+#
+# Paths: the container runs with the host's HOME, and the config and state
+# directories are mounted at their host paths. A key path such as
+# ~/.ssh/id_ed25519 in the config therefore names the same absolute path
+# inside and outside the container, so olab, OpenTofu and Ansible all see
+# one path per key. The current directory is mounted at /work.
+#
+# Image tag, first match wins: $OLAB_VERSION, a .olab-version file in the
+# current directory, the default below.
+set -eu
+
+IMAGE_REPO=git.no42.org/no42/olab
+DEFAULT_VERSION=0.1.0.dev0
+
+config_dir="$HOME/.config/olab"
+state_dir="$HOME/.local/share/olab"
+config="$config_dir/config.yml"
+
+version=${OLAB_VERSION:-}
+if [ -z "$version" ] && [ -f .olab-version ]; then
+  version=$(sed -n '1s/[[:space:]]//gp' .olab-version)
+fi
+version=${version:-$DEFAULT_VERSION}
+
+mkdir -p "$config_dir" "$state_dir"
+
+# The olab arguments stay in "$@". Docker options are prepended in front of
+# the image name, so paths with spaces survive without word splitting.
+set -- "$IMAGE_REPO:$version" "$@"
+set -- -v "$PWD:/work" -w /work "$@"
+set -- -v "$config_dir:$config_dir:ro" -v "$state_dir:$state_dir" "$@"
+set -- -e "HOME=$HOME" "$@"
+
+# Print the value of a top-level key, without quotes or a trailing comment.
+top_value() {
+  sed -n "s/^$1:[[:space:]]*//p" "$config" | sed -e 's/[[:space:]]#.*$//' \
+    -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" | head -n 1
+}
+
+# olab expands ~ and resolves symlinks before handing a key path to OpenTofu.
+# Mount the key at the expanded path, and at the resolved path when it differs.
+if [ -f "$config" ]; then
+  for key in ssh_private_key ssh_public_key; do
+    value=$(top_value "$key")
+    case "$value" in
+      "") continue ;;
+      \~/*) path="$HOME/${value#\~/}" ;;
+      *) path=$value ;;
+    esac
+    [ -e "$path" ] || continue
+    real=$(realpath "$path" 2>/dev/null || printf '%s\n' "$path")
+    set -- -v "$real:$path:ro" "$@"
+    if [ "$real" != "$path" ]; then
+      set -- -v "$real:$real:ro" "$@"
+    fi
+  done
+  # Pass every token variable the config names. Only the name is on the
+  # command line. Docker reads the value from this environment.
+  # shellcheck disable=SC2013 # the names are identifiers, never contain spaces
+  for name in $(sed -n 's/^[[:space:]]*api_token_env:[[:space:]]*["'\'']\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$config"); do
+    set -- -e "$name" "$@"
+  done
+fi
+
+# A TTY on stdout would turn newlines into CRLF in piped output, so allocate
+# one only when both ends are a terminal.
+if [ -t 0 ] && [ -t 1 ]; then
+  set -- -t "$@"
+fi
+
+exec docker run --rm -i "$@"

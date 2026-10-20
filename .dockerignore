@@ -1,0 +1,9 @@
+build/
+.venv/
+.superpowers/
+.git/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+providers/*/.terraform/
+providers/*/tests/
