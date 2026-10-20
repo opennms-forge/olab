@@ -1,0 +1,213 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+
+provider "libvirt" {
+  # olab runs tofu in a container without an ssh-agent. The URI names the mounted
+  # private key and the host-key policy, see olab.tofu._libvirt_uri.
+  uri = var.libvirt_uri
+}
+
+locals {
+  user_data = {
+    for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode({
+      hostname         = n.hostname
+      manage_etc_hosts = true
+      users = [{
+        name                = var.admin_user
+        shell               = "/bin/bash"
+        sudo                = "ALL=(ALL) NOPASSWD:ALL"
+        lock_passwd         = true
+        ssh_authorized_keys = [var.ssh_public_key]
+      }]
+      package_update = true
+      packages       = ["qemu-guest-agent"]
+      runcmd         = [["systemctl", "enable", "--now", "qemu-guest-agent"]]
+    })])
+  }
+
+  # The default route and DNS go on mgmt only.
+  # Each extra route goes on the NIC whose network holds its next hop.
+  nic_routes = {
+    for key, n in var.nodes : key => {
+      for nic in n.nics : nic.name => concat(
+        nic.gateway == null ? [] : [{ to = "default", via = nic.gateway }],
+        [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
+      )
+    }
+  }
+
+  # Netplan v2, matched by MAC and renamed to the name olab expects (ens3, ens4, ...).
+  # The names cannot come from PCI slots: dmacvicar/libvirt 0.9.x accepts an
+  # interface `address` block but drops its content (upstream issue #1260), so
+  # the slot, and with it the kernel's ens<slot> name, is up to libvirt.
+  network_config = {
+    for key, n in var.nodes : key => yamlencode({
+      version = 2
+      ethernets = {
+        for nic in n.nics : nic.name => merge(
+          {
+            match     = { macaddress = nic.mac }
+            set-name  = nic.name
+            addresses = ["${nic.address}/${nic.prefix}"]
+            dhcp4     = false
+          },
+          nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
+          length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },
+        )
+      }
+    })
+  }
+}
+
+# Isolated: no forward mode and no IP, so libvirt runs no DHCP and the host has
+# no address on it. Only the guests talk to each other.
+resource "libvirt_network" "internal" {
+  for_each = var.networks
+
+  name      = "olab-${var.deployment}-${each.key}"
+  autostart = true
+}
+
+# OS disk per node, a qcow2 overlay on the base image `olab prepare` placed.
+# A relative backing path resolves against the new volume's directory, which is
+# the same pool, so no host path is needed here.
+resource "libvirt_volume" "os" {
+  for_each = var.nodes
+
+  name = "${each.value.hostname}.qcow2"
+  pool = var.storage_pool
+
+  target = {
+    format = { type = "qcow2" }
+  }
+
+  backing_store = {
+    path   = var.base_volume
+    format = { type = "qcow2" }
+  }
+
+  capacity      = each.value.disk_gb
+  capacity_unit = "GiB"
+}
+
+# Built where tofu runs, then uploaded into the pool as an ISO volume.
+resource "libvirt_cloudinit_disk" "ci" {
+  for_each = var.nodes
+
+  name           = "${each.value.hostname}-cloudinit"
+  user_data      = local.user_data[each.key]
+  meta_data      = "instance-id: ${each.value.hostname}\nlocal-hostname: ${each.value.hostname}\n"
+  network_config = local.network_config[each.key]
+}
+
+resource "libvirt_volume" "ci_iso" {
+  for_each = var.nodes
+
+  name = "${each.value.hostname}-cloudinit.iso"
+  pool = var.storage_pool
+
+  create = {
+    content = {
+      url = "file://${libvirt_cloudinit_disk.ci[each.key].path}"
+    }
+  }
+}
+
+resource "libvirt_domain" "vm" {
+  for_each = var.nodes
+
+  name        = each.value.hostname
+  type        = "kvm"
+  running     = true
+  memory      = each.value.memory_mib
+  memory_unit = "MiB"
+  vcpu        = each.value.vcpu
+
+  # The libvirt default is qemu64, a baseline CPU without SSE4.2 or AVX.
+  cpu = {
+    mode = "host-passthrough"
+  }
+
+  os = {
+    type         = "hvm"
+    type_arch    = "x86_64"
+    type_machine = "q35"
+    boot         = [{ dev = "hd" }]
+  }
+
+  features = {
+    acpi = true
+  }
+
+  devices = {
+    disks = [
+      {
+        source = {
+          volume = {
+            pool   = libvirt_volume.os[each.key].pool
+            volume = libvirt_volume.os[each.key].name
+          }
+        }
+        driver = {
+          name = "qemu"
+          type = "qcow2"
+        }
+        target = {
+          dev = "vda"
+          bus = "virtio"
+        }
+      },
+      {
+        device = "cdrom"
+        source = {
+          volume = {
+            pool   = libvirt_volume.ci_iso[each.key].pool
+            volume = libvirt_volume.ci_iso[each.key].name
+          }
+        }
+        target = {
+          dev = "sdb"
+          bus = "sata"
+        }
+      },
+    ]
+
+    # One interface per NIC, in order. The MAC ties each to its netplan entry.
+    # mgmt attaches to a host bridge (mgmt.bridge) or an existing libvirt network
+    # (mgmt.network). Internal NICs attach to the networks created above.
+    interfaces = [
+      for nic in each.value.nics : {
+        mac   = { address = nic.mac }
+        model = { type = "virtio" }
+        source = {
+          bridge = nic.bridge == null ? null : { bridge = nic.bridge }
+          network = nic.bridge != null ? null : {
+            network = contains(keys(var.networks), nic.network) ? libvirt_network.internal[nic.network].name : nic.libvirt_network
+          }
+        }
+      }
+    ]
+
+    # A serial console is the only way into a guest whose network config is wrong.
+    consoles = [
+      {
+        type        = "pty"
+        target_port = 0
+        target_type = "serial"
+      }
+    ]
+
+    channels = [
+      {
+        target = {
+          virt_io = {
+            name = "org.qemu.guest_agent.0"
+          }
+        }
+        source = {
+          unix = {}
+        }
+      }
+    ]
+  }
+}

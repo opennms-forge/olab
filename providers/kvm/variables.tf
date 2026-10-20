@@ -1,0 +1,63 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+
+# Everything arrives in olab.auto.tfvars.json, rendered by olab.tofu.render_vars.
+
+variable "deployment" {
+  type        = string
+  description = "Deployment name, the prefix of the internal libvirt networks"
+}
+
+variable "nodes" {
+  type = map(object({
+    hostname   = string
+    memory_mib = number
+    vcpu       = number
+    disk_gb    = number
+    vm_id      = optional(number)
+    nics = list(object({
+      name            = string
+      network         = string
+      address         = string
+      prefix          = number
+      gateway         = optional(string)
+      bridge          = optional(string)
+      vlan            = optional(number)
+      libvirt_network = optional(string)
+      mac             = string
+    }))
+    routes = list(object({ to = string, via = string }))
+    dns    = list(string)
+  }))
+  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order."
+}
+
+variable "networks" {
+  type        = map(object({ cidr = string }))
+  description = "Internal networks of the deployment. One isolated libvirt network each."
+}
+
+variable "ssh_public_key" {
+  type        = string
+  description = "Public key authorized for admin_user"
+}
+
+variable "admin_user" {
+  type        = string
+  description = "Login user cloud-init creates, with passwordless sudo"
+}
+
+variable "libvirt_uri" {
+  type        = string
+  description = "libvirt connection URI, with the key file and host-key policy in its query"
+}
+
+variable "storage_pool" {
+  type        = string
+  description = "Directory-backed libvirt storage pool for VM disks and cloud-init ISOs"
+}
+
+variable "base_volume" {
+  type        = string
+  description = "Name of the cloud image volume `olab prepare` placed in storage_pool"
+}

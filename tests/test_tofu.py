@@ -1,5 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import json
 from pathlib import Path
 
@@ -16,10 +17,18 @@ PRIVATE_KEY = Path("/keys/id_ed25519")
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net"
 
 
-def _render(tmp_path, provider="proxmox", key=PRIVATE_KEY):
-    spec = load_spec(FIXTURE)
-    cfg = load_config(EXAMPLE).provider(provider)
+def _render(tmp_path, provider="proxmox", key=PRIVATE_KEY, cfg=None, spec_file=FIXTURE):
+    spec = load_spec(spec_file)
+    cfg = cfg or load_config(EXAMPLE).provider(provider)
     return render_vars(spec, allocate(spec, cfg, tmp_path), cfg, KEY, ssh_private_key=key)
+
+
+def _kvm_cfg(**changes):
+    cfg = load_config(EXAMPLE).provider("kvm")
+    if "mgmt_network" in changes:
+        mgmt = dataclasses.replace(cfg.mgmt, bridge=None, network=changes.pop("mgmt_network"))
+        changes["mgmt"] = mgmt
+    return dataclasses.replace(cfg, **changes)
 
 
 def test_render_first_lab_proxmox(tmp_path):
@@ -78,6 +87,61 @@ def test_render_kvm(tmp_path):
     assert "template_vm_id" not in v
 
 
+def test_render_first_lab_kvm(tmp_path):
+    bridged = _render(tmp_path / "a", cfg=_kvm_cfg())
+    mgmt = bridged["nodes"]["core"]["nics"][0]
+    assert (mgmt["bridge"], mgmt["libvirt_network"]) == ("br0", None)
+
+    natted = _render(tmp_path / "b", cfg=_kvm_cfg(mgmt_network="olab-mgmt"))
+    mgmt = natted["nodes"]["core"]["nics"][0]
+    assert (mgmt["bridge"], mgmt["libvirt_network"]) == (None, "olab-mgmt")
+
+    for v in (bridged, natted):
+        for node in v["nodes"].values():
+            for nic in node["nics"][1:]:
+                assert nic["bridge"] is None
+                assert nic["libvirt_network"] == f"olab-first-lab-{nic['network']}"
+        sim = v["nodes"]["nl6"]["nics"][1]
+        assert sim["libvirt_network"] == "olab-first-lab-sim"
+
+
+def _macs(v):
+    return [nic["mac"] for node in v["nodes"].values() for nic in node["nics"]]
+
+
+def test_kvm_macs_are_stable_and_unique(tmp_path):
+    first = _render(tmp_path / "a", "kvm")
+    assert _macs(first) == _macs(_render(tmp_path / "b", "kvm"))
+    assert len(set(_macs(first))) == len(_macs(first)) == 7
+    for mac in _macs(first):
+        assert mac.startswith("52:54:00:") and len(mac) == 17
+
+
+def test_kvm_macs_differ_between_deployments(tmp_path):
+    other = tmp_path / "other-lab.yml"
+    other.write_text(FIXTURE.read_text().replace("name: first-lab", "name: other-lab"))
+    a = _render(tmp_path / "s", "kvm")
+    b = _render(tmp_path / "s", "kvm", spec_file=other)
+    assert not set(_macs(a)) & set(_macs(b))
+
+
+def test_proxmox_nics_have_no_mac(tmp_path):
+    assert all("mac" not in nic for n in _render(tmp_path)["nodes"].values() for nic in n["nics"])
+
+
+def test_kvm_libvirt_uri_carries_key_and_host_key_policy(tmp_path):
+    v = _render(tmp_path / "a", "kvm")
+    assert v["libvirt_uri"] == (
+        "qemu+ssh://root@kvm.example.net/system?keyfile=/keys/id_ed25519&known_hosts_verify=ignore"
+    )
+    cfg = _kvm_cfg(uri="qemu+ssh://root@kvm.example.net/system?socket=/run/libvirt/sock")
+    v = _render(tmp_path / "b", cfg=cfg)
+    assert v["libvirt_uri"] == (
+        "qemu+ssh://root@kvm.example.net/system?socket=/run/libvirt/sock"
+        "&keyfile=/keys/id_ed25519&known_hosts_verify=ignore"
+    )
+
+
 def test_no_token_in_vars(tmp_path, monkeypatch):
     token = "root@pam!olab=5f0c1b2e-not-a-real-token"
     monkeypatch.setenv("PROXMOX_VE_API_TOKEN", token)
@@ -88,3 +152,8 @@ def test_proxmox_tofu_fixture_matches_render(tmp_path):
     """The tofu test inputs are exactly what render_vars produces for the first lab."""
     fixture = ROOT / "providers" / "proxmox" / "tests" / "first-lab.tfvars.json"
     assert json.loads(fixture.read_text()) == _render(tmp_path)
+
+
+def test_kvm_tofu_fixture_matches_render(tmp_path):
+    fixture = ROOT / "providers" / "kvm" / "tests" / "first-lab.tfvars.json"
+    assert json.loads(fixture.read_text()) == _render(tmp_path, "kvm")
