@@ -1,0 +1,128 @@
+---
+# `olab prepare --provider kvm`: ready a libvirt host once.
+# Asserts virsh and the mgmt bridge, creates the mgmt libvirt network only when the
+# config asks for one, and places the pinned base image in the storage pool.
+# It never edits host interfaces. Safe to re-run.
+# qemu-guest-agent is not baked into the image, which would need libguestfs on the
+# host. cloud-init installs it at first boot.
+- name: Prepare a KVM host for olab
+  hosts: all
+  gather_facts: false
+  vars:
+    olab_virsh: [virsh, --connect, "qemu:///system"]
+  tasks:
+    - name: Check that virsh is installed
+      ansible.builtin.command: virsh --version
+      register: olab_virsh_version
+      changed_when: false
+      failed_when: false
+
+    - name: Fail without virsh
+      ansible.builtin.assert:
+        that: olab_virsh_version.rc == 0
+        fail_msg: virsh is not installed on this host. Install libvirt and re-run `olab prepare`.
+        quiet: true
+
+    - name: Check the mgmt bridge
+      when: olab_mgmt_bridge is not none
+      block:
+        - name: Look up the mgmt bridge
+          ansible.builtin.command:
+            argv: [ip, link, show, "{{ olab_mgmt_bridge }}"]
+          register: olab_bridge
+          changed_when: false
+          failed_when: false
+
+        - name: Fail without the mgmt bridge
+          ansible.builtin.assert:
+            that: olab_bridge.rc == 0
+            fail_msg: >-
+              Bridge {{ olab_mgmt_bridge }} (mgmt.bridge) does not exist on this host.
+              olab does not change host networking. Create the bridge yourself, or set
+              mgmt.network instead to let olab create a NAT libvirt network.
+            quiet: true
+
+    - name: Create the mgmt libvirt network
+      when: olab_mgmt_network is not none
+      block:
+        - name: Look up the mgmt network
+          ansible.builtin.command:
+            argv: "{{ olab_virsh + ['net-info', olab_mgmt_network] }}"
+          register: olab_net
+          changed_when: false
+          failed_when: false
+
+        - name: Define the mgmt network
+          when: olab_net.rc != 0
+          block:
+            - name: Create a temporary file for the network XML
+              ansible.builtin.tempfile:
+                suffix: .xml
+              register: olab_net_xml
+
+            # NAT with the configured gateway as the host address. No <dhcp>,
+            # because olab assigns static addresses.
+            - name: Write the network XML
+              ansible.builtin.copy:
+                dest: "{{ olab_net_xml.path }}"
+                mode: "0600"
+                content: |
+                  <network>
+                    <name>{{ olab_mgmt_network }}</name>
+                    <forward mode='nat'/>
+                    <bridge stp='on' delay='0'/>
+                    <ip address='{{ olab_mgmt_gateway }}' prefix='{{ olab_mgmt_prefix }}'/>
+                  </network>
+
+            - name: Define the network
+              ansible.builtin.command:
+                argv: "{{ olab_virsh + ['net-define', olab_net_xml.path] }}"
+              changed_when: true
+
+          always:
+            - name: Remove the network XML
+              ansible.builtin.file:
+                path: "{{ olab_net_xml.path }}"
+                state: absent
+              when: olab_net_xml.path is defined
+
+        - name: Read the mgmt network state
+          ansible.builtin.command:
+            argv: "{{ olab_virsh + ['net-info', olab_mgmt_network] }}"
+          register: olab_net_info
+          changed_when: false
+
+        - name: Start the mgmt network
+          ansible.builtin.command:
+            argv: "{{ olab_virsh + ['net-start', olab_mgmt_network] }}"
+          when: olab_net_info.stdout is not search('Active:\s+yes')
+          changed_when: true
+
+        - name: Autostart the mgmt network
+          ansible.builtin.command:
+            argv: "{{ olab_virsh + ['net-autostart', olab_mgmt_network] }}"
+          when: olab_net_info.stdout is not search('Autostart:\s+yes')
+          changed_when: true
+
+    - name: Read the storage pool definition
+      ansible.builtin.command:
+        argv: "{{ olab_virsh + ['pool-dumpxml', olab_storage_pool] }}"
+      register: olab_pool
+      changed_when: false
+
+    - name: Find the storage pool directory
+      ansible.builtin.set_fact:
+        olab_pool_path: "{{ olab_pool.stdout | regex_search('<path>(.+)</path>', '\\1') | first }}"
+
+    - name: Download the base image into the pool
+      ansible.builtin.get_url:
+        url: "{{ olab_image_url }}"
+        dest: "{{ olab_pool_path }}/{{ olab_image_name }}.qcow2"
+        checksum: "sha256:{{ olab_image_sha256 }}"
+        mode: "0644"
+
+    # Always, so an image placed by an interrupted earlier run becomes a volume too.
+    - name: Refresh the storage pool
+      ansible.builtin.command:
+        argv: "{{ olab_virsh + ['pool-refresh', olab_storage_pool] }}"
+      changed_when: false

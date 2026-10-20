@@ -22,16 +22,21 @@ def _options(private_key: Path, known_hosts: Path) -> list[str]:
     ]  # fmt: skip
 
 
-def _split_port(jump_host: str) -> tuple[str, str | None]:
+def split_port(jump_host: str) -> tuple[str, str | None]:
     host, sep, port = jump_host.rpartition(":")
     if sep and port.isdigit():
         return host, port
     return jump_host, None
 
 
+def ssh_direct_args(private_key: Path, known_hosts: Path) -> list[str]:
+    """Return ssh arguments for connecting straight to a host, such as the jump host itself."""
+    return _options(private_key, known_hosts)
+
+
 def ssh_common_args(jump_host: str, private_key: Path, known_hosts: Path) -> list[str]:
     """Return ssh arguments for a target behind `jump_host` (`[user@]host[:port]`)."""
-    host, port = _split_port(jump_host)
+    host, port = split_port(jump_host)
     proxy = ["ssh", *_options(private_key, known_hosts)]
     if port:
         proxy += ["-p", port]

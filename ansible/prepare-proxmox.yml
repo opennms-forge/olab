@@ -1,0 +1,192 @@
+---
+# `olab prepare --provider proxmox`: ready a Proxmox VE node once.
+# Asserts the mgmt and internal bridges and creates the base template from the
+# pinned Ubuntu image. It only reads host networking and never changes it: a
+# mistake there cuts the node off. Safe to re-run.
+# qemu-guest-agent is not baked into the image, which would need libguestfs on the
+# host. cloud-init installs it at first boot.
+- name: Prepare a Proxmox VE node for olab
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Look up the bridges
+      ansible.builtin.command:
+        argv: [ip, link, show, "{{ item }}"]
+      loop:
+        - "{{ olab_mgmt_bridge }}"
+        - "{{ olab_internal_bridge }}"
+      register: olab_bridges
+      changed_when: false
+      failed_when: false
+
+    - name: Fail without the bridges
+      ansible.builtin.assert:
+        that: item.rc == 0
+        fail_msg: >-
+          Bridge {{ item.item }} does not exist on this node. olab does not change
+          host networking. Create it in the Proxmox network settings, or point
+          mgmt.bridge and internal.bridge in the olab config at existing bridges.
+        quiet: true
+      loop: "{{ olab_bridges.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # Ports that carry tagged traffic off the node: NICs, bonds and VLAN devices.
+    - name: Read VLAN filtering and the physical ports of the internal bridge
+      ansible.builtin.shell: |
+        br={{ olab_internal_bridge | quote }}
+        cat "/sys/class/net/$br/bridge/vlan_filtering"
+        for p in /sys/class/net/"$br"/brif/*; do
+          n=${p##*/}
+          if [ -e "/sys/class/net/$n/device" ] || [ -d "/sys/class/net/$n/bonding" ] || [ -e "/proc/net/vlan/$n" ]; then
+            echo "$n"
+          fi
+        done
+      register: olab_internal
+      changed_when: false
+
+    - name: Fail when the internal bridge cannot carry VLANs
+      ansible.builtin.assert:
+        that: olab_internal.stdout_lines[0] == '1' or olab_internal.stdout_lines | length > 1
+        fail_msg: >-
+          Bridge {{ olab_internal_bridge }} (internal.bridge) is not VLAN-aware and has
+          no physical port. Proxmox cannot tag guest NICs on such a bridge, so olab
+          networks would not work. Enable "VLAN aware" on the bridge in the Proxmox
+          network settings, or choose a bridge with a physical port. olab changes
+          nothing on the host.
+        quiet: true
+
+    - name: List the VMs in the cluster
+      ansible.builtin.command:
+        argv: [pvesh, get, /cluster/resources, --type, vm, --output-format, json]
+      register: olab_vms
+      changed_when: false
+
+    - name: Find an existing template
+      ansible.builtin.set_fact:
+        olab_existing: "{{ olab_vms.stdout | from_json | selectattr('name', 'defined') | selectattr('name', 'eq', olab_image_name) | list }}"
+        olab_used_ids: "{{ olab_vms.stdout | from_json | map(attribute='vmid') | map('int') | list }}"
+
+    - name: Report the existing template
+      when: olab_existing | length > 0
+      block:
+        - name: Fail on a VM that is not a template
+          ansible.builtin.assert:
+            that: olab_existing[0].template | default(0) | int == 1
+            fail_msg: >-
+              VM {{ olab_existing[0].vmid }} is named {{ olab_image_name }} but is not a
+              template, likely left by an interrupted `olab prepare`. Remove it with
+              `qm destroy {{ olab_existing[0].vmid }}` and re-run `olab prepare`.
+            quiet: true
+
+        - name: Show the template id
+          ansible.builtin.debug:
+            msg: >-
+              Template {{ olab_image_name }} exists as VM {{ olab_existing[0].vmid }}.
+              Set providers.proxmox.template_vm_id: {{ olab_existing[0].vmid }} in the olab config.
+
+        - name: Stop here
+          ansible.builtin.meta: end_play
+
+    - name: Find the free VM ids below vm_id_range
+      ansible.builtin.set_fact:
+        olab_free_ids: "{{ range(100, olab_vm_id_start | int) | difference(olab_used_ids) }}"
+
+    - name: Fail without a free VM id
+      ansible.builtin.assert:
+        that: olab_free_ids | length > 0
+        fail_msg: No free VM id between 100 and {{ olab_vm_id_start | int - 1 }} for the template.
+        quiet: true
+
+    - name: Pick the highest free VM id
+      ansible.builtin.set_fact:
+        olab_template_id: "{{ olab_free_ids | max }}"
+
+    - name: Create the template
+      block:
+        - name: Create a temporary download directory
+          ansible.builtin.tempfile:
+            state: directory
+          register: olab_tmp
+
+        - name: Download the base image
+          ansible.builtin.get_url:
+            url: "{{ olab_image_url }}"
+            dest: "{{ olab_tmp.path }}/{{ olab_image_name }}.qcow2"
+            checksum: "sha256:{{ olab_image_sha256 }}"
+            mode: "0600"
+
+        # Machine type pc (i440fx) keeps guest NIC names at ens18, ens19 and so on.
+        - name: Create the VM
+          ansible.builtin.command:
+            argv:
+              - qm
+              - create
+              - "{{ olab_template_id }}"
+              - --name
+              - "{{ olab_image_name }}"
+              - --machine
+              - pc
+              - --memory
+              - "2048"
+              - --cores
+              - "2"
+              - --net0
+              - virtio,bridge={{ olab_mgmt_bridge }}
+              - --serial0
+              - socket
+              - --vga
+              - serial0
+              - --agent
+              - enabled=1
+              - --ostype
+              - l26
+              - --scsihw
+              - virtio-scsi-single
+          changed_when: true
+
+        - name: Import the image as a disk
+          ansible.builtin.command:
+            argv: [qm, importdisk, "{{ olab_template_id }}", "{{ olab_tmp.path }}/{{ olab_image_name }}.qcow2", "{{ olab_storage }}"]
+          changed_when: true
+
+        - name: Read the VM config
+          ansible.builtin.command:
+            argv: [qm, config, "{{ olab_template_id }}"]
+          register: olab_vm_config
+          changed_when: false
+
+        - name: Attach the disk as scsi0 and boot from it
+          ansible.builtin.command:
+            argv:
+              - qm
+              - set
+              - "{{ olab_template_id }}"
+              - --scsi0
+              - "{{ olab_vm_config.stdout | regex_search('^unused0: (\\S+)', '\\1', multiline=True) | first }}"
+              - --boot
+              - order=scsi0
+          changed_when: true
+
+        - name: Add the cloud-init drive
+          ansible.builtin.command:
+            argv: [qm, set, "{{ olab_template_id }}", --ide2, "{{ olab_storage }}:cloudinit"]
+          changed_when: true
+
+        - name: Convert the VM to a template
+          ansible.builtin.command:
+            argv: [qm, template, "{{ olab_template_id }}"]
+          changed_when: true
+
+      always:
+        - name: Remove the download directory
+          ansible.builtin.file:
+            path: "{{ olab_tmp.path }}"
+            state: absent
+          when: olab_tmp.path is defined
+
+    - name: Show the template id
+      ansible.builtin.debug:
+        msg: >-
+          Created template {{ olab_image_name }} as VM {{ olab_template_id }}.
+          Set providers.proxmox.template_vm_id: {{ olab_template_id }} in the olab config.

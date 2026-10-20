@@ -7,8 +7,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -18,12 +20,13 @@ import olab
 from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.config import Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
+from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import SecretsError, ensure_secrets
 from olab.spec import Spec, SpecError, load_spec
-from olab.sshargs import ssh_common_args
+from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
 
@@ -333,6 +336,55 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site) -> No
     print(_summary(endpoints))
 
 
+def _prepare_vars(pcfg: ProviderConfig) -> dict:
+    mgmt = pcfg.mgmt
+    common = {
+        "olab_image_url": BASE_IMAGE.url,
+        "olab_image_sha256": BASE_IMAGE.sha256,
+        "olab_image_name": BASE_IMAGE.name,
+        "olab_mgmt_bridge": mgmt.bridge,
+    }
+    if pcfg.name == "proxmox":
+        return {
+            **common,
+            "olab_internal_bridge": pcfg.internal_bridge,
+            "olab_storage": pcfg.storage,
+            "olab_vm_id_start": pcfg.vm_id_range[0],
+        }
+    return {
+        **common,
+        "olab_storage_pool": pcfg.storage_pool,
+        "olab_mgmt_network": mgmt.network,
+        "olab_mgmt_gateway": str(mgmt.gateway),
+        "olab_mgmt_prefix": mgmt.cidr.prefixlen,
+    }
+
+
+def cmd_prepare(args, runner: Runner) -> int:
+    cfg = load_config()
+    pcfg = _provider(cfg, args.provider)
+    playbook = _home() / "ansible" / f"prepare-{pcfg.name}.yml"
+    if not playbook.is_file():
+        raise ConfigError(f"no playbook at {playbook}, check OLAB_HOME")
+
+    # The jump host is the hypervisor itself, so connect to it directly.
+    user, _, hostport = pcfg.jump_host.rpartition("@")
+    host, port = split_port(hostport)
+    argv = ["ansible-playbook", "-i", f"{host}:{port}," if port else f"{host},"]
+    if user:
+        argv += ["-u", user]
+    common = ssh_direct_args(cfg.ssh_private_key, _known_hosts())
+
+    root = state_root()
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=root, prefix="prepare-", suffix=".json") as f:
+        json.dump(_prepare_vars(pcfg), f)
+        f.flush()
+        argv += ["--ssh-common-args", shlex.join(common), "-e", f"@{f.name}", str(playbook)]
+        runner.run(argv, env=_ansible_env(cfg))
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="olab", description=olab.__doc__)
     p.add_argument("--version", action="version", version=f"olab {olab.__version__}")
@@ -346,6 +398,10 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("-f", "--file", required=True, help="spec file")
     u.add_argument("--provider", help="provider from the config (default: default_provider)")
     u.set_defaults(func=cmd_up)
+
+    pr = sub.add_parser("prepare", help="ready a hypervisor once: base image, template, mgmt")
+    pr.add_argument("--provider", help="provider from the config (default: default_provider)")
+    pr.set_defaults(func=cmd_prepare)
 
     dn = sub.add_parser("down", help="destroy a deployment and free its addresses")
     dn.add_argument("name")
