@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "olab deployment spec, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["olab", "name", "components"],
+  "properties": {
+    "olab": {"const": 1},
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,19}$"},
+    "description": {"type": "string"},
+    "components": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,19}$"},
+      "additionalProperties": {"$ref": "#/$defs/component"}
+    },
+    "external": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/external"}
+    },
+    "post_deploy": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  },
+  "$defs": {
+    "network": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,14}$"},
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "version", "size"],
+      "properties": {
+        "kind": {"type": "string"},
+        "version": {"type": "string", "minLength": 1},
+        "size": {"type": "string"},
+        "count": {"type": "integer", "minimum": 1},
+        "disk_gb": {"type": "integer", "minimum": 1},
+        "networks": {"type": "array", "items": {"$ref": "#/$defs/network"}},
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["via"],
+            "properties": {"via": {"type": "string"}, "to": {"type": "string"}}
+          }
+        },
+        "vars": {"type": "object"}
+      }
+    },
+    "external": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "user"],
+      "properties": {
+        "address": {"type": "string"},
+        "user": {"type": "string"},
+        "groups": {"type": "array", "items": {"type": "string"}},
+        "vars": {"type": "object"}
+      }
+    }
+  }
+}

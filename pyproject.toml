@@ -17,6 +17,9 @@ dependencies = ["PyYAML", "jsonschema"]
 [tool.setuptools.packages.find]
 include = ["olab*"]
 
+[tool.setuptools.package-data]
+olab = ["schema/*.json"]
+
 [tool.setuptools.dynamic]
 version = {attr = "olab.__version__"}
 
