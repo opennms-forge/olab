@@ -9,7 +9,7 @@ IMAGE_REPO := git.no42.org/no42/olab
 IMAGE      := $(IMAGE_REPO):$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help venv check lint test check-identifiers image image-smoke collections
+.PHONY: help venv check lint test check-identifiers image image-smoke image-push check-version collections
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -52,3 +52,16 @@ image-smoke: image ## Build the image and check olab, tofu, collections and the 
 	docker run --rm --entrypoint tofu $(IMAGE) version
 	docker run --rm --entrypoint sh $(IMAGE) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	docker run --rm $(IMAGE) validate -f /opt/olab/catalog/first-lab.yml
+
+check-version: ## Fail unless TAG (vX.Y.Z) matches olab/__init__.py
+	@test -n "$(TAG)" || { echo "check-version: TAG is required, for example TAG=v0.1.0" >&2; exit 2; }
+	@v="$$(sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)"; \
+	if [ "$(TAG)" != "v$$v" ]; then echo "check-version: tag is $(TAG) but olab/__init__.py has v$$v" >&2; exit 1; fi; \
+	echo "check-version: $(TAG) matches olab/__init__.py"
+
+image-push: ## Log in with REGISTRY_USER and OLAB_REGISTRY_TOKEN (env) and push :VERSION and :latest
+	@test -n "$$REGISTRY_USER" && test -n "$$OLAB_REGISTRY_TOKEN" || { echo "image-push: REGISTRY_USER and OLAB_REGISTRY_TOKEN must be set" >&2; exit 2; }
+	@printf '%s' "$$OLAB_REGISTRY_TOKEN" | docker login git.no42.org -u "$$REGISTRY_USER" --password-stdin
+	docker push $(IMAGE)
+	docker tag $(IMAGE) $(IMAGE_REPO):latest
+	docker push $(IMAGE_REPO):latest

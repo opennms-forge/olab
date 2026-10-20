@@ -1,0 +1,43 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: release
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  check:
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm@sha256:5560e9ab8709f459489e5b8aa696eda8a07ef821e14bb122be62d91234bfa98b
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - run: make check-version TAG=${{ github.ref_name }}
+      - name: Write optional hostname denylist
+        env:
+          DENYLIST: ${{ secrets.OLAB_DENYLIST }}
+        run: |
+          if [ -n "$DENYLIST" ]; then
+            f="$RUNNER_TEMP/olab-denylist"
+            printf '%s\n' "$DENYLIST" > "$f"
+            echo "OLAB_DENYLIST=$f" >> "$GITHUB_ENV"
+          fi
+      - run: make check
+
+  image:
+    needs: check
+    # The runner must expose a Docker daemon (DinD or the host socket).
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Smoke-test the image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: make image-smoke VERSION="${TAG#v}"
+      - name: Push the image
+        env:
+          TAG: ${{ github.ref_name }}
+          REGISTRY_USER: ${{ github.actor }}
+          OLAB_REGISTRY_TOKEN: ${{ secrets.OLAB_REGISTRY_TOKEN }}
+        run: make image-push VERSION="${TAG#v}"
