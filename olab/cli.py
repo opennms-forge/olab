@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 import olab
-from olab.allocate import Allocation, AllocationError, allocate
+from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.config import Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.inventory import build_inventory
@@ -174,6 +174,96 @@ def _summary(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _existing_dir(name: str) -> Path:
+    d = state_root() / "deployments" / name
+    if "/" in name or name.startswith(".") or not d.is_dir():
+        raise ConfigError(f"no deployment {name}")
+    return d
+
+
+def _read_alloc(d: Path) -> Allocation | None:
+    try:
+        return Allocation.from_json(json.loads((d / "allocation.json").read_text()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def cmd_down(args, runner: Runner) -> int:
+    name = args.name
+    d = _existing_dir(name)
+    alloc = _read_alloc(d)
+    tofu_dir = d / "tofu"
+    state = tofu_dir / "terraform.tfstate"
+    has_state = state.is_file() and state.stat().st_size > 0
+    cfg = None
+    if alloc is None:
+        print(
+            f"olab: warning: {d / 'allocation.json'} is missing or unreadable, "
+            "removing the deployment without freeing addresses",
+            file=sys.stderr,
+        )
+    try:
+        cfg = load_config()
+    except ConfigError:
+        if has_state:
+            raise
+    if cfg is not None and (alloc is not None or has_state):
+        pcfg = _provider(cfg, alloc.provider if alloc else None)
+        tofu_env = _tofu_env(cfg, pcfg)
+        if has_state:
+            chdir = f"-chdir={tofu_dir}"
+            try:
+                if not (tofu_dir / ".terraform").exists():
+                    runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
+                runner.run(
+                    ["tofu", chdir, "destroy", "-auto-approve", "-input=false"], env=tofu_env
+                )
+            except RunError as e:
+                raise PartialError(
+                    f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
+                ) from None
+    if alloc is not None and cfg is not None:
+        _forget_host_keys(runner, alloc, _base_env(cfg))
+    if alloc is not None:
+        release(name, state_root())
+    shutil.rmtree(d)
+    print(f"{name} is down")
+    return 0
+
+
+def cmd_show(args, runner: Runner) -> int:
+    if args.name:
+        d = _existing_dir(args.name)
+        print(_summary(_load_endpoints(d, args.name)))
+        return 0
+    base = state_root() / "deployments"
+    for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+        alloc = _read_alloc(d)
+        if alloc is None:
+            print(f"{d.name} (unreadable)")
+            continue
+        addrs = ", ".join(str(n.mgmt) for n in alloc.nodes)
+        print(f"{d.name:<20} {alloc.provider:<10} {len(alloc.nodes)} nodes  {addrs}")
+    return 0
+
+
+def _load_endpoints(d: Path, name: str) -> dict:
+    try:
+        return json.loads((d / "endpoints.json").read_text())
+    except (OSError, ValueError):
+        raise ConfigError(f"no endpoints for {name}, run `olab up` first") from None
+
+
+def cmd_endpoints(args, runner: Runner) -> int:
+    d = _existing_dir(args.name)
+    data = _load_endpoints(d, args.name)
+    if args.format == "yaml":
+        print(yaml.safe_dump(data, sort_keys=False), end="")
+    else:
+        print(json.dumps(data, indent=2))
+    return 0
+
+
 def cmd_up(args, runner: Runner) -> int:
     spec = load_spec(Path(args.file))
     for i, pb in enumerate(spec.post_deploy):
@@ -258,6 +348,19 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("-f", "--file", required=True, help="spec file")
     u.add_argument("--provider", help="provider from the config (default: default_provider)")
     u.set_defaults(func=cmd_up)
+
+    dn = sub.add_parser("down", help="destroy a deployment and free its addresses")
+    dn.add_argument("name")
+    dn.set_defaults(func=cmd_down)
+
+    sh = sub.add_parser("show", help="list deployments, or show one")
+    sh.add_argument("name", nargs="?")
+    sh.set_defaults(func=cmd_show)
+
+    e = sub.add_parser("endpoints", help="print a deployment's endpoints file")
+    e.add_argument("name")
+    e.add_argument("--format", choices=["json", "yaml"], default="json")
+    e.set_defaults(func=cmd_endpoints)
     return p
 
 
