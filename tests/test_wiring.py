@@ -42,14 +42,14 @@ def test_nl6_interface(tmp_path):
 
 def test_nl6_interface_kvm(tmp_path):
     v = host_vars(*_setup(tmp_path, "kvm")[:2])["first-lab-nl6"]
-    assert v["nl6_net_interface"] == "ens4"
+    assert v["nl6_net_interface"] == "enp2s0"
 
 
 def test_nic_name():
     assert nic_name("proxmox", 0) == "ens18"
     assert nic_name("proxmox", 2) == "ens20"
-    assert nic_name("kvm", 0) == "ens3"
-    assert nic_name("kvm", 2) == "ens5"
+    assert nic_name("kvm", 0) == "enp1s0"
+    assert nic_name("kvm", 2) == "enp3s0"
 
 
 def test_core_route(tmp_path):

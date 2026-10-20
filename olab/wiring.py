@@ -12,7 +12,10 @@ from olab.spec import Component, Spec, SpecError
 
 def nic_name(provider: str, index: int) -> str:
     """Guest NIC name for NIC `index` (0 is mgmt, then the component's networks in order)."""
-    return f"ens{(18 if provider == 'proxmox' else 3) + index}"
+    if provider == "proxmox":
+        return f"ens{18 + index}"
+    # q35 + libvirt put NIC n on pcie root port n+1.
+    return f"enp{index + 1}s0"
 
 
 def _nodes(alloc: Allocation, comp: str) -> list[Node]:

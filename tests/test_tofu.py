@@ -81,7 +81,7 @@ def test_render_kvm(tmp_path):
     v = _render(tmp_path, "kvm")
     core = v["nodes"]["core"]
     assert core["vm_id"] is None
-    assert [n["name"] for n in core["nics"]] == ["ens3", "ens4", "ens5"]
+    assert [n["name"] for n in core["nics"]] == ["enp1s0", "enp2s0", "enp3s0"]
     assert core["nics"][0]["bridge"] == "br0"
     assert v["base_volume"] == f"/storage/{BASE_IMAGE.name}.qcow2"
     assert v["storage_pool"] == "default"
@@ -160,3 +160,8 @@ def test_proxmox_tofu_fixture_matches_render(tmp_path):
 def test_kvm_tofu_fixture_matches_render(tmp_path):
     fixture = ROOT / "providers" / "kvm" / "tests" / "first-lab.tfvars.json"
     assert json.loads(fixture.read_text()) == _render(tmp_path, "kvm")
+
+
+def test_kvm_netplan_does_not_rename_nics():
+    main_tf = (Path(__file__).parent.parent / "providers" / "kvm" / "main.tf").read_text()
+    assert "set-name" not in main_tf.replace("No rename", "")

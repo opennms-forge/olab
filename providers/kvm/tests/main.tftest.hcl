@@ -45,13 +45,13 @@ run "plan_first_lab" {
   }
 
   assert {
-    condition     = yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.ens4["set-name"] == "ens4"
-    error_message = "netplan must rename NIC 1 to ens4"
+    condition     = !strcontains(libvirt_cloudinit_disk.ci["core"].network_config, "set-name")
+    error_message = "netplan must not rename NICs, renaming at boot is racy"
   }
 
   assert {
     condition = (
-      yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.ens4.match.macaddress
+      yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.enp2s0.match.macaddress
       == libvirt_domain.vm["core"].devices.interfaces[1].mac.address
     )
     error_message = "netplan must match NIC 1 by the MAC the domain gives it"
