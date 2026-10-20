@@ -36,10 +36,10 @@ locals {
     }
   }
 
-  # Netplan v2, matched by MAC and renamed to the name olab expects (ens3, ens4, ...).
-  # The names cannot come from PCI slots: dmacvicar/libvirt 0.9.x accepts an
-  # interface `address` block but drops its content (upstream issue #1260), so
-  # the slot, and with it the kernel's ens<slot> name, is up to libvirt.
+  # Netplan v2, matched by MAC. No rename: q35 + libvirt place NIC n on pcie
+  # root port n+1, so the guest names it enp{n+1}s0 (enp1s0, enp2s0, ...).
+  # Renaming at boot races with the interface coming up and can fail with
+  # "busy", which leaves the VM on DHCP. The deterministic MACs make the match exact.
   network_config = {
     for key, n in var.nodes : key => yamlencode({
       version = 2
@@ -47,7 +47,6 @@ locals {
         for nic in n.nics : nic.name => merge(
           {
             match     = { macaddress = nic.mac }
-            set-name  = nic.name
             addresses = ["${nic.address}/${nic.prefix}"]
             dhcp4     = false
           },

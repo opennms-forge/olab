@@ -66,7 +66,9 @@ def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict
     return nics
 
 
-def _provider_keys(cfg: ProviderConfig, ssh_private_key: Path) -> dict[str, Any]:
+def _provider_keys(
+    cfg: ProviderConfig, ssh_private_key: Path, pool_dir: str | None
+) -> dict[str, Any]:
     if cfg.name == "proxmox":
         user, sep, _ = cfg.jump_host.partition("@")
         return {
@@ -79,10 +81,14 @@ def _provider_keys(cfg: ProviderConfig, ssh_private_key: Path) -> dict[str, Any]
             "snippets_datastore": cfg.snippets_datastore,
             "template_vm_id": cfg.template_vm_id,
         }
+    if not pool_dir:
+        raise ValueError("pool_dir is required for kvm")
     return {
         "libvirt_uri": _libvirt_uri(cfg.uri, ssh_private_key),
         "storage_pool": cfg.storage_pool,
-        "base_volume": f"{BASE_IMAGE.name}.qcow2",
+        # The provider reports backing_store.path as absolute, so a pool-relative name
+        # makes `tofu apply` fail with an inconsistent result.
+        "base_volume": f"{pool_dir.rstrip('/')}/{BASE_IMAGE.name}.qcow2",
     }
 
 
@@ -106,6 +112,7 @@ def render_vars(
     ssh_public_key: str,
     *,
     ssh_private_key: Path,
+    pool_dir: str | None = None,
 ) -> dict[str, Any]:
     """Return the tfvars for this deployment.
 
@@ -113,6 +120,7 @@ def render_vars(
     `ssh_private_key` is the path of the user's private key (config `ssh_private_key`).
     On Proxmox the provider uploads snippets over SSH with it; tofu runs without an agent.
     It is rendered as an absolute path, because the container mounts it at the same path.
+    `pool_dir` (kvm only) is the directory of the storage pool, for the base image path.
     """
     node_routes = routes(spec, alloc)
     nodes = {}
@@ -135,5 +143,5 @@ def render_vars(
         "networks": {n.name: {"cidr": str(n.cidr)} for n in alloc.networks.values()},
         "ssh_public_key": ssh_public_key.strip(),
         "admin_user": ADMIN_USER,
-        **_provider_keys(provider_cfg, ssh_private_key),
+        **_provider_keys(provider_cfg, ssh_private_key, pool_dir),
     }

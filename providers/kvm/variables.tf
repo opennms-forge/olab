@@ -59,5 +59,5 @@ variable "storage_pool" {
 
 variable "base_volume" {
   type        = string
-  description = "Name of the cloud image volume `olab prepare` placed in storage_pool"
+  description = "Absolute path of the base image volume `olab prepare` placed in storage_pool"
 }

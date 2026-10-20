@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -286,12 +287,13 @@ def cmd_up(args, runner: Runner) -> int:
         ) from None
     _tofu_root(pcfg.name)
     site = _site_playbook()
+    pool_dir = _kvm_pool_path(runner, pcfg, cfg) if pcfg.name == "kvm" else None
 
     alloc = allocate(spec, pcfg, state_root())
     d = deployment_dir(spec.name)
     ensure_secrets(d)
     try:
-        _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site)
+        _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir)
     except (RunError, SshWaitError) as e:
         raise PartialError(
             f"{e}; deployment {spec.name} is partially created; "
@@ -300,10 +302,41 @@ def cmd_up(args, runner: Runner) -> int:
     return 0
 
 
-def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site) -> None:
+def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
+    """Ask the hypervisor for the directory of the storage pool.
+
+    The libvirt provider reports a volume's backing path as absolute, so the root needs it.
+    """
+    host, port = split_port(pcfg.jump_host)
+    argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, _known_hosts())]
+    if port:
+        argv += ["-p", port]
+    argv += [host, "virsh", "pool-dumpxml", pcfg.storage_pool or ""]
+    where = "providers.kvm.storage_pool"
+    out = runner.run(argv, env=_base_env(cfg), quiet=True, capture=True)
+    try:
+        pool = ET.fromstring(out or "")
+    except ET.ParseError:
+        raise ConfigError(
+            f"virsh pool-dumpxml {pcfg.storage_pool} returned no pool XML", where
+        ) from None
+    kind = pool.get("type")
+    path = (pool.findtext("target/path") or "").strip()
+    if kind not in ("dir", "fs", "netfs") or not path.startswith("/"):
+        raise ConfigError(
+            f"pool {pcfg.storage_pool} is type {kind!r} with path {path or 'none'}, "
+            "a dir, fs or netfs pool with a target path is required",
+            where,
+        )
+    return path
+
+
+def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir=None) -> None:
     tofu_dir = d / "tofu"
     _sync_tofu_root(pcfg.name, tofu_dir)
-    tfvars = render_vars(spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key)
+    tfvars = render_vars(
+        spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key, pool_dir=pool_dir
+    )
     _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
 
     chdir = f"-chdir={tofu_dir}"

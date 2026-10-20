@@ -14,15 +14,45 @@ EXAMPLE = ROOT / "docs" / "config.example.yml"
 TOKEN = "olab-test-token-9f3a1c"
 
 
+POOL_XML = """<pool type='dir'>
+  <name>default</name>
+  <uuid>6f1c2a3e-0d4b-4c58-9a57-1f0e5b7d9c11</uuid>
+  <capacity unit='bytes'>1000204886016</capacity>
+  <allocation unit='bytes'>52428800</allocation>
+  <available unit='bytes'>999000000000</available>
+  <source>
+  </source>
+  <target>
+    <path>/storage</path>
+    <permissions>
+      <mode>0711</mode>
+      <owner>0</owner>
+      <group>0</group>
+    </permissions>
+  </target>
+</pool>
+"""
+
+
 class FakeRunner:
-    def __init__(self, fail_on: str | None = None):
+    def __init__(self, fail_on: str | None = None, stdout: dict[str, str] | None = None):
+        """`stdout` maps argv[0] to the text returned for a capture run.
+
+        A `virsh pool-dumpxml` call gets a dir pool at /storage unless scripted otherwise.
+        """
         self.calls: list[tuple[list[str], dict | None, Path | None]] = []
         self.fail_on = fail_on
+        self.stdout = stdout or {}
 
-    def run(self, argv, env=None, cwd=None, *, quiet=False):
+    def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
         self.calls.append((list(argv), env, cwd))
         if self.fail_on and argv[0] == self.fail_on:
             raise RunError(argv, 3)
+        if not capture:
+            return None
+        if argv[0] in self.stdout:
+            return self.stdout[argv[0]]
+        return POOL_XML if "pool-dumpxml" in argv else ""
 
     def argv0s(self):
         return [a[0] for a, _, _ in self.non_ssh()]
