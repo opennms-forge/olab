@@ -5,7 +5,7 @@ import json
 import yaml
 
 from olab import cli
-from tests.test_cli_up import FIXTURE, TOKEN, FakeRunner, _spec
+from tests.helpers import FIXTURE, TOKEN, FakeRunner, _spec
 
 
 def _dep(lab, name="first-lab"):
@@ -92,11 +92,29 @@ def test_down_unknown_name(lab, capsys):
 
 def test_down_missing_token_exit_2(lab, monkeypatch, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    _fake_state(lab)
     monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
     r = FakeRunner()
     assert cli.main(["down", "first-lab"], runner=r) == 2
     assert r.calls == [] and _dep(lab).exists()
     assert "PROXMOX_VE_API_TOKEN" in capsys.readouterr().err
+
+
+def test_down_without_state_needs_no_token(lab, monkeypatch):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
+    assert cli.main(["down", "first-lab"], runner=FakeRunner()) == 0
+    assert not _dep(lab).exists()
+
+
+def test_down_zero_byte_state_skips_tofu(lab, monkeypatch):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    (_dep(lab) / "tofu").mkdir(exist_ok=True)
+    (_dep(lab) / "tofu" / "terraform.tfstate").write_text("")
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert r.argv0s() == [] and not _dep(lab).exists()
 
 
 def test_show_lists(lab, capsys):

@@ -195,38 +195,36 @@ def cmd_down(args, runner: Runner) -> int:
     tofu_dir = d / "tofu"
     state = tofu_dir / "terraform.tfstate"
     has_state = state.is_file() and state.stat().st_size > 0
-    cfg = None
     if alloc is None:
         print(
             f"olab: warning: {d / 'allocation.json'} is missing or unreadable, "
             "removing the deployment without freeing addresses",
             file=sys.stderr,
         )
+    cfg = None
     try:
         cfg = load_config()
     except ConfigError:
         if has_state:
             raise
-    if cfg is not None and (alloc is not None or has_state):
+    if has_state:
         pcfg = _provider(cfg, alloc.provider if alloc else None)
         tofu_env = _tofu_env(cfg, pcfg)
-        if has_state:
-            chdir = f"-chdir={tofu_dir}"
-            try:
-                if not (tofu_dir / ".terraform").exists():
-                    runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
-                runner.run(
-                    ["tofu", chdir, "destroy", "-auto-approve", "-input=false"], env=tofu_env
-                )
-            except RunError as e:
-                raise PartialError(
-                    f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
-                ) from None
+        chdir = f"-chdir={tofu_dir}"
+        try:
+            if not (tofu_dir / ".terraform").exists():
+                runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
+            runner.run(["tofu", chdir, "destroy", "-auto-approve", "-input=false"], env=tofu_env)
+        except RunError as e:
+            raise PartialError(
+                f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
+            ) from None
     if alloc is not None and cfg is not None:
         _forget_host_keys(runner, alloc, _base_env(cfg))
+    # Remove the directory first: a failed rmtree must not leave a freed allocation behind.
+    shutil.rmtree(d)
     if alloc is not None:
         release(name, state_root())
-    shutil.rmtree(d)
     print(f"{name} is down")
     return 0
 

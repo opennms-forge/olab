@@ -4,7 +4,6 @@ import json
 import shlex
 import shutil
 import stat
-from pathlib import Path
 
 import pytest
 import yaml
@@ -12,60 +11,7 @@ import yaml
 import olab
 from olab import cli
 from olab.run import RunError
-
-ROOT = Path(__file__).parent.parent
-FIXTURE = ROOT / "tests" / "fixtures" / "first-lab.yml"
-EXAMPLE = ROOT / "docs" / "config.example.yml"
-TOKEN = "olab-test-token-9f3a1c"
-
-
-class FakeRunner:
-    def __init__(self, fail_on: str | None = None):
-        self.calls: list[tuple[list[str], dict | None, Path | None]] = []
-        self.fail_on = fail_on
-
-    def run(self, argv, env=None, cwd=None, *, quiet=False):
-        self.calls.append((list(argv), env, cwd))
-        if self.fail_on and argv[0] == self.fail_on:
-            raise RunError(argv, 3)
-
-    def argv0s(self):
-        return [a[0] for a, _, _ in self.non_ssh()]
-
-    def non_ssh(self):
-        return [c for c in self.calls if c[0][0] not in ("ssh", "ssh-keygen")]
-
-
-@pytest.fixture
-def lab(tmp_path, monkeypatch):
-    """A config in tmp_path, a state dir in tmp_path and OLAB_HOME at the repo."""
-    keys = tmp_path / "keys"
-    keys.mkdir()
-    (keys / "id.pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey olab@example.net\n")
-    (keys / "id").write_text("not a real key\n")
-    cfg = yaml.safe_load(EXAMPLE.read_text())
-    cfg["ssh_public_key"] = str(keys / "id.pub")
-    cfg["ssh_private_key"] = str(keys / "id")
-    cfg_path = tmp_path / "config.yml"
-    cfg_path.write_text(yaml.safe_dump(cfg))
-    state = tmp_path / "state"
-    monkeypatch.setenv("OLAB_CONFIG", str(cfg_path))
-    monkeypatch.setenv("OLAB_STATE_DIR", str(state))
-    monkeypatch.setenv("OLAB_HOME", str(ROOT))
-    monkeypatch.delenv("OLAB_COLLECTIONS", raising=False)
-    monkeypatch.delenv("TF_PLUGIN_CACHE_DIR", raising=False)
-    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
-    monkeypatch.setattr(cli, "_sleep", lambda s: None)
-    return {"tmp": tmp_path, "state": state, "cfg": cfg, "cfg_path": cfg_path}
-
-
-def _spec(tmp_path, **changes):
-    data = yaml.safe_load(FIXTURE.read_text())
-    data.update(changes)
-    path = tmp_path / "spec" / "lab.yml"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(yaml.safe_dump(data))
-    return path
+from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec
 
 
 def test_up_call_order(lab):
