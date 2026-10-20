@@ -65,3 +65,4 @@ image-push: ## Log in with REGISTRY_USER and OLAB_REGISTRY_TOKEN (env) and push 
 	docker push $(IMAGE)
 	docker tag $(IMAGE) $(IMAGE_REPO):latest
 	docker push $(IMAGE_REPO):latest
+	docker logout git.no42.org

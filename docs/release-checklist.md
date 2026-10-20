@@ -32,21 +32,34 @@ Run every step with `--provider $P` if it is not your default.
    ```
    olab endpoints first-lab
    ```
-4. [ ] Create 5 devices through the nl6 API from `10.42.0.1`, then `snmpget` one of them from core over the jump host.
-   Take the nl6 API port and the core address from `olab endpoints first-lab`.
+4. [ ] Create 5 devices through the nl6 API, then poll one from core.
+   Take the nl6 and core mgmt addresses from `olab endpoints first-lab`.
+   Run the curl from a host that reaches the nl6 mgmt address, for example over the jump host.
+   The devices start at `10.42.0.1`.
    ```
-   ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c <community> <nl6 device address> 1.3.6.1.2.1.1.1.0
+   ssh -J <jump_host> <user>@<nl6 mgmt address> \
+     "curl -fsS -X POST http://<nl6 mgmt address>:8080/api/v1/devices -H 'Content-Type: application/json' -d '{\"start_ip\":\"10.42.0.1\",\"device_count\":5,\"netmask\":\"16\"}'"
+   ```
+   Then run `snmpget` on the core VM.
+   Install the SNMP tools there first if they are missing (`apt-get install -y snmp`).
+   The nl6 default community is `public`.
+   ```
+   ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
    ```
 5. [ ] The Core web UI answers on port 8980.
    ```
    curl -fsS -o /dev/null -w '%{http_code}\n' http://<core mgmt address>:8980/opennms/login.jsp
    ```
 6. [ ] A second deployment comes up beside the first with disjoint addresses.
+   The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
-   olab up -f catalog/first-lab.yml --name first-lab-b --provider $P
+   mkdir -p scratch
+   sed 's/^name: first-lab$/name: first-lab-b/' catalog/first-lab.yml > scratch/first-lab-b.yml
+   olab up -f scratch/first-lab-b.yml --provider $P
    olab endpoints first-lab-b
    ```
-   Compare the mgmt and internal addresses, VM ids and VLANs with `first-lab`.
+   Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show first-lab` and `olab show first-lab-b`.
+   The raw values are in `allocation.json` under `$OLAB_STATE_DIR/deployments/<name>/`.
 7. [ ] Tear down both and check nothing is left.
    ```
    olab down first-lab
