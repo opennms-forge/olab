@@ -4,11 +4,11 @@ collections:
     type: git
     version: 8d94a8b5409badea985907e84afe36182f89256f  # v0.11.0
 
-  # Pinned to PR #886 head because no nl6 release contains the collection yet.
+  # Pinned to the nl6 main commit that merged the collection (PR #886); no nl6 release contains it yet.
   # Move this to the release tag before olab v0.1.0.
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
-    version: a03a6f7c
+    version: 05d4bdeb
 
   - name: community.postgresql
     version: "4.2.0"
