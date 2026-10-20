@@ -1,0 +1,157 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
+
+import pytest
+import yaml
+
+from olab.config import ConfigError, load_config
+
+EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+
+
+def _load_modified(tmp_path, mutate):
+    data = yaml.safe_load(EXAMPLE.read_text())
+    mutate(data)
+    p = tmp_path / "config.yml"
+    p.write_text(yaml.safe_dump(data))
+    return load_config(p)
+
+
+def _error(tmp_path, mutate) -> ConfigError:
+    with pytest.raises(ConfigError) as ei:
+        _load_modified(tmp_path, mutate)
+    return ei.value
+
+
+def test_loads_example():
+    cfg = load_config(EXAMPLE)
+    pve = cfg.provider("proxmox")
+    assert pve.mgmt.range_start == IPv4Address("192.0.2.100")
+    assert pve.mgmt.range_end == IPv4Address("192.0.2.199")
+    assert pve.mgmt.cidr == IPv4Network("192.0.2.0/24")
+    assert pve.mgmt.dns == [IPv4Address("192.0.2.1")]
+    assert pve.vm_id_range == (7000, 7999)
+    assert pve.vlan_range == (3000, 3099)
+    assert pve.internal_bridge == "vmbr1"
+    assert pve.template_vm_id == 9100
+    assert cfg.default_provider == "proxmox"
+    assert cfg.ssh_public_key == Path.home() / ".ssh" / "id_ed25519.pub"
+    assert cfg.provider("kvm").mgmt.bridge == "br0"
+
+
+def test_olab_config_env(monkeypatch):
+    monkeypatch.setenv("OLAB_CONFIG", str(EXAMPLE))
+    assert load_config().provider("kvm").storage_pool == "default"
+
+
+def test_missing_token_env_errors(monkeypatch):
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
+    pve = load_config(EXAMPLE).provider("proxmox")
+    with pytest.raises(ConfigError, match="PROXMOX_VE_API_TOKEN"):
+        pve.api_token()
+
+
+def test_token_read_at_call_time_and_not_exposed(monkeypatch):
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "s3cret-value")
+    pve = load_config(EXAMPLE).provider("proxmox")
+    assert pve.api_token() == "s3cret-value"
+    assert "s3cret-value" not in repr(pve)
+    assert "s3cret-value" not in str(pve)
+    assert "s3cret-value" not in repr(pve.__dict__)
+
+
+def test_range_outside_cidr(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["mgmt"]["range"] = "203.0.113.10-203.0.113.20"
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.mgmt.range"
+
+
+def test_gateway_outside_cidr(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["mgmt"]["gateway"] = "203.0.113.1"
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.mgmt.gateway"
+
+
+def test_range_reversed(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["mgmt"]["range"] = "192.0.2.199-192.0.2.100"
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.mgmt.range"
+
+
+def test_vlan_range_reversed(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["internal"]["vlan_range"] = "3099-3000"
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.internal.vlan_range"
+
+
+@pytest.mark.parametrize("keys", [{"bridge": "br0", "network": "olab-mgmt"}, {}])
+def test_kvm_mgmt_bridge_xor_network(tmp_path, keys):
+    def mutate(d):
+        m = d["providers"]["kvm"]["mgmt"]
+        m.pop("bridge")
+        m.update(keys)
+
+    assert _error(tmp_path, mutate).path == "providers.kvm.mgmt"
+
+
+def test_kvm_mgmt_network_alone_is_valid(tmp_path):
+    def mutate(d):
+        m = d["providers"]["kvm"]["mgmt"]
+        m.pop("bridge")
+        m["network"] = "olab-mgmt"
+
+    cfg = _load_modified(tmp_path, mutate)
+    assert cfg.provider("kvm").mgmt.network == "olab-mgmt"
+    assert cfg.provider("kvm").mgmt.bridge is None
+
+
+def test_proxmox_mgmt_requires_bridge(tmp_path):
+    def mutate(d):
+        del d["providers"]["proxmox"]["mgmt"]["bridge"]
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.mgmt"
+
+
+def test_unknown_provider():
+    with pytest.raises(ConfigError):
+        load_config(EXAMPLE).provider("aws")
+
+
+def test_unknown_provider_in_file(tmp_path):
+    def mutate(d):
+        d["providers"]["aws"] = {}
+
+    assert _error(tmp_path, mutate).path == "providers.aws"
+
+
+def test_missing_required_key(tmp_path):
+    def mutate(d):
+        del d["providers"]["proxmox"]["node"]
+
+    assert _error(tmp_path, mutate).path == "providers.proxmox.node"
+
+
+def test_default_provider_must_exist(tmp_path):
+    def mutate(d):
+        del d["providers"]["proxmox"]
+        d["default_provider"] = "proxmox"
+
+    assert _error(tmp_path, mutate).path == "default_provider"
+
+
+def test_default_provider_optional(tmp_path):
+    def mutate(d):
+        del d["default_provider"]
+
+    assert _load_modified(tmp_path, mutate).default_provider is None
+
+
+def test_missing_file(tmp_path):
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(tmp_path / "nope.yml")
