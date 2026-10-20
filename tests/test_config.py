@@ -155,3 +155,26 @@ def test_default_provider_optional(tmp_path):
 def test_missing_file(tmp_path):
     with pytest.raises(ConfigError, match="not found"):
         load_config(tmp_path / "nope.yml")
+
+
+def test_schema_error_does_not_echo_value(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["api_token_env"] = "tok@en!x=y"
+
+    err = _error(tmp_path, mutate)
+    assert err.path == "providers.proxmox.api_token_env"
+    assert "tok@en!x=y" not in str(err)
+
+
+def test_malformed_yaml_does_not_echo_content(tmp_path):
+    p = tmp_path / "config.yml"
+    p.write_text("providers: [\nsecret: tok@en!x=y\n  - : }{\n")
+    with pytest.raises(ConfigError) as ei:
+        load_config(p)
+    assert "tok@en!x=y" not in str(ei.value)
+    assert "line" in str(ei.value)
+
+
+def test_unreadable_path_is_config_error(tmp_path):
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_config(tmp_path)

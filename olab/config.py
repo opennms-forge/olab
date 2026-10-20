@@ -102,6 +102,23 @@ def _schema() -> dict:
     return json.loads(text)
 
 
+def _generic_message(err) -> str:
+    """Describe a schema failure without echoing the offending value."""
+    v, want = err.validator, err.validator_value
+    if v == "type":
+        names = [want] if isinstance(want, str) else list(want)
+        return "must be of type " + " or ".join(names)
+    if v == "pattern":
+        return f"must match {want}"
+    if v == "enum":
+        return f"must be one of {list(want)}"
+    if v == "const":
+        return f"must be {want!r}"
+    if v in ("minimum", "maximum", "minLength", "minProperties"):
+        return f"violates {v} {want}"
+    return f"is invalid ({v})"
+
+
 def _check_shape(data: Any) -> None:
     if not isinstance(data, dict):
         raise ConfigError("the config must be a mapping at the top level")
@@ -121,7 +138,7 @@ def _check_shape(data: Any) -> None:
         if extra:
             parts.append(extra[0])
             raise ConfigError("is not a known key", _fmt_path(parts))
-    raise ConfigError(err.message, _fmt_path(parts))
+    raise ConfigError(_generic_message(err), _fmt_path(parts))
 
 
 def _int_range(value: str, path: str) -> tuple[int, int]:
@@ -206,8 +223,13 @@ def load_config(path: Path | None = None) -> Config:
         data = yaml.safe_load(path.read_text())
     except FileNotFoundError:
         raise ConfigError(f"config file {path} not found, see docs/config.example.yml") from None
+    except OSError as e:
+        raise ConfigError(f"cannot read config file {path}: {e.strerror or 'I/O error'}") from None
     except yaml.YAMLError as e:
-        raise ConfigError(f"{path} is not valid YAML: {e}") from None
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = getattr(e, "problem", None) or "syntax error"
+        raise ConfigError(f"{path} is not valid YAML{where}: {problem}") from None
     _check_shape(data)
     providers = {n: _provider(n, raw) for n, raw in data["providers"].items()}
     default = data.get("default_provider")
