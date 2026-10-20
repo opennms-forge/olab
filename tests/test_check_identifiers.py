@@ -1,0 +1,49 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check-identifiers.py"
+
+
+def run(tmp_path, content, denylist=None, env_extra=None):
+    f = tmp_path / "sample.txt"
+    f.write_text(content)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    if denylist is not None:
+        d = tmp_path / "denylist"
+        d.write_text(denylist)
+        env["OLAB_DENYLIST"] = str(d)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_allows_documentation_ranges(tmp_path):
+    r = run(tmp_path, "192.0.2.5\n198.18.3.10\n10.42.0.1\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_flags_private_address(tmp_path):
+    # Built from parts so this file itself passes the guard.
+    bad = ".".join(["172", "16", "8", "9"])
+    r = run(tmp_path, f"host {bad} here\n")
+    assert r.returncode == 1
+    assert bad in r.stdout
+    assert "sample.txt:1:" in r.stdout
+
+
+def test_denylist_pattern(tmp_path):
+    r = run(tmp_path, "ssh host.example-lab.net\n", denylist="example-lab\\.net\n")
+    assert r.returncode == 1
+    assert "example-lab" in r.stdout
+
+
+def test_missing_denylist_is_ignored(tmp_path):
+    r = run(tmp_path, "ssh host.example.net\n")
+    assert r.returncode == 0
