@@ -30,10 +30,11 @@ def build_inventory(
     }
     hvars = host_vars(spec, alloc)
     hosts: dict[str, dict[str, Any]] = {}
-    groups: dict[str, dict[str, dict]] = {}
+    groups: dict[str, dict[str, dict]] = {"olab_nodes": {"hosts": {}}}
     for node in alloc.nodes:
         group = spec.components[node.component].kind.group
         hosts[node.hostname] = {"ansible_host": str(node.mgmt), **common, **hvars[node.hostname]}
+        groups["olab_nodes"]["hosts"][node.hostname] = {}
         groups.setdefault(group, {"hosts": {}})["hosts"][node.hostname] = {}
     for ext in spec.external.values():
         hosts[ext.name] = {

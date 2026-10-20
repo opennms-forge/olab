@@ -32,6 +32,8 @@ def test_inventory_groups(tmp_path):
     assert list(g["database"]["hosts"]) == ["first-lab-database"]
     assert list(g["core"]["hosts"]) == ["first-lab-core"]
     assert list(g["net_sim"]["hosts"]) == ["first-lab-nl6"]
+    nodes = ["first-lab-database", "first-lab-core", "first-lab-nl6"]
+    assert list(g["olab_nodes"]["hosts"]) == nodes
     for h in inv["hosts"].values():
         args = shlex.split(h["ansible_ssh_common_args"])
         assert f"UserKnownHostsFile={KH}" in args
@@ -46,6 +48,7 @@ def test_external_host_in_inventory(tmp_path):
     spec, alloc, cfg = _setup(tmp_path, ext)
     inv = build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]
     assert "loadgen" in inv["children"]["net_sim"]["hosts"]
+    assert "loadgen" not in inv["children"]["olab_nodes"]["hosts"]
     h = inv["hosts"]["loadgen"]
     assert (h["ansible_host"], h["ansible_user"], h["x"]) == ("203.0.113.20", "lab", 1)
     assert "ProxyCommand=" in h["ansible_ssh_common_args"]

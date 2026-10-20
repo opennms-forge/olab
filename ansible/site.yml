@@ -1,6 +1,6 @@
 ---
-- name: Prepare every olab host
-  hosts: all
+- name: Prepare every olab-created node
+  hosts: olab_nodes
   gather_facts: true
   become: true
   roles:
