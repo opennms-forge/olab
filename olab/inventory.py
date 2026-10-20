@@ -4,19 +4,25 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
 from olab.spec import Spec
+from olab.sshargs import ssh_common_args
 from olab.wiring import host_vars
 
 
 def build_inventory(
-    spec: Spec, alloc: Allocation, provider_cfg: ProviderConfig, private_key: Path
+    spec: Spec,
+    alloc: Allocation,
+    provider_cfg: ProviderConfig,
+    private_key: Path,
+    known_hosts: Path,
 ) -> dict[str, Any]:
-    ssh_args = f"-o ProxyJump={provider_cfg.jump_host} -o StrictHostKeyChecking=accept-new"
+    ssh_args = shlex.join(ssh_common_args(provider_cfg.jump_host, private_key, known_hosts))
     common = {
         "ansible_user": "olab",
         "ansible_ssh_private_key_file": str(private_key),

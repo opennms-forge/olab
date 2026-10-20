@@ -21,8 +21,9 @@ from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.inventory import build_inventory
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
-from olab.secrets import ensure_secrets
+from olab.secrets import SecretsError, ensure_secrets
 from olab.spec import Spec, SpecError, load_spec
+from olab.sshargs import ssh_common_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
 
@@ -36,6 +37,10 @@ _sleep = time.sleep
 
 class SshWaitError(Exception):
     """A host did not accept SSH in time."""
+
+
+class PartialError(Exception):
+    """A step failed after the deployment was allocated."""
 
 
 def _home() -> Path:
@@ -63,29 +68,47 @@ def _provider(cfg: Config, name: str | None) -> ProviderConfig:
     return cfg.provider(name)
 
 
-def _tofu_env(pcfg: ProviderConfig) -> dict[str, str]:
-    env = {}
+def _base_env(cfg: Config) -> dict[str, str]:
+    """The inherited environment without any provider token variable."""
+    names = {p.api_token_env for p in cfg.providers.values() if p.api_token_env}
+    return {k: v for k, v in os.environ.items() if k not in names}
+
+
+def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
+    env = _base_env(cfg)
     if pcfg.name == "proxmox":
         env["TF_VAR_proxmox_api_token"] = pcfg.api_token()
-    if os.environ.get("TF_PLUGIN_CACHE_DIR"):
-        env["TF_PLUGIN_CACHE_DIR"] = os.environ["TF_PLUGIN_CACHE_DIR"]
     return env
 
 
-def _ansible_env() -> dict[str, str]:
+def _ansible_env(cfg: Config) -> dict[str, str]:
     home = _home()
     return {
+        **_base_env(cfg),
         "ANSIBLE_CONFIG": str(home / "ansible" / "ansible.cfg"),
         "ANSIBLE_COLLECTIONS_PATH": os.environ.get("OLAB_COLLECTIONS") or str(home / "collections"),
     }
 
 
-def _sync_tofu_root(provider: str, dest: Path) -> None:
-    """Copy the provider root's .tf files into the deployment. State and .terraform stay."""
+def _tofu_root(provider: str) -> list[Path]:
     src = _home() / "providers" / provider
     files = sorted(src.glob("*.tf"))
     if not files:
         raise ConfigError(f"no OpenTofu root at {src}, check OLAB_HOME")
+    return files
+
+
+def _site_playbook() -> Path:
+    site = _home() / "ansible" / "site.yml"
+    if not site.is_file():
+        raise ConfigError(f"no playbook at {site}, check OLAB_HOME")
+    return site
+
+
+def _sync_tofu_root(provider: str, dest: Path) -> None:
+    """Copy the provider root's .tf files into the deployment. State and .terraform stay."""
+    files = _tofu_root(provider)
+    src = files[0].parent
     dest.mkdir(parents=True, exist_ok=True)
     for f in files:
         shutil.copyfile(f, dest / f.name)
@@ -97,38 +120,44 @@ def _sync_tofu_root(provider: str, dest: Path) -> None:
 def _ssh_argv(pcfg: ProviderConfig, private_key: Path, address: str) -> list[str]:
     return [
         "ssh",
-        "-o", "BatchMode=yes",
+        *ssh_common_args(pcfg.jump_host, private_key, _known_hosts()),
         "-o", "ConnectTimeout=5",
-        "-o", f"ProxyJump={pcfg.jump_host}",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", f"UserKnownHostsFile={_known_hosts()}",
-        "-i", str(private_key),
         f"{ADMIN_USER}@{address}",
         "true",
     ]  # fmt: skip
 
 
-def _wait_for_ssh(runner: Runner, alloc: Allocation, pcfg: ProviderConfig, key: Path) -> None:
+def _forget_host_keys(runner: Runner, alloc: Allocation, env: dict[str, str]) -> None:
+    """Drop stale keys: a mgmt address may now belong to a new VM with a new key."""
+    known = _known_hosts()
+    if not known.exists():
+        return
+    for node in alloc.nodes:
+        runner.run(["ssh-keygen", "-R", str(node.mgmt), "-f", str(known)], env=env, quiet=True)
+
+
+def _wait_for_ssh(
+    runner: Runner, alloc: Allocation, pcfg: ProviderConfig, key: Path, env: dict[str, str]
+) -> None:
     for node in alloc.nodes:
         argv = _ssh_argv(pcfg, key, str(node.mgmt))
         for attempt in range(1, SSH_ATTEMPTS + 1):
             try:
-                runner.run(argv)
+                runner.run(argv, env=env, quiet=True)
                 break
-            except RunError:
+            except RunError as e:
                 if attempt == SSH_ATTEMPTS:
+                    last = f": {e.output.splitlines()[-1]}" if e.output else ""
                     raise SshWaitError(
                         f"{node.hostname} ({node.mgmt}) did not accept SSH "
-                        f"after {SSH_ATTEMPTS} attempts"
+                        f"after {SSH_ATTEMPTS} attempts{last}"
                     ) from None
                 _sleep(SSH_DELAY)
 
 
 def _write_inventory(spec: Spec, alloc: Allocation, pcfg: ProviderConfig, cfg: Config, d: Path):
-    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key)
-    # Reuse the host keys accepted while waiting for SSH.
-    for host in inv["all"]["hosts"].values():
-        host["ansible_ssh_common_args"] += f" -o UserKnownHostsFile={_known_hosts()}"
+    # The known_hosts file is shared with the SSH wait, so accepted keys are reused.
+    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, _known_hosts())
     path = d / "inventory.yml"
     _atomic(path, yaml.safe_dump(inv, sort_keys=False))
     return path
@@ -152,7 +181,7 @@ def cmd_up(args, runner: Runner) -> int:
             raise SpecError(f"post_deploy[{i}]", f"playbook {pb} not found")
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
-    tofu_env = _tofu_env(pcfg)
+    tofu_env = _tofu_env(cfg, pcfg)
     if pcfg.name == "proxmox" and pcfg.template_vm_id is None:
         raise ConfigError(
             "template_vm_id is not set, run `olab prepare` and set it in the config",
@@ -164,10 +193,23 @@ def cmd_up(args, runner: Runner) -> int:
         raise ConfigError(
             f"cannot read {cfg.ssh_public_key}: {e.strerror or 'I/O error'}", "ssh_public_key"
         ) from None
+    _tofu_root(pcfg.name)
+    site = _site_playbook()
 
     alloc = allocate(spec, pcfg, state_root())
     d = deployment_dir(spec.name)
     ensure_secrets(d)
+    try:
+        _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site)
+    except (RunError, SshWaitError) as e:
+        raise PartialError(
+            f"{e}; deployment {spec.name} is partially created; "
+            f"re-run `olab up` or run `olab down {spec.name}`"
+        ) from None
+    return 0
+
+
+def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site) -> None:
     tofu_dir = d / "tofu"
     _sync_tofu_root(pcfg.name, tofu_dir)
     tfvars = render_vars(spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key)
@@ -181,12 +223,14 @@ def cmd_up(args, runner: Runner) -> int:
     endpoints = build_endpoints(spec, alloc, pcfg)
     write_endpoints(endpoints, d)
 
-    _wait_for_ssh(runner, alloc, pcfg, cfg.ssh_private_key)
+    plain_env = _base_env(cfg)
+    _forget_host_keys(runner, alloc, plain_env)
+    _wait_for_ssh(runner, alloc, pcfg, cfg.ssh_private_key, plain_env)
 
     secrets_arg = f"@{d / SECRETS_FILE}"
     play = ["ansible-playbook", "-i", str(inventory)]
-    env = _ansible_env()
-    runner.run([*play, str(_home() / "ansible" / "site.yml"), "-e", secrets_arg], env=env)
+    env = _ansible_env(cfg)
+    runner.run([*play, str(site), "-e", secrets_arg], env=env)
     for pb in spec.post_deploy:
         runner.run(
             [
@@ -199,7 +243,6 @@ def cmd_up(args, runner: Runner) -> int:
         )  # fmt: skip
 
     print(_summary(endpoints))
-    return 0
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -225,9 +268,9 @@ def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
         return args.func(args, runner)
     except SpecError as e:
         print(f"olab: error: {getattr(args, 'file', '')}: {e}", file=sys.stderr)
-    except (ConfigError, AllocationError) as e:
+    except (ConfigError, AllocationError, SecretsError) as e:
         print(f"olab: error: {e}", file=sys.stderr)
-    except (RunError, SshWaitError) as e:
+    except (RunError, SshWaitError, PartialError) as e:
         print(f"olab: error: {e}", file=sys.stderr)
         return 1
     return 2

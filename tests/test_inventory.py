@@ -1,6 +1,7 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 import json
+import shlex
 from pathlib import Path
 
 import yaml
@@ -13,6 +14,7 @@ from olab.spec import External, load_spec
 
 FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+KH = Path("/state dir/known_hosts")
 
 
 def _setup(tmp_path, external=None):
@@ -25,13 +27,16 @@ def _setup(tmp_path, external=None):
 
 def test_inventory_groups(tmp_path):
     spec, alloc, cfg = _setup(tmp_path)
-    inv = build_inventory(spec, alloc, cfg, Path("/k"))["all"]
+    inv = build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]
     g = inv["children"]
     assert list(g["database"]["hosts"]) == ["first-lab-database"]
     assert list(g["core"]["hosts"]) == ["first-lab-core"]
     assert list(g["net_sim"]["hosts"]) == ["first-lab-nl6"]
     for h in inv["hosts"].values():
-        assert f"ProxyJump={cfg.jump_host}" in h["ansible_ssh_common_args"]
+        args = shlex.split(h["ansible_ssh_common_args"])
+        assert f"UserKnownHostsFile={KH}" in args
+        proxy = [a for a in args if a.startswith("ProxyCommand=")]
+        assert len(proxy) == 1 and proxy[0].endswith(f"-W %h:%p {cfg.jump_host}")
     assert inv["hosts"]["first-lab-core"]["ansible_host"] == "192.0.2.101"
     assert inv["hosts"]["first-lab-core"]["ansible_user"] == "olab"
 
@@ -39,11 +44,11 @@ def test_inventory_groups(tmp_path):
 def test_external_host_in_inventory(tmp_path):
     ext = {"loadgen": External("loadgen", "203.0.113.20", "lab", ["net_sim"], {"x": 1})}
     spec, alloc, cfg = _setup(tmp_path, ext)
-    inv = build_inventory(spec, alloc, cfg, Path("/k"))["all"]
+    inv = build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]
     assert "loadgen" in inv["children"]["net_sim"]["hosts"]
     h = inv["hosts"]["loadgen"]
     assert (h["ansible_host"], h["ansible_user"], h["x"]) == ("203.0.113.20", "lab", 1)
-    assert "ProxyJump" in h["ansible_ssh_common_args"]
+    assert "ProxyCommand=" in h["ansible_ssh_common_args"]
 
 
 def test_endpoints_shape(tmp_path):

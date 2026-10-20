@@ -4,20 +4,25 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from typing import Protocol
 
 
 class RunError(Exception):
-    """A command failed. The message names the program and exit code, never the environment."""
+    """A command failed. The message names the program and exit code, never the environment.
 
-    def __init__(self, argv: list[str], returncode: int, reason: str = "") -> None:
+    `output` holds the captured stderr of a quiet run, for the caller to show if it wants.
+    """
+
+    def __init__(
+        self, argv: list[str], returncode: int, reason: str = "", output: str = ""
+    ) -> None:
         super().__init__(argv[0], returncode)
         self.argv = list(argv)
         self.returncode = returncode
         self.reason = reason
+        self.output = output
 
     def __str__(self) -> str:
         if self.reason:
@@ -27,24 +32,35 @@ class RunError(Exception):
 
 class Runner(Protocol):
     def run(
-        self, argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
+        self,
+        argv: list[str],
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+        *,
+        quiet: bool = False,
     ) -> None:
-        """Run argv. `env` holds variables added to the inherited environment.
+        """Run argv. `env` is the complete environment; None inherits the caller's.
 
-        Raises RunError when the command fails.
+        `quiet` captures the output instead of streaming it. Raises RunError on failure.
         """
 
 
 class SubprocessRunner:
-    """Run commands with stdout and stderr streamed to the terminal."""
+    """Run commands with stdout and stderr streamed to the terminal unless quiet."""
 
     def run(
-        self, argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
+        self,
+        argv: list[str],
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+        *,
+        quiet: bool = False,
     ) -> None:
-        full_env = {**os.environ, **env} if env else None
         try:
-            proc = subprocess.run(argv, env=full_env, cwd=cwd, check=False)
+            proc = subprocess.run(
+                argv, env=env, cwd=cwd, check=False, capture_output=quiet, text=True
+            )
         except FileNotFoundError:
             raise RunError(argv, 127, "not found on PATH") from None
         if proc.returncode != 0:
-            raise RunError(argv, proc.returncode)
+            raise RunError(argv, proc.returncode, output=(proc.stderr or "").strip())

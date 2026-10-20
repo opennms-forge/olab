@@ -14,13 +14,27 @@ FILE = "secrets.json"
 KEYS = ("postgres_password", "opennms_datasource_db_password")
 
 
-def ensure_secrets(dir: Path) -> dict[str, str]:
-    """Return the deployment's secrets, generating any that are missing."""
-    path = Path(dir) / FILE
+class SecretsError(Exception):
+    """secrets.json exists but cannot be used."""
+
+
+def _read(path: Path) -> dict[str, str]:
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError:
-        data = {}
+        return {}
+    except (OSError, ValueError):
+        raise SecretsError(f"{path}: unreadable secrets file, fix or remove it") from None
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        raise SecretsError(f"{path}: must be a JSON object of strings, fix or remove it")
+    os.chmod(path, 0o600)
+    return data
+
+
+def ensure_secrets(dir: Path) -> dict[str, str]:
+    """Return the deployment's secrets, generating any that are missing."""
+    path = Path(dir) / FILE
+    data = _read(path)
     missing = [k for k in KEYS if k not in data]
     if not missing:
         return data
