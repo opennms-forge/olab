@@ -1,0 +1,88 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+
+# Everything except the token arrives in olab.auto.tfvars.json, rendered by olab.tofu.render_vars.
+
+variable "deployment" {
+  type        = string
+  description = "Deployment name, used as a VM tag"
+}
+
+variable "nodes" {
+  type = map(object({
+    hostname   = string
+    memory_mib = number
+    vcpu       = number
+    disk_gb    = number
+    vm_id      = number
+    nics = list(object({
+      name            = string
+      network         = string
+      address         = string
+      prefix          = number
+      gateway         = optional(string)
+      bridge          = string
+      vlan            = optional(number)
+      libvirt_network = optional(string)
+    }))
+    routes = list(object({ to = string, via = string }))
+    dns    = list(string)
+  }))
+  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order."
+}
+
+variable "networks" {
+  type        = map(object({ cidr = string }))
+  description = "Internal networks of the deployment"
+}
+
+variable "ssh_public_key" {
+  type        = string
+  description = "Public key authorized for admin_user"
+}
+
+variable "admin_user" {
+  type        = string
+  description = "Login user cloud-init creates, with passwordless sudo"
+}
+
+variable "proxmox_endpoint" {
+  type        = string
+  description = "Proxmox VE API URL"
+}
+
+variable "proxmox_api_token" {
+  type        = string
+  sensitive   = true
+  description = "Proxmox VE API token. Passed as TF_VAR_proxmox_api_token, never written to a file."
+}
+
+variable "proxmox_insecure" {
+  type        = bool
+  description = "Skip TLS verification of the Proxmox VE API"
+}
+
+variable "proxmox_ssh_username" {
+  type        = string
+  description = "SSH user on the Proxmox node, used to upload cloud-init snippets"
+}
+
+variable "proxmox_node" {
+  type        = string
+  description = "Proxmox node that hosts the VMs"
+}
+
+variable "storage" {
+  type        = string
+  description = "Datastore for VM disks"
+}
+
+variable "snippets_datastore" {
+  type        = string
+  description = "File-based datastore with the snippets content type enabled, for cloud-init"
+}
+
+variable "template_vm_id" {
+  type        = number
+  description = "VM id of the template `olab prepare` built, cloned for every node"
+}

@@ -10,3 +10,6 @@ __pycache__/
 _bmad-output/
 _bmad/
 openspec/
+
+# OpenTofu
+.terraform/
