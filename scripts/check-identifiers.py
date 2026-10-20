@@ -63,9 +63,8 @@ def scan(path: str, denylist: list[re.Pattern]) -> list[str]:
             if not any(addr in net for net in ALLOWED):
                 findings.append(f"{path}:{no}: IPv4 {addr} outside allowed ranges")
         for pat in denylist:
-            m = pat.search(line)
-            if m:
-                findings.append(f"{path}:{no}: denylisted hostname {m.group()!r} (/{pat.pattern}/)")
+            if pat.search(line):
+                findings.append(f"{path}:{no}: denylisted hostname")
     return findings
 
 

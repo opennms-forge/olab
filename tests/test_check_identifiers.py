@@ -41,7 +41,8 @@ def test_flags_private_address(tmp_path):
 def test_denylist_pattern(tmp_path):
     r = run(tmp_path, "ssh host.example-lab.net\n", denylist="example-lab\\.net\n")
     assert r.returncode == 1
-    assert "example-lab" in r.stdout
+    assert "sample.txt:1: denylisted hostname" in r.stdout
+    assert "example-lab" not in r.stdout
 
 
 def test_missing_denylist_is_ignored(tmp_path):
