@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 import olab
+import olab.config
 from olab import cli
 from olab.run import RunError
 from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec
@@ -266,3 +267,53 @@ def test_python_dash_m(lab):
     )
     assert p.returncode == 0, p.stderr
     assert "first-lab: 3 nodes" in p.stdout
+
+
+def test_kvm_pool_path_parses_dir_pool(lab):
+    cfg = cli.load_config()
+    pcfg = cfg.provider("kvm")
+    r = FakeRunner()
+    assert cli._kvm_pool_path(r, pcfg, cfg) == "/storage"
+    argv, env, _ = r.calls[0]
+    assert argv[0] == "ssh" and argv[-3:] == ["virsh", "pool-dumpxml", pcfg.storage_pool]
+    assert "root@kvm.example.net" in argv
+    assert "PROXMOX_VE_API_TOKEN" not in env
+
+
+def test_kvm_pool_path_rejects_logical_pool(lab):
+    cfg = cli.load_config()
+    xml = "<pool type='logical'><name>default</name><target><path>/dev/vg0</path></target></pool>"
+    r = FakeRunner(stdout={"ssh": xml})
+    with pytest.raises(olab.config.ConfigError):
+        cli._kvm_pool_path(r, cfg.provider("kvm"), cfg)
+
+
+def test_kvm_pool_path_rejects_missing_path(lab):
+    cfg = cli.load_config()
+    r = FakeRunner(stdout={"ssh": "<pool type='dir'><name>default</name></pool>"})
+    with pytest.raises(olab.config.ConfigError):
+        cli._kvm_pool_path(r, cfg.provider("kvm"), cfg)
+
+
+def test_up_kvm_logical_pool_exit_2_before_tofu(lab, capsys):
+    xml = "<pool type='logical'><name>default</name></pool>"
+    r = FakeRunner(stdout={"ssh": xml})
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 2
+    assert r.argv0s() == []
+
+
+def test_up_kvm_resolves_pool_before_tofu(lab):
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
+    first = r.calls[0][0]
+    assert first[0] == "ssh" and "pool-dumpxml" in first
+    assert [a[0] for a, _, _ in r.calls].index("tofu") > 0
+    tfvars = next(lab["state"].rglob("olab.auto.tfvars.json"))
+    base = json.loads(tfvars.read_text())["base_volume"]
+    assert base == "/storage/olab-ubuntu-26.04-20260927.qcow2"
+
+
+def test_up_proxmox_makes_no_pool_call(lab):
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
+    assert not any("pool-dumpxml" in a for a, _, _ in r.calls)

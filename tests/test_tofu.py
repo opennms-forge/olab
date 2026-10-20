@@ -20,7 +20,10 @@ KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example
 def _render(tmp_path, provider="proxmox", key=PRIVATE_KEY, cfg=None, spec_file=FIXTURE):
     spec = load_spec(spec_file)
     cfg = cfg or load_config(EXAMPLE).provider(provider)
-    return render_vars(spec, allocate(spec, cfg, tmp_path), cfg, KEY, ssh_private_key=key)
+    pool = "/storage" if cfg.name == "kvm" else None
+    return render_vars(
+        spec, allocate(spec, cfg, tmp_path), cfg, KEY, ssh_private_key=key, pool_dir=pool
+    )
 
 
 def _kvm_cfg(**changes):
@@ -80,7 +83,7 @@ def test_render_kvm(tmp_path):
     assert core["vm_id"] is None
     assert [n["name"] for n in core["nics"]] == ["ens3", "ens4", "ens5"]
     assert core["nics"][0]["bridge"] == "br0"
-    assert v["base_volume"] == f"{BASE_IMAGE.name}.qcow2"
+    assert v["base_volume"] == f"/storage/{BASE_IMAGE.name}.qcow2"
     assert v["storage_pool"] == "default"
     assert core["nics"][2]["libvirt_network"] == "olab-first-lab-sim"
     assert "proxmox_ssh_private_key" not in v

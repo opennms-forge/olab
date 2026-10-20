@@ -38,10 +38,12 @@ class Runner(Protocol):
         cwd: Path | None = None,
         *,
         quiet: bool = False,
-    ) -> None:
+        capture: bool = False,
+    ) -> str | None:
         """Run argv. `env` is the complete environment; None inherits the caller's.
 
-        `quiet` captures the output instead of streaming it. Raises RunError on failure.
+        `quiet` captures the output instead of streaming it.
+        `capture` also returns stdout, and implies quiet. Raises RunError on failure.
         """
 
 
@@ -55,12 +57,14 @@ class SubprocessRunner:
         cwd: Path | None = None,
         *,
         quiet: bool = False,
-    ) -> None:
+        capture: bool = False,
+    ) -> str | None:
         try:
             proc = subprocess.run(
-                argv, env=env, cwd=cwd, check=False, capture_output=quiet, text=True
+                argv, env=env, cwd=cwd, check=False, capture_output=quiet or capture, text=True
             )
         except FileNotFoundError:
             raise RunError(argv, 127, "not found on PATH") from None
         if proc.returncode != 0:
             raise RunError(argv, proc.returncode, output=(proc.stderr or "").strip())
+        return proc.stdout if capture else None
