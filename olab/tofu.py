@@ -8,6 +8,7 @@ the CLI passes that as TF_VAR_proxmox_api_token.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from olab.allocate import Allocation
@@ -46,19 +47,20 @@ def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict
                 "gateway": None,
                 "bridge": cfg.internal_bridge if cfg.name == "proxmox" else None,
                 "vlan": net.vlan,
-                "libvirt_network": f"{alloc.deployment}-{name}" if cfg.name == "kvm" else None,
+                "libvirt_network": f"olab-{alloc.deployment}-{name}" if cfg.name == "kvm" else None,
             }
         )
     return nics
 
 
-def _provider_keys(cfg: ProviderConfig) -> dict[str, Any]:
+def _provider_keys(cfg: ProviderConfig, ssh_private_key: Path) -> dict[str, Any]:
     if cfg.name == "proxmox":
         user, sep, _ = cfg.jump_host.partition("@")
         return {
             "proxmox_endpoint": cfg.endpoint,
             "proxmox_insecure": cfg.insecure,
             "proxmox_ssh_username": user if sep else "root",
+            "proxmox_ssh_private_key": str(Path(ssh_private_key).expanduser().resolve()),
             "proxmox_node": cfg.node,
             "storage": cfg.storage,
             "snippets_datastore": cfg.snippets_datastore,
@@ -68,8 +70,20 @@ def _provider_keys(cfg: ProviderConfig) -> dict[str, Any]:
 
 
 def render_vars(
-    spec: Spec, alloc: Allocation, provider_cfg: ProviderConfig, ssh_public_key: str
+    spec: Spec,
+    alloc: Allocation,
+    provider_cfg: ProviderConfig,
+    ssh_public_key: str,
+    *,
+    ssh_private_key: Path,
 ) -> dict[str, Any]:
+    """Return the tfvars for this deployment.
+
+    `ssh_public_key` is the key text authorized on every node.
+    `ssh_private_key` is the path of the user's private key (config `ssh_private_key`).
+    On Proxmox the provider uploads snippets over SSH with it; tofu runs without an agent.
+    It is rendered as an absolute path, because the container mounts it at the same path.
+    """
     node_routes = routes(spec, alloc)
     nodes = {}
     for node in alloc.nodes:
@@ -91,5 +105,5 @@ def render_vars(
         "networks": {n.name: {"cidr": str(n.cidr)} for n in alloc.networks.values()},
         "ssh_public_key": ssh_public_key.strip(),
         "admin_user": ADMIN_USER,
-        **_provider_keys(provider_cfg),
+        **_provider_keys(provider_cfg, ssh_private_key),
     }

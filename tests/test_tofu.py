@@ -12,13 +12,14 @@ from olab.tofu import render_vars
 FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 ROOT = Path(__file__).parent.parent
+PRIVATE_KEY = Path("/keys/id_ed25519")
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net"
 
 
-def _render(tmp_path, provider="proxmox"):
+def _render(tmp_path, provider="proxmox", key=PRIVATE_KEY):
     spec = load_spec(FIXTURE)
     cfg = load_config(EXAMPLE).provider(provider)
-    return render_vars(spec, allocate(spec, cfg, tmp_path), cfg, KEY)
+    return render_vars(spec, allocate(spec, cfg, tmp_path), cfg, KEY, ssh_private_key=key)
 
 
 def test_render_first_lab_proxmox(tmp_path):
@@ -49,6 +50,13 @@ def test_render_first_lab_proxmox(tmp_path):
     assert v["ssh_public_key"] == KEY
     assert v["template_vm_id"] == 9100
     assert v["proxmox_ssh_username"] == "root"
+    assert v["proxmox_ssh_private_key"] == str(PRIVATE_KEY)
+
+
+def test_private_key_path_is_absolute(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    v = _render(tmp_path / "state", key=Path("keys/id_ed25519"))
+    assert v["proxmox_ssh_private_key"] == str((tmp_path / "keys" / "id_ed25519").resolve())
 
 
 def test_default_disk_from_kind(tmp_path):
@@ -65,6 +73,8 @@ def test_render_kvm(tmp_path):
     assert core["nics"][0]["bridge"] == "br0"
     assert v["base_volume"] == f"{BASE_IMAGE.name}.qcow2"
     assert v["storage_pool"] == "default"
+    assert core["nics"][2]["libvirt_network"] == "olab-first-lab-sim"
+    assert "proxmox_ssh_private_key" not in v
     assert "template_vm_id" not in v
 
 

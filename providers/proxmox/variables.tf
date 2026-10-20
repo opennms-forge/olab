@@ -31,6 +31,8 @@ variable "nodes" {
   description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order."
 }
 
+# Part of the render contract shared by every provider root. The KVM root
+# creates one libvirt network per entry; Proxmox only needs the VLAN per NIC.
 variable "networks" {
   type        = map(object({ cidr = string }))
   description = "Internal networks of the deployment"
@@ -65,6 +67,11 @@ variable "proxmox_insecure" {
 variable "proxmox_ssh_username" {
   type        = string
   description = "SSH user on the Proxmox node, used to upload cloud-init snippets"
+}
+
+variable "proxmox_ssh_private_key" {
+  type        = string
+  description = "Absolute path of the private key for proxmox_ssh_username. olab mounts it at the same path in its container."
 }
 
 variable "proxmox_node" {

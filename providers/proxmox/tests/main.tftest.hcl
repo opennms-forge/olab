@@ -32,6 +32,8 @@ run "plan_first_lab" {
     storage              = jsondecode(file("tests/first-lab.tfvars.json")).storage
     snippets_datastore   = jsondecode(file("tests/first-lab.tfvars.json")).snippets_datastore
     template_vm_id       = jsondecode(file("tests/first-lab.tfvars.json")).template_vm_id
+    # The fixture key path does not exist here. The provider is mocked, so a placeholder will do.
+    proxmox_ssh_private_key = "tests/placeholder-private-key"
   }
 
   assert {

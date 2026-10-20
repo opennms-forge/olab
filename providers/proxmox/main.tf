@@ -7,8 +7,10 @@ provider "proxmox" {
   insecure  = var.proxmox_insecure
 
   ssh {
-    agent    = true
-    username = var.proxmox_ssh_username
+    # olab runs tofu in a container without an ssh-agent. Only the private key is mounted.
+    agent       = false
+    username    = var.proxmox_ssh_username
+    private_key = file(var.proxmox_ssh_private_key)
   }
 }
 
@@ -157,6 +159,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
   }
 
   initialization {
+    datastore_id         = var.storage
     user_data_file_id    = proxmox_virtual_environment_file.user_data[each.key].id
     network_data_file_id = proxmox_virtual_environment_file.network_data[each.key].id
   }
