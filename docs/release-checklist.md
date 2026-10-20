@@ -18,6 +18,8 @@ Record each run in the History table at the end.
 ## Per provider
 
 Set `P` to `proxmox` or `kvm`.
+Deployment names are global across providers.
+When a lab from the other provider still exists, copy the catalog spec to a scratch file with a different `name:` first.
 Run every step with `--provider $P` if it is not your default.
 
 1. [ ] Prepare the host.
@@ -73,3 +75,5 @@ Run every step with `--provider $P` if it is not your default.
 
 | Date | olab version | Provider | Result | Notes |
 |------|--------------|----------|--------|-------|
+| 2026-10-21 | 0.1.0.dev0 (PR #1 head) | proxmox | pass | Steps 1-7 on a Proxmox VE 9.2.2 host. Template built by prepare; prepare is idempotent. Core polled 5 nl6 devices over the sim route; web UI 200. Two labs disjoint in mgmt, VM ids and VLANs; teardown left nothing. |
+| 2026-10-21 | 0.1.0.dev0 (PR #2 head) | kvm | pass | Steps 1-7 on a libvirt host with a bridged mgmt network. The first attempts found two bugs fixed in PR #2: relative backing path rejected by the provider, and the NIC rename at boot racing with the interface. `down` after the failed `up` cleaned up completely. |
