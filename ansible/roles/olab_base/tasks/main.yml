@@ -11,3 +11,5 @@
 - name: Check time synchronisation
   ansible.builtin.include_role:
     name: indigo423.opennms.timesync
+  vars:
+    timesync_retries: "{{ olab_base_timesync_retries }}"
