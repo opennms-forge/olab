@@ -1,5 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+from dataclasses import replace
 from ipaddress import IPv4Address
 from pathlib import Path
 
@@ -81,8 +82,7 @@ def test_release_frees_values(tmp_path):
 
 def test_exhausted_range_errors(tmp_path):
     pve = _pve()
-    mgmt = pve.mgmt.__class__(**{**pve.mgmt.__dict__, "range_end": IPv4Address("192.0.2.101")})
-    pve = pve.__class__(**{**pve.__dict__, "mgmt": mgmt})
+    pve = replace(pve, mgmt=replace(pve.mgmt, range_end=IPv4Address("192.0.2.101")))
     with pytest.raises(AllocationError) as ei:
         allocate(_spec(), pve, tmp_path)
     assert "3" in str(ei.value)
@@ -92,7 +92,7 @@ def test_exhausted_range_errors(tmp_path):
 
 def test_exhausted_vlans_errors(tmp_path):
     pve = _pve()
-    pve = pve.__class__(**{**pve.__dict__, "vlan_range": (3000, 3000)})
+    pve = replace(pve, vlan_range=(3000, 3000))
     with pytest.raises(AllocationError, match="providers.proxmox.internal.vlan_range"):
         allocate(_spec(), pve, tmp_path)
 
@@ -121,8 +121,40 @@ def test_deployment_dir_honours_env(tmp_path, monkeypatch):
     assert (tmp_path / "deployments" / "x").is_dir()
 
 
-def test_sibling_on_other_provider_is_ignored(tmp_path):
+def test_mgmt_blocks_across_providers(tmp_path):
+    cfg = load_config(EXAMPLE)
+    pve = cfg.provider("proxmox")
+    first = allocate(_spec(), pve, tmp_path)
+    kvm = cfg.provider("kvm")
+    kvm = replace(
+        kvm, mgmt=replace(kvm.mgmt, range_start=pve.mgmt.range_start, range_end=pve.mgmt.range_end)
+    )
+    other = allocate(_spec("other"), kvm, tmp_path)
+    assert not {n.mgmt for n in other.nodes} & {n.mgmt for n in first.nodes}
+    assert [str(n.mgmt) for n in other.nodes] == ["192.0.2.103", "192.0.2.104", "192.0.2.105"]
+    assert {n.vm_id for n in other.nodes} == {None}
+    assert {n.vlan for n in other.networks.values()} == {None}
+    third = allocate(_spec("third"), pve, tmp_path)
+    assert [n.vm_id for n in third.nodes] == [7003, 7004, 7005]
+    assert [third.networks["db"].vlan, third.networks["sim"].vlan] == [3002, 3003]
+
+
+def test_stray_file_in_deployments_is_ignored(tmp_path):
+    (tmp_path / "deployments").mkdir()
+    (tmp_path / "deployments" / ".DS_Store").write_text("x")
+    assert allocate(_spec(), _pve(), tmp_path).nodes[0].vm_id == 7000
+
+
+def test_corrupt_sibling_errors(tmp_path):
+    bad = tmp_path / "deployments" / "broken"
+    bad.mkdir(parents=True)
+    (bad / "allocation.json").write_text("{not json")
+    with pytest.raises(AllocationError, match="broken/allocation.json: unreadable"):
+        allocate(_spec(), _pve(), tmp_path)
+
+
+def test_other_provider_message(tmp_path):
     cfg = load_config(EXAMPLE)
     allocate(_spec(), cfg.provider("proxmox"), tmp_path)
-    kvm = allocate(_spec("other"), cfg.provider("kvm"), tmp_path)
-    assert str(kvm.nodes[0].mgmt) == str(cfg.provider("kvm").mgmt.range_start)
+    with pytest.raises(AllocationError, match="exists on provider proxmox"):
+        allocate(_spec(), cfg.provider("kvm"), tmp_path)

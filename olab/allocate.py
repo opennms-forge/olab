@@ -31,6 +31,11 @@ class Network:
 
 @dataclass(frozen=True)
 class Node:
+    """One VM.
+
+    `index` is the per-component ordinal (0 when count==1, else NN), not the host offset.
+    """
+
     key: str
     hostname: str
     component: str
@@ -101,6 +106,8 @@ def _load(path: Path) -> Allocation | None:
         return Allocation.from_json(json.loads(path.read_text()))
     except FileNotFoundError:
         return None
+    except (ValueError, KeyError, TypeError) as e:
+        raise AllocationError(f"{path}: unreadable allocation, fix or remove it") from e
 
 
 def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
@@ -113,7 +120,7 @@ def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
     if not base.is_dir():
         return out
     for d in sorted(base.iterdir()):
-        if d.name == exclude:
+        if d.name == exclude or not d.is_dir():
             continue
         alloc = _load(d / FILE)
         if alloc is None:
@@ -170,7 +177,12 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
     planned = _expand(spec)
     existing = _load(path)
     if existing is not None:
-        if existing.provider == provider_cfg.name and _matches(existing, spec, planned):
+        if existing.provider != provider_cfg.name:
+            raise AllocationError(
+                f"deployment {spec.name} exists on provider {existing.provider}; "
+                f"run `olab down {spec.name}` first"
+            )
+        if _matches(existing, spec, planned):
             return existing
         raise AllocationError(
             f"deployment {spec.name} exists with a different shape; "
@@ -182,7 +194,8 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
 
     pname = provider_cfg.name
     taken = used(state_root, spec.name)
-    mgmt_taken = {v for p, k, v in taken if p == pname and k == "mgmt"}
+    # Mgmt ranges may overlap across providers on one physical VLAN, so block all providers.
+    mgmt_taken = {v for _, k, v in taken if k == "mgmt"}
     mgmt = provider_cfg.mgmt
     addrs = _take(
         _addresses(mgmt.range_start, mgmt.range_end),
