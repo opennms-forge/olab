@@ -7,7 +7,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check-identifiers.py"
 
 
-def run(tmp_path, content, denylist=None, env_extra=None):
+def run(tmp_path, content, denylist=None):
     f = tmp_path / "sample.txt"
     f.write_text(content)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}

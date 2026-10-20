@@ -8,12 +8,12 @@ Owner: Ronny Trommer.
 `opennms-benchmark` mixes two kinds of work in one repository.
 Lab infrastructure (providers, component roles, deployment specs) changes slowly and should be reusable.
 Experiments (plans, runners, results) churn constantly.
-184 of about 635 commits touch only experiments or campaigns, and `experiments/` is 61 MB on disk against about 3 MB of lab code.
+A large share of its commits touch only experiments or campaigns, and `experiments/` is far larger on disk than the lab code.
 
 The mix causes two problems.
 Experiment churn buries infrastructure work.
 A result cannot be traced back to the exact lab code that produced it, because experiments bend shared lab code on their own branches.
-The PNNMS-13 benchmark shows both: it added `pg_stat_statements` to a shared role, a Prometheus job, and an `extra_hosts` hook in the Terraform inventory module, all uncommitted on an experiment branch.
+A recent benchmark shows both: it added `pg_stat_statements` to a shared role, a Prometheus job, and an `extra_hosts` hook in the Terraform inventory module, all uncommitted on an experiment branch.
 
 olab is a separate, versioned lab tool.
 You describe a deployment (which components, how many, what size, on which networks), and olab brings it up and reports where everything is.
@@ -41,7 +41,7 @@ Colleagues at OpenNMS and people in the community must be able to use it without
 These would make olab a failure even if it technically works.
 
 - olab contains anything specific to one experiment, customer or campaign. If a change is only needed by one user of the lab, it goes in that user's spec or overlay, not in olab.
-- The repository contains lab identifiers: hostnames such as `lechuck` or `mad-monkey`, `labmonkeys` domains, real IPs, VLAN ids, tokens, vault files or vault keys. These blocked publishing before (`opennms-vpa-poc` needed a history rewrite).
+- The repository contains lab identifiers: hostnames, domains, addresses or VLAN ids of the author's own lab, tokens, vault files or keys. Such identifiers have blocked publishing a lab repository before.
 - A user must install Terraform/OpenTofu, a specific Python, or Ansible collections by hand to run a lab.
 - olab forks or vendors copies of the `ansible-opennms` roles instead of consuming the collection.
 
