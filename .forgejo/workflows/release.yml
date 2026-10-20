@@ -1,0 +1,61 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: release
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: python-26.04
+    timeout-minutes: 30
+    env:
+      # The job image holds uv behind a mise shim with no default version selected.
+      MISE_UV_VERSION: "0.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag matches the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: make check-version TAG="$TAG"
+      - name: Write optional hostname denylist
+        env:
+          DENYLIST: ${{ secrets.OLAB_DENYLIST }}
+        run: |
+          if [ -n "$DENYLIST" ]; then
+            f="$RUNNER_TEMP/olab-denylist"
+            printf '%s\n' "$DENYLIST" > "$f"
+            echo "OLAB_DENYLIST=$f" >> "$GITHUB_ENV"
+          fi
+      - run: make tofu
+      - run: make check
+
+  image:
+    needs: check
+    # The no42 job image for this label carries the Docker CLI with buildx.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Smoke-test the image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: make image-smoke VERSION="${TAG#v}"
+      - name: Push the image
+        env:
+          TAG: ${{ github.ref_name }}
+          REGISTRY_USER: ${{ github.actor }}
+          OLAB_REGISTRY_TOKEN: ${{ secrets.OLAB_REGISTRY_TOKEN }}
+        run: make image-push VERSION="${TAG#v}"

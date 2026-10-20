@@ -1,0 +1,243 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Load and validate the per-user provider config."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from importlib import resources
+from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+
+from olab.spec import _fmt_path
+
+DEFAULT_CONFIG = Path("~/.config/olab/config.yml")
+
+
+class ConfigError(Exception):
+    """A config problem. `path` is the location in the config, when one applies."""
+
+    def __init__(self, message: str, path: str = "") -> None:
+        super().__init__(message)
+        self.message = message
+        self.path = path
+
+    def __str__(self) -> str:
+        return f"{self.path}: {self.message}" if self.path else self.message
+
+
+@dataclass(frozen=True)
+class MgmtNet:
+    cidr: IPv4Network
+    gateway: IPv4Address
+    dns: list[IPv4Address]
+    range_start: IPv4Address
+    range_end: IPv4Address
+    bridge: str | None = None
+    vlan: int | None = None
+    network: str | None = None
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    name: str
+    jump_host: str
+    mgmt: MgmtNet
+    # proxmox
+    endpoint: str | None = None
+    api_token_env: str | None = None
+    insecure: bool = False
+    node: str | None = None
+    storage: str | None = None
+    snippets_datastore: str | None = None
+    template_vm_id: int | None = None
+    vm_id_range: tuple[int, int] | None = None
+    internal_bridge: str | None = None
+    vlan_range: tuple[int, int] | None = None
+    # kvm
+    uri: str | None = None
+    storage_pool: str | None = None
+
+    def api_token(self) -> str:
+        """Read the token from the environment now. It is never stored on the object."""
+        if not self.api_token_env:
+            raise ConfigError(
+                f"provider {self.name} has no api_token_env", f"providers.{self.name}"
+            )
+        token = os.environ.get(self.api_token_env)
+        if not token:
+            raise ConfigError(
+                f"environment variable {self.api_token_env} is not set, "
+                f"export it with the {self.name} API token",
+                f"providers.{self.name}.api_token_env",
+            )
+        return token
+
+
+@dataclass(frozen=True)
+class Config:
+    ssh_public_key: Path
+    ssh_private_key: Path
+    providers: dict[str, ProviderConfig]
+    default_provider: str | None = None
+
+    def provider(self, name: str) -> ProviderConfig:
+        try:
+            return self.providers[name]
+        except KeyError:
+            raise ConfigError(
+                f"unknown provider {name!r}, configured: {sorted(self.providers)}",
+                f"providers.{name}",
+            ) from None
+
+
+def _schema() -> dict:
+    text = resources.files("olab").joinpath("schema", "config-v1.json").read_text()
+    return json.loads(text)
+
+
+def _generic_message(err) -> str:
+    """Describe a schema failure without echoing the offending value."""
+    v, want = err.validator, err.validator_value
+    if v == "type":
+        names = [want] if isinstance(want, str) else list(want)
+        return "must be of type " + " or ".join(names)
+    if v == "pattern":
+        return f"must match {want}"
+    if v == "enum":
+        return f"must be one of {list(want)}"
+    if v == "const":
+        return f"must be {want!r}"
+    if v in ("minimum", "maximum", "minLength", "minProperties"):
+        return f"violates {v} {want}"
+    return f"is invalid ({v})"
+
+
+def _check_shape(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise ConfigError("the config must be a mapping at the top level")
+    errors = sorted(
+        Draft202012Validator(_schema()).iter_errors(data),
+        key=lambda e: [str(p) for p in e.absolute_path],
+    )
+    if not errors:
+        return
+    err = errors[0]
+    parts = list(err.absolute_path)
+    if err.validator == "required":
+        parts.append([k for k in err.validator_value if k not in err.instance][0])
+        raise ConfigError("is required", _fmt_path(parts))
+    if err.validator == "additionalProperties":
+        extra = sorted(set(err.instance) - set(err.schema.get("properties", {})))
+        if extra:
+            parts.append(extra[0])
+            raise ConfigError("is not a known key", _fmt_path(parts))
+    raise ConfigError(_generic_message(err), _fmt_path(parts))
+
+
+def _int_range(value: str, path: str) -> tuple[int, int]:
+    lo, hi = (int(x) for x in value.split("-"))
+    if lo > hi:
+        raise ConfigError(f"start {lo} is greater than end {hi}", path)
+    return lo, hi
+
+
+def _addr(value: str, path: str) -> IPv4Address:
+    try:
+        return IPv4Address(value)
+    except ValueError as e:
+        raise ConfigError(str(e), path) from None
+
+
+def _mgmt(raw: dict, provider: str) -> MgmtNet:
+    base = f"providers.{provider}.mgmt"
+    try:
+        cidr = IPv4Network(raw["cidr"])
+    except ValueError as e:
+        raise ConfigError(str(e), f"{base}.cidr") from None
+    gateway = _addr(raw["gateway"], f"{base}.gateway")
+    dns = [_addr(d, f"{base}.dns[{i}]") for i, d in enumerate(raw["dns"])]
+    first, last = raw["range"].split("-")
+    start = _addr(first, f"{base}.range")
+    end = _addr(last, f"{base}.range")
+    if gateway not in cidr:
+        raise ConfigError(f"gateway {gateway} is outside {cidr}", f"{base}.gateway")
+    if start not in cidr or end not in cidr:
+        raise ConfigError(f"range {raw['range']} is outside {cidr}", f"{base}.range")
+    if start > end:
+        raise ConfigError(f"range start {start} is greater than end {end}", f"{base}.range")
+
+    bridge, network, vlan = raw.get("bridge"), raw.get("network"), raw.get("vlan")
+    if provider == "proxmox":
+        if network is not None:
+            raise ConfigError("network is a kvm key, use bridge", base)
+        if bridge is None:
+            raise ConfigError("bridge is required", base)
+    else:
+        if (bridge is None) == (network is None):
+            raise ConfigError("set exactly one of bridge or network", base)
+        if vlan is not None:
+            raise ConfigError("vlan is not supported on kvm", base)
+    return MgmtNet(cidr, gateway, dns, start, end, bridge=bridge, vlan=vlan, network=network)
+
+
+def _provider(name: str, raw: dict) -> ProviderConfig:
+    base = f"providers.{name}"
+    mgmt = _mgmt(raw["mgmt"], name)
+    if name == "proxmox":
+        return ProviderConfig(
+            name=name,
+            jump_host=raw["jump_host"],
+            mgmt=mgmt,
+            endpoint=raw["endpoint"],
+            api_token_env=raw["api_token_env"],
+            insecure=raw.get("insecure", False),
+            node=raw["node"],
+            storage=raw["storage"],
+            snippets_datastore=raw["snippets_datastore"],
+            template_vm_id=raw.get("template_vm_id"),
+            vm_id_range=_int_range(raw["vm_id_range"], f"{base}.vm_id_range"),
+            internal_bridge=raw["internal"]["bridge"],
+            vlan_range=_int_range(raw["internal"]["vlan_range"], f"{base}.internal.vlan_range"),
+        )
+    return ProviderConfig(
+        name=name,
+        jump_host=raw["jump_host"],
+        mgmt=mgmt,
+        uri=raw["uri"],
+        storage_pool=raw["storage_pool"],
+    )
+
+
+def load_config(path: Path | None = None) -> Config:
+    if path is None:
+        path = Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG)
+    path = Path(path).expanduser()
+    try:
+        data = yaml.safe_load(path.read_text())
+    except FileNotFoundError:
+        raise ConfigError(f"config file {path} not found, see docs/config.example.yml") from None
+    except OSError as e:
+        raise ConfigError(f"cannot read config file {path}: {e.strerror or 'I/O error'}") from None
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = getattr(e, "problem", None) or "syntax error"
+        raise ConfigError(f"{path} is not valid YAML{where}: {problem}") from None
+    _check_shape(data)
+    providers = {n: _provider(n, raw) for n, raw in data["providers"].items()}
+    default = data.get("default_provider")
+    if default is not None and default not in providers:
+        raise ConfigError(f"{default!r} is not under providers", "default_provider")
+    return Config(
+        ssh_public_key=Path(data["ssh_public_key"]).expanduser(),
+        ssh_private_key=Path(data["ssh_private_key"]).expanduser(),
+        providers=providers,
+        default_provider=default,
+    )

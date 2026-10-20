@@ -1,0 +1,3 @@
+---
+olab_base_apt_cache_valid_time: 3600
+olab_base_timesync_retries: 6

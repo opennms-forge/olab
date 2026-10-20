@@ -1,0 +1,18 @@
+---
+- name: Wait for cloud-init to finish
+  ansible.builtin.command: cloud-init status --wait
+  register: olab_base_cloud_init
+  # Exit code 2 means done with recoverable errors, for example deprecation warnings.
+  failed_when: olab_base_cloud_init.rc not in [0, 2]
+  changed_when: false
+
+- name: Refresh the apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ olab_base_apt_cache_valid_time }}"
+
+- name: Check time synchronisation
+  ansible.builtin.include_role:
+    name: indigo423.opennms.timesync
+  vars:
+    timesync_retries: "{{ olab_base_timesync_retries }}"

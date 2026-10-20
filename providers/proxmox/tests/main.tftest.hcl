@@ -1,0 +1,58 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+
+# Plans the first lab against a mocked provider, so it runs without a Proxmox host.
+mock_provider "proxmox" {
+  # The VM validates snippet ids, so the mock must return a well-formed one.
+  mock_resource "proxmox_virtual_environment_file" {
+    defaults = {
+      id = "local:snippets/mock.yaml"
+    }
+  }
+}
+
+variables {
+  proxmox_api_token = "mock-token"
+}
+
+run "plan_first_lab" {
+  command = plan
+
+  variables {
+    # Same values the CLI writes to olab.auto.tfvars.json, kept in sync by tests/test_tofu.py.
+    deployment           = jsondecode(file("tests/first-lab.tfvars.json")).deployment
+    nodes                = jsondecode(file("tests/first-lab.tfvars.json")).nodes
+    networks             = jsondecode(file("tests/first-lab.tfvars.json")).networks
+    ssh_public_key       = jsondecode(file("tests/first-lab.tfvars.json")).ssh_public_key
+    admin_user           = jsondecode(file("tests/first-lab.tfvars.json")).admin_user
+    proxmox_endpoint     = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_endpoint
+    proxmox_insecure     = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_insecure
+    proxmox_ssh_username = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_ssh_username
+    proxmox_node         = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_node
+    storage              = jsondecode(file("tests/first-lab.tfvars.json")).storage
+    snippets_datastore   = jsondecode(file("tests/first-lab.tfvars.json")).snippets_datastore
+    template_vm_id       = jsondecode(file("tests/first-lab.tfvars.json")).template_vm_id
+    # The fixture key path does not exist here. The provider is mocked, so a placeholder will do.
+    proxmox_ssh_private_key = "tests/placeholder-private-key"
+  }
+
+  assert {
+    condition     = length(proxmox_virtual_environment_vm.vm) == 3
+    error_message = "expected three VMs"
+  }
+
+  assert {
+    condition     = sort([for vm in proxmox_virtual_environment_vm.vm : tostring(vm.vm_id)]) == tolist(["7000", "7001", "7002"])
+    error_message = "expected VM ids 7000..7002"
+  }
+
+  assert {
+    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : vm.machine == "pc"])
+    error_message = "machine type must be pc so guest NICs are ens18, ens19, ..."
+  }
+
+  assert {
+    condition     = strcontains(proxmox_virtual_environment_file.network_data["core"].source_raw[0].data, "10.42.0.0/16")
+    error_message = "core's cloud-init network config must carry the route to nl6's simulated network"
+  }
+}

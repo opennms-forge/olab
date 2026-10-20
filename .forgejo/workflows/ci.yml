@@ -1,0 +1,38 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # The no42 job image for this label carries Python, uv, make and curl.
+    runs-on: python-26.04
+    timeout-minutes: 30
+    env:
+      # The job image holds uv behind a mise shim with no default version selected.
+      MISE_UV_VERSION: "0.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write optional hostname denylist
+        env:
+          DENYLIST: ${{ secrets.OLAB_DENYLIST }}
+        run: |
+          if [ -n "$DENYLIST" ]; then
+            f="$RUNNER_TEMP/olab-denylist"
+            printf '%s\n' "$DENYLIST" > "$f"
+            echo "OLAB_DENYLIST=$f" >> "$GITHUB_ENV"
+          fi
+      - run: make tofu
+      - run: make check

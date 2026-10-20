@@ -1,0 +1,157 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+import json
+
+import yaml
+
+from olab import cli
+from tests.helpers import FIXTURE, TOKEN, FakeRunner, _spec
+
+
+def _dep(lab, name="first-lab"):
+    return lab["state"] / "deployments" / name
+
+
+def _fake_state(lab, name="first-lab"):
+    (_dep(lab, name) / "tofu").mkdir(exist_ok=True)
+    (_dep(lab, name) / "tofu" / "terraform.tfstate").write_text('{"resources": [1]}')
+
+
+def test_down_destroys_and_frees(lab):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    _fake_state(lab)
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert r.argv0s() == ["tofu", "tofu"]
+    init, destroy = (a for a, _, _ in r.non_ssh())
+    assert "init" in init and "destroy" in destroy
+    assert "-auto-approve" in destroy and "-input=false" in destroy
+    assert not _dep(lab).exists()
+    other = _spec(lab["tmp"], name="other-lab")
+    assert cli.main(["up", "-f", str(other)], runner=FakeRunner()) == 0
+    alloc = json.loads((_dep(lab, "other-lab") / "allocation.json").read_text())
+    assert "192.0.2.100" in [n["mgmt"] for n in alloc["nodes"]]
+
+
+def test_down_env_has_token_only_for_tofu(lab):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    _fake_state(lab)
+    (_dep(lab) / "tofu" / ".terraform").mkdir()
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert r.argv0s() == ["tofu"]
+    for _argv, env, _ in r.calls:
+        assert env is not None and "PROXMOX_VE_API_TOKEN" not in env
+        assert env["TF_VAR_proxmox_api_token"] == TOKEN
+
+
+def test_down_after_failed_up(lab):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner(fail_on="tofu")) == 1
+    assert _dep(lab).exists()
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert not _dep(lab).exists()
+    assert "destroy" not in [a for argv, _, _ in r.calls for a in argv]
+
+
+def test_down_forgets_host_keys(lab):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    known = lab["state"] / "known_hosts"
+    known.write_text("")
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert [a for a, _, _ in r.calls if a[0] == "ssh-keygen"] == [
+        ["ssh-keygen", "-R", addr, "-f", str(known)]
+        for addr in ("192.0.2.100", "192.0.2.101", "192.0.2.102")
+    ]
+
+
+def test_down_destroy_failure_keeps_dir(lab, capsys):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    _fake_state(lab)
+    assert cli.main(["down", "first-lab"], runner=FakeRunner(fail_on="tofu")) == 1
+    assert (_dep(lab) / "allocation.json").is_file()
+    assert "olab down first-lab" in capsys.readouterr().err
+
+
+def test_down_unreadable_allocation_still_removes(lab, capsys):
+    d = _dep(lab)
+    d.mkdir(parents=True)
+    (d / "allocation.json").write_text("{nope")
+    assert cli.main(["down", "first-lab"], runner=FakeRunner()) == 0
+    assert not d.exists()
+    assert "unreadable" in capsys.readouterr().err
+
+
+def test_down_unknown_name(lab, capsys):
+    r = FakeRunner()
+    assert cli.main(["down", "nope"], runner=r) == 2
+    assert r.calls == []
+    assert "no deployment nope" in capsys.readouterr().err
+
+
+def test_down_missing_token_exit_2(lab, monkeypatch, capsys):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    _fake_state(lab)
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 2
+    assert r.calls == [] and _dep(lab).exists()
+    assert "PROXMOX_VE_API_TOKEN" in capsys.readouterr().err
+
+
+def test_down_without_state_needs_no_token(lab, monkeypatch):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
+    assert cli.main(["down", "first-lab"], runner=FakeRunner()) == 0
+    assert not _dep(lab).exists()
+
+
+def test_down_zero_byte_state_skips_tofu(lab, monkeypatch):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    (_dep(lab) / "tofu").mkdir(exist_ok=True)
+    (_dep(lab) / "tofu" / "terraform.tfstate").write_text("")
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN")
+    r = FakeRunner()
+    assert cli.main(["down", "first-lab"], runner=r) == 0
+    assert r.argv0s() == [] and not _dep(lab).exists()
+
+
+def test_show_lists(lab, capsys):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    other = _spec(lab["tmp"], name="other-lab")
+    assert cli.main(["up", "-f", str(other), "--provider", "kvm"], runner=FakeRunner()) == 0
+    bad = _dep(lab, "broken")
+    bad.mkdir()
+    (bad / "allocation.json").write_text("{nope")
+    capsys.readouterr()
+    assert cli.main(["show"], runner=FakeRunner()) == 0
+    out = capsys.readouterr().out
+    assert "first-lab" in out and "proxmox" in out and "192.0.2.100" in out
+    assert "other-lab" in out and "kvm" in out
+    assert "broken (unreadable)" in out
+
+
+def test_show_name_prints_summary(lab, capsys):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    capsys.readouterr()
+    assert cli.main(["show", "first-lab"]) == 0
+    out = capsys.readouterr().out
+    assert "first-lab is up on proxmox" in out and "8980" in out
+    assert cli.main(["show", "nope"]) == 2
+
+
+def test_endpoints_formats(lab, capsys):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    capsys.readouterr()
+    assert cli.main(["endpoints", "first-lab"]) == 0
+    assert json.loads(capsys.readouterr().out)["deployment"] == "first-lab"
+    assert cli.main(["endpoints", "first-lab", "--format", "yaml"]) == 0
+    assert yaml.safe_load(capsys.readouterr().out)["deployment"] == "first-lab"
+
+
+def test_endpoints_missing_hints_up(lab, capsys):
+    _dep(lab).mkdir(parents=True)
+    assert cli.main(["endpoints", "first-lab"]) == 2
+    assert "olab up" in capsys.readouterr().err
+    assert cli.main(["endpoints", "nope"]) == 2

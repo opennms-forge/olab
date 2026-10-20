@@ -1,2 +1,183 @@
 # olab
 
+olab brings OpenNMS labs up on a Proxmox VE or KVM host and tears them down again.
+You describe a lab in a small YAML spec: which components, which versions, which sizes and which networks.
+olab creates the VMs with OpenTofu, configures them with the `indigo423.opennms` and `labmonkeys.nl6` Ansible collections, and writes an endpoints file that tells you where everything is.
+olab ships as a container image, so the only thing you install on your machine is Docker and a small wrapper script.
+
+## Prerequisites
+
+- Docker on the machine you run olab from.
+- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`.
+  olab does not use `become`, and a stock Proxmox VE has no `sudo`.
+- For Proxmox, an API token for the Proxmox API.
+- A management network with internet access.
+  Each VM installs packages through cloud-init at first boot.
+- An SSH key pair without a passphrase.
+  The container has no ssh-agent, so olab reads the private key file directly.
+  Its public key must be in `root`'s `authorized_keys` on the hypervisor.
+
+## Install the wrapper
+
+The wrapper `bin/olab` runs the olab image with your config, your state and the current directory mounted.
+Copy it onto your `PATH` from a checkout of this repository:
+
+```sh
+mkdir -p ~/.local/bin
+install -m 0755 bin/olab ~/.local/bin/olab
+```
+
+The wrapper runs `git.no42.org/no42/olab` with the tag it was released with.
+The registry is private, so run `docker login git.no42.org` before the first released tag is pulled.
+Until a release exists, build the image from the checkout:
+
+```sh
+make image
+olab --version
+```
+
+`make image` tags the image `git.no42.org/no42/olab:0.1.0.dev0`, the wrapper's default tag.
+
+The wrapper mounts the current directory at `/work` in the container.
+Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
+
+## Configure olab
+
+Write `~/.config/olab/config.yml`.
+Start from [docs/config.example.yml](docs/config.example.yml) and keep only the provider you use.
+The config names your SSH keys, the hypervisor, its storage, the management network and an address range olab may hand out.
+It never holds the Proxmox token itself.
+`api_token_env` names the environment variable that holds it:
+
+```sh
+export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
+```
+
+## Prepare the host
+
+Run this once per hypervisor:
+
+```sh
+olab prepare
+```
+
+It downloads the pinned Ubuntu 26.04 cloud image to the host.
+On Proxmox it creates a VM template from it and prints the template id.
+Put that id into the config as `providers.proxmox.template_vm_id`.
+On KVM it creates the `mgmt.network` libvirt network as NAT when you set one and it does not exist yet.
+`olab prepare` never changes host networking on Proxmox, so the bridges in the config must already exist.
+
+## Bring up the first lab
+
+`catalog/first-lab.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.5 and the nl6 network simulator:
+
+```sh
+olab validate -f catalog/first-lab.yml
+olab up -f catalog/first-lab.yml
+```
+
+The image carries the same file as `/opt/olab/catalog/first-lab.yml`, so `olab up -f /opt/olab/catalog/first-lab.yml` works from any directory.
+`olab up` prints a summary when it is done.
+Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
+Changing the components, their `count` or their networks needs `olab down` first.
+
+## Read the endpoints
+
+```sh
+olab show                       # all deployments
+olab show first-lab             # one deployment
+olab endpoints first-lab        # JSON
+olab endpoints first-lab --format yaml
+```
+
+The endpoints file lists every host with its management address, its internal network addresses and its ports.
+The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -J root@pve.example.net olab@192.0.2.101`.
+`jump_host` must be the Proxmox node named in `node`.
+The template is built where `prepare` connects, and clones use local storage.
+olab also keeps the file at `~/.local/share/olab/deployments/first-lab/endpoints.json`.
+
+## Tear it down
+
+```sh
+olab down first-lab
+```
+
+`down` destroys the VMs, removes the deployment state and frees its addresses.
+It also works on a deployment whose `up` failed halfway.
+
+## Customize a lab
+
+Copy a catalog spec next to your experiment and change it.
+The field reference is [docs/spec-reference.md](docs/spec-reference.md).
+olab offers three hooks, and olab code never changes for one lab.
+
+**Component vars** are passed to the collection role of that component:
+
+```yaml
+components:
+  core:
+    kind: opennms-core
+    version: "36.0.5"
+    size: xlarge
+    networks: [db, sim]
+    vars:
+      opennms_jvm_conf: {JAVA_HEAP_SIZE: 8192}
+```
+
+**Post-deploy playbooks** are your own playbooks.
+olab runs them after its own deployment, against the same inventory.
+Paths are relative to the spec file.
+Each playbook gets `olab_endpoints_file` with the path of the endpoints file:
+
+```yaml
+post_deploy:
+  - playbooks/prometheus-scrape.yml
+```
+
+**External hosts** are machines olab adds to the inventory and the endpoints file but never creates or destroys:
+
+```yaml
+external:
+  loadgen:
+    address: 192.0.2.50
+    user: ubuntu
+    groups: [loadgen]
+    vars: {loadgen_threads: 8}
+```
+
+## Pin the olab version
+
+The wrapper runs the image tag from the first of these that is set:
+
+1. the `OLAB_VERSION` environment variable,
+2. a `.olab-version` file in the current directory,
+3. the version the wrapper was released with.
+
+Commit a `.olab-version` next to an experiment's spec, and a later rerun uses the same olab:
+
+```sh
+echo 0.1.0 > .olab-version
+```
+
+## Known limitations
+
+- On KVM, olab does not verify the hypervisor's SSH host key for the libvirt connection.
+  The libvirt provider only supports `known_hosts_verify=ignore`.
+- Passphrase-protected SSH keys do not work, because the container has no ssh-agent.
+- Nodes install the QEMU guest agent through cloud-init at first boot, so the first boot needs internet access and takes a few minutes longer.
+- The wrapper always uses `~/.config/olab` and `~/.local/share/olab`.
+  It ignores `OLAB_CONFIG` and `OLAB_STATE_DIR` set on the host.
+- `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
+- The container runs as `root`.
+  On a Linux host, files olab writes to `~/.local/share/olab` belong to `root`.
+
+## Development
+
+Run `make help` for the development targets.
+`make check` runs lint, tests and the identifier guard.
+`make image` builds the container image and `make image-smoke` checks it.
+See `docs/design.md` for the design.
+
+`make check-identifiers` rejects lab hostnames matching the regexes in `$OLAB_DENYLIST`, one per line.
+Set `OLAB_DENYLIST` as a repository secret for CI and keep the patterns in `~/.config/olab/denylist` locally.
+Never commit the patterns.
