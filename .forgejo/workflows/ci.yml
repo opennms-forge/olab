@@ -3,15 +3,28 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
-    runs-on: docker
-    container:
-      image: python:3.12-bookworm@sha256:5560e9ab8709f459489e5b8aa696eda8a07ef821e14bb122be62d91234bfa98b
+    # The no42 job image for this label carries Python, uv, make and curl.
+    runs-on: python-26.04
+    timeout-minutes: 30
+    env:
+      # The job image holds uv behind a mise shim with no default version selected.
+      MISE_UV_VERSION: "0.13"
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Write optional hostname denylist
         env:
           DENYLIST: ${{ secrets.OLAB_DENYLIST }}

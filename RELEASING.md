@@ -18,4 +18,5 @@ A tag that differs from `__version__` fails the workflow before anything is buil
 
 ## Runner
 
-The image job needs a runner labelled `docker` that exposes a Docker daemon, through DinD or the host socket.
+CI and the release check run on the no42 `python-26.04` runner label.
+The image job runs on the `ubuntu-26.04` label, whose job image carries the Docker CLI with buildx; the runner must give it access to a Docker daemon.

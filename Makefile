@@ -23,10 +23,16 @@ help: ## Show this help
 
 venv: $(STAMP) ## Create the dev virtualenv
 
+# uv when available: the no42 job images ship uv but not python3-venv.
 $(STAMP): pyproject.toml requirements.txt requirements-dev.txt
-	$(PYTHON) -m venv $(VENV)
-	$(BIN)/pip install --quiet --upgrade pip
-	$(BIN)/pip install --quiet -r requirements-dev.txt
+	@if uv --version >/dev/null 2>&1; then \
+	  uv venv --quiet --allow-existing --python $(PYTHON) $(VENV) && \
+	  uv pip install --quiet --python $(BIN)/python -r requirements-dev.txt; \
+	else \
+	  $(PYTHON) -m venv $(VENV) && \
+	  $(BIN)/pip install --quiet --upgrade pip && \
+	  $(BIN)/pip install --quiet -r requirements-dev.txt; \
+	fi
 	touch $@
 
 check: tofu lint test check-identifiers ## Run everything CI runs
