@@ -7,7 +7,7 @@ STAMP  := $(VENV)/.stamp
 IMAGE  ?= olab:dev
 
 .DEFAULT_GOAL := help
-.PHONY: help venv check lint test check-identifiers image
+.PHONY: help venv check lint test check-identifiers image collections
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -22,11 +22,14 @@ $(STAMP): pyproject.toml requirements.txt requirements-dev.txt
 
 check: lint test check-identifiers ## Run everything CI runs
 
+collections: $(STAMP) ## Install the pinned Ansible collections into build/collections
+	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(BIN)/ansible-galaxy collection install -r ansible/requirements.yml -p build/collections
+
 lint: $(STAMP) ## ruff, yamllint, ansible-lint and tofu fmt (when present)
 	$(BIN)/ruff check .
 	$(BIN)/ruff format --check .
 	git ls-files -z '*.yml' '*.yaml' | xargs -0 $(BIN)/yamllint -c .yamllint.yml
-	@if [ -d ansible ]; then PATH="$(CURDIR)/$(BIN):$$PATH" $(BIN)/ansible-lint ansible; else echo "lint: no ansible/, skipping ansible-lint"; fi
+	@if [ -d ansible ]; then $(MAKE) --no-print-directory collections >/dev/null && ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" PATH="$(CURDIR)/$(BIN):$$PATH" $(BIN)/ansible-lint ansible; else echo "lint: no ansible/, skipping ansible-lint"; fi
 	@if [ -d providers ]; then tofu fmt -check -recursive providers; else echo "lint: no providers/, skipping tofu fmt"; fi
 
 test: $(STAMP) ## pytest, then tofu test per provider root (when present)

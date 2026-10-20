@@ -1,0 +1,18 @@
+---
+collections:
+  - name: https://github.com/opennms-forge/ansible-opennms.git
+    type: git
+    version: 8d94a8b5409badea985907e84afe36182f89256f  # v0.11.0
+
+  # Pinned to PR #886 head because no nl6 release contains the collection yet.
+  # Move this to the release tag before olab v0.1.0.
+  - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
+    type: git
+    version: 4e487560
+
+  - name: community.postgresql
+    version: "4.2.0"
+  - name: community.general
+    version: "13.4.0"
+  - name: ansible.posix
+    version: "2.2.2"

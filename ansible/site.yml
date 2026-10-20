@@ -1,0 +1,28 @@
+---
+- name: Prepare every olab host
+  hosts: all
+  gather_facts: true
+  become: true
+  roles:
+    - olab_base
+
+- name: Deploy PostgreSQL
+  hosts: database
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.stub_pgsql
+
+- name: Deploy OpenNMS Core
+  hosts: core
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.opennms_core
+
+- name: Deploy nl6
+  hosts: net_sim
+  gather_facts: true
+  become: true
+  roles:
+    - labmonkeys.nl6.nl6
