@@ -8,7 +8,7 @@ Record each run in the History table at the end.
 ## Before you start
 
 - [ ] `make check` passes on the release commit.
-- [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin points at the nl6 release tag, not the PR commit.
+- [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
 - [ ] In `catalog/first-lab.yml`, the nl6 component version is that nl6 release.
 - [ ] `make image-smoke` passes on an `arm64` host.
 - [ ] `make image-smoke` passes on an `amd64` host.
