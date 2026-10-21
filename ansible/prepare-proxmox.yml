@@ -116,7 +116,7 @@
             checksum: "sha256:{{ olab_image_sha256 }}"
             mode: "0600"
 
-        # Machine type pc (i440fx) keeps guest NIC names at ens18, ens19 and so on.
+        # Machine type q35 matches the clones, which set it in providers/proxmox/main.tf.
         - name: Create the VM
           ansible.builtin.command:
             argv:
@@ -126,7 +126,7 @@
               - --name
               - "{{ olab_image_name }}"
               - --machine
-              - pc
+              - q35
               - --memory
               - "2048"
               - --cores
