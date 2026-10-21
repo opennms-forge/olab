@@ -43,7 +43,8 @@ Run every step with `--provider $P` if it is not your default.
      "curl -fsS -X POST http://<nl6 mgmt address>:8080/api/v1/devices -H 'Content-Type: application/json' -d '{\"start_ip\":\"10.42.0.1\",\"device_count\":5,\"netmask\":\"16\"}'"
    ```
    Then run `snmpget` on the core VM.
-   Install the SNMP tools there first if they are missing (`apt-get install -y snmp`).
+   Install the SNMP tools there first if they are missing (`sudo NEEDRESTART_SUSPEND=1 apt-get install -y snmp`).
+   Without `NEEDRESTART_SUSPEND=1`, needrestart restarts OpenNMS after the install, and step 5 fails for several minutes.
    The nl6 default community is `public`.
    ```
    ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
@@ -77,3 +78,5 @@ Run every step with `--provider $P` if it is not your default.
 |------|--------------|----------|--------|-------|
 | 2026-10-21 | 0.1.0.dev0 (PR #1 head) | proxmox | pass | Steps 1-7 on a Proxmox VE 9.2.2 host. Template built by prepare; prepare is idempotent. Core polled 5 nl6 devices over the sim route; web UI 200. Two labs disjoint in mgmt, VM ids and VLANs; teardown left nothing. |
 | 2026-10-21 | 0.1.0.dev0 (PR #2 head) | kvm | pass | Steps 1-7 on a libvirt host with a bridged mgmt network. The first attempts found two bugs fixed in PR #2: relative backing path rejected by the provider, and the NIC rename at boot racing with the interface. `down` after the failed `up` cleaned up completely. |
+| 2026-10-21 | 0.1.0.dev0 (PR #7 head) | proxmox | pass | Steps 1-7 with q35 VMs and nl6 0.37.0 from the `labmonkeys.nl6` v0.37.0 collection. An earlier attempt with `enp6s*` NIC names failed in the nl6 interface assert; on q35 Proxmox still names NICs `ens18` and up. |
+| 2026-10-22 | 0.1.0.dev0 (main 4b20e37) | kvm | pass | Steps 1-7 with nl6 0.37.0. Step 5 passed on retry: installing `snmp` in step 4 let needrestart restart OpenNMS, whose stop runs into the systemd timeout (3 min, then SIGKILL). Step 4 now suspends needrestart. |
