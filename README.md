@@ -36,7 +36,7 @@ make image
 olab --version
 ```
 
-`make image` tags the image `git.no42.org/no42/olab:0.1.0.dev0`, the wrapper's default tag.
+`make image` tags the image `git.no42.org/no42/olab:0.1.0`, the wrapper's default tag.
 
 The wrapper mounts the current directory at `/work` in the container.
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.

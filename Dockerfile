@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
 
-ARG OLAB_VERSION=0.1.0.dev0
+ARG OLAB_VERSION=0.1.0
 # The OpenTofu pin lives in the Makefile, which passes these as build args.
 ARG TOFU_VERSION
 ARG TOFU_SHA256_AMD64
