@@ -47,8 +47,8 @@ run "plan_first_lab" {
   }
 
   assert {
-    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : vm.machine == "pc"])
-    error_message = "machine type must be pc so guest NICs are ens18, ens19, ..."
+    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : vm.machine == "q35"])
+    error_message = "machine type must be q35, matching the KVM provider"
   }
 
   assert {

@@ -99,13 +99,12 @@ resource "proxmox_virtual_environment_vm" "vm" {
   vm_id     = each.value.vm_id
   tags      = ["olab", var.deployment]
 
-  # Guest NIC names depend on the machine type. With pc (i440fx) virtio NICs
-  # come up as ens18, ens19, ens20 in device order; q35 (PCIe) names them
-  # enp6s18, enp6s19, enp6s20. The netplan config matches on the ens names,
-  # so a different machine type leaves the guest with no network: cloud-init
-  # cannot install qemu-guest-agent and the apply times out waiting for it.
+  # q35, like the KVM provider. Proxmox gives each virtio NIC a hotplug slot,
+  # so the guest names NIC n ens{18+n} (slot name) with enp6s{18+n} only as
+  # an altname. The netplan config and nl6_net_interface use the ens names,
+  # which Ansible facts list; they hold on pc (i440fx) as well.
   # Set here, not inherited from the template, so the two cannot disagree.
-  machine = "pc"
+  machine = "q35"
 
   clone {
     vm_id = var.template_vm_id
