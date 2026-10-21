@@ -7,6 +7,10 @@ STAMP  := $(VENV)/.stamp
 VERSION    ?= $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
 IMAGE_REPO := git.no42.org/no42/olab
 IMAGE      := $(IMAGE_REPO):$(VERSION)
+# Empty builds and runs for the host platform; set it to check one platform, e.g. linux/arm64.
+PLATFORM   ?=
+# Release images carry both platforms in one manifest list.
+PLATFORMS  := linux/amd64,linux/arm64
 
 # Pinned OpenTofu. This is the single source for `make tofu` and the Dockerfile.
 TOFU_VERSION      := 1.13.1
@@ -73,14 +77,17 @@ test: $(STAMP) ## pytest, then tofu test per provider root (when present)
 check-identifiers: $(STAMP) ## Fail on lab identifiers in tracked files
 	$(BIN)/python scripts/check-identifiers.py
 
-image: ## Build the container image, tagged with the olab version
-	docker build --build-arg OLAB_VERSION=$(VERSION) --build-arg TOFU_VERSION=$(TOFU_VERSION) --build-arg TOFU_SHA256_AMD64=$(TOFU_SHA256_AMD64) --build-arg TOFU_SHA256_ARM64=$(TOFU_SHA256_ARM64) -t $(IMAGE) .
+IMAGE_BUILD_ARGS = --build-arg OLAB_VERSION=$(VERSION) --build-arg TOFU_VERSION=$(TOFU_VERSION) --build-arg TOFU_SHA256_AMD64=$(TOFU_SHA256_AMD64) --build-arg TOFU_SHA256_ARM64=$(TOFU_SHA256_ARM64)
+DOCKER_PLATFORM  = $(if $(PLATFORM),--platform $(PLATFORM))
 
-image-smoke: image ## Build the image and check olab, tofu, collections and the catalog inside it
-	docker run --rm $(IMAGE) --version | grep -Fx "olab $(VERSION)"
-	docker run --rm --entrypoint tofu $(IMAGE) version
-	docker run --rm --entrypoint sh $(IMAGE) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
-	docker run --rm $(IMAGE) validate -f /opt/olab/catalog/first-lab.yml
+image: ## Build the container image for PLATFORM (default: host), tagged with the olab version
+	docker build $(DOCKER_PLATFORM) $(IMAGE_BUILD_ARGS) -t $(IMAGE) .
+
+image-smoke: image ## Build the image for PLATFORM (default: host) and check olab, tofu, collections and the catalog inside it
+	docker run --rm $(DOCKER_PLATFORM) $(IMAGE) --version | grep -Fx "olab $(VERSION)"
+	docker run --rm $(DOCKER_PLATFORM) --entrypoint tofu $(IMAGE) version
+	docker run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
+	docker run --rm $(DOCKER_PLATFORM) $(IMAGE) validate -f /opt/olab/catalog/first-lab.yml
 
 check-version: ## Fail unless TAG (vX.Y.Z) matches olab/__init__.py and bin/olab
 	@test -n "$(TAG)" || { echo "check-version: TAG is required, for example TAG=v0.1.0" >&2; exit 2; }
@@ -90,10 +97,16 @@ check-version: ## Fail unless TAG (vX.Y.Z) matches olab/__init__.py and bin/olab
 	if [ "$(TAG)" != "v$$w" ]; then echo "check-version: tag is $(TAG) but bin/olab has DEFAULT_VERSION=$$w" >&2; exit 1; fi; \
 	echo "check-version: $(TAG) matches olab/__init__.py and bin/olab"
 
-image-push: ## Log in with REGISTRY_USER and OLAB_REGISTRY_TOKEN (env) and push :VERSION and :latest
+# The classic image store holds one platform per tag, so a docker-container
+# builder builds and pushes the manifest list.
+image-push: ## Log in with REGISTRY_USER and OLAB_REGISTRY_TOKEN (env), build PLATFORMS and push :VERSION and :latest
 	@test -n "$$REGISTRY_USER" && test -n "$$OLAB_REGISTRY_TOKEN" || { echo "image-push: REGISTRY_USER and OLAB_REGISTRY_TOKEN must be set" >&2; exit 2; }
 	@printf '%s' "$$OLAB_REGISTRY_TOKEN" | docker login git.no42.org -u "$$REGISTRY_USER" --password-stdin
-	docker push $(IMAGE)
-	docker tag $(IMAGE) $(IMAGE_REPO):latest
-	docker push $(IMAGE_REPO):latest
-	docker logout git.no42.org
+	set -e; trap 'docker buildx rm olab-release >/dev/null 2>&1 || true; docker logout git.no42.org' EXIT; \
+	docker buildx create --name olab-release --driver docker-container --bootstrap; \
+	docker buildx build --builder olab-release --platform $(PLATFORMS) $(IMAGE_BUILD_ARGS) -t $(IMAGE) -t $(IMAGE_REPO):latest --push .; \
+	for tag in $(VERSION) latest; do \
+	  for p in $$(echo $(PLATFORMS) | tr ',' ' '); do \
+	    docker buildx imagetools inspect $(IMAGE_REPO):$$tag | grep -q "Platform: *$$p$$" || { echo "image-push: $(IMAGE_REPO):$$tag has no $$p image" >&2; exit 1; }; \
+	  done; \
+	done

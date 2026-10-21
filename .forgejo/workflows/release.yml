@@ -49,10 +49,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Smoke-test the image
+      # arm64 runs under QEMU emulation on the amd64 runner.
+      - name: Smoke-test the amd64 image
         env:
           TAG: ${{ github.ref_name }}
-        run: make image-smoke VERSION="${TAG#v}"
+        run: make image-smoke VERSION="${TAG#v}" PLATFORM=linux/amd64
+      - name: Smoke-test the arm64 image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: make image-smoke VERSION="${TAG#v}" PLATFORM=linux/arm64
       - name: Push the image
         env:
           TAG: ${{ github.ref_name }}
