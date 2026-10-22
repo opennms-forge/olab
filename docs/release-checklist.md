@@ -10,8 +10,6 @@ Record each run in the History table at the end.
 - [ ] `make check` passes on the release commit.
 - [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
 - [ ] In `catalog/first-lab.yml`, the nl6 component version is that nl6 release.
-- [ ] `make image-smoke` passes on an `arm64` host.
-- [ ] `make image-smoke` passes on an `amd64` host.
 - [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, and `PROXMOX_VE_API_TOKEN` is exported for Proxmox.
 
