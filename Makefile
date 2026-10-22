@@ -39,7 +39,7 @@ $(STAMP): pyproject.toml requirements.txt requirements-dev.txt
 	fi
 	touch $@
 
-check: tofu lint test check-identifiers ## Run everything CI runs
+check: tofu lint test check-identifiers ## Lint, tests and the identifier guard; CI also runs make image-smoke
 
 tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	@if command -v tofu >/dev/null 2>&1; then echo "tofu: using $$(command -v tofu)"; exit 0; fi; \
