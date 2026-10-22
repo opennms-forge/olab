@@ -1,0 +1,108 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "OpenTofu itself stays manual: the Makefile pins TOFU_VERSION with two SHA-256 checksums that Renovate cannot compute.",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "dockerfile",
+    "pip_requirements",
+    "ansible-galaxy",
+    "terraform",
+    "custom.regex"
+  ],
+  "pip_requirements": {
+    "managerFilePatterns": [
+      "/(^|/)ansible/constraints\\.txt$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": "Git-pinned Ansible collections: the commit SHA of a release tag, with the tag as a trailing comment",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)ansible/requirements\\.yml$/"
+      ],
+      "matchStrings": [
+        "- name: https://github\\.com/(?<depName>[^/\\s]+/[^/.#\\s]+)(\\.git)?(#\\S*)?\\s+type: git\\s+version: (?<currentDigest>[0-9a-f]{40})\\s+# (?<currentValue>v\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "addLabels": [
+        "breaking-change"
+      ]
+    },
+    {
+      "description": "requirements-dev.txt and ansible/constraints.txt pin ansible-core together; re-check the collections' requires_ansible ranges",
+      "matchPackageNames": [
+        "ansible-core"
+      ],
+      "groupName": "ansible-core"
+    },
+    {
+      "description": "The image installs collections with --no-deps, so they must fit together and with ansible-core",
+      "matchManagers": [
+        "ansible-galaxy"
+      ],
+      "groupName": "Ansible Galaxy collections"
+    },
+    {
+      "description": "A new Python interpreter in the base image is not a routine bump",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "addLabels": [
+        "breaking-change"
+      ]
+    },
+    {
+      "description": "An nl6 bump needs the first lab to follow and a release-checklist run",
+      "matchDepNames": [
+        "labmonkeys-space/nl6"
+      ],
+      "prBodyNotes": [
+        "This PR fails `test_first_lab_nl6_matches_collection_pin` until the nl6 version in `catalog/first-lab.yml`, `tests/fixtures/first-lab.yml`, `tests/test_catalog.py` and `tests/test_wiring.py` follows. Run the release checklist before merging."
+      ]
+    },
+    {
+      "description": "Providers come from the OpenTofu registry, and the lock files carry its hashes",
+      "matchDatasources": [
+        "terraform-provider"
+      ],
+      "registryUrls": [
+        "https://registry.opentofu.org"
+      ]
+    },
+    {
+      "description": "ubuntu-26.04 is a no42 runner label, not a GitHub runner image",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "required_version constrains OpenTofu, not Terraform",
+      "matchDepNames": [
+        "hashicorp/terraform"
+      ],
+      "enabled": false
+    }
+  ]
+}
