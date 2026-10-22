@@ -1,0 +1,32 @@
+# Contributing to olab
+
+## Start from an issue
+
+Open an issue before you open a pull request.
+The issue forms ask for the facts a reviewer needs.
+Reference the issue in the pull request with `Closes #<number>`.
+
+## Make the change
+
+Run `make help` for the development targets.
+Run `make check` before you push. CI runs the same target, and a pull request needs it green.
+`docs/design.md` explains the design.
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>[scope]: <description>`, for example `fix(kvm): use an absolute backing path`.
+
+## Developer Certificate of Origin
+
+Sign off every commit with `git commit -s`.
+The sign-off certifies the [DCO](https://developercertificate.org/).
+The `Signed-off-by` trailer names a human, the person responsible for the contribution.
+
+## AI-assisted contributions
+
+AI assistance is welcome.
+A commit made with an AI agent also carries an `Assisted-by: <Agent>:<model>` trailer, for example `Assisted-by: ClaudeCode:claude-opus-5-5`.
+The human who signs off reviews all AI-generated code and is responsible for its correctness and license compliance.
+Agents find project instructions in `AGENTS.md`.
+
+## Security
+
+Do not report vulnerabilities in a public issue. See `SECURITY.md`.

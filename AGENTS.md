@@ -1,0 +1,24 @@
+# AGENTS.md
+
+## Commands
+
+- `make check`: everything CI runs (ruff, yamllint, ansible-lint, `tofu fmt`, pytest, `tofu test`, identifier guard).
+- One test: `make venv`, then `build/venv/bin/pytest tests/test_wiring.py::test_nic_name`.
+- `make image-smoke`: build the image for the host and check it. `PLATFORM=linux/amd64` checks another platform.
+- `make help` lists every target. CI calls make targets only, never the tools directly.
+
+## Architecture
+
+- `olab/cli.py` drives `up`: load spec and config, `allocate.py` reserves addresses, VM ids and VLANs, `tofu.py` renders inputs for the OpenTofu root in `providers/<provider>/`, then `inventory.py` and `wiring.py` build the Ansible inventory for `ansible/site.yml`, and `endpoints.py` writes the summary.
+- Components come only from the pinned collections in `ansible/requirements.yml`, never from roles copied into this repo.
+- Users run olab through `bin/olab`, which runs the container image. Code changes reach `bin/olab` only after `make image`.
+
+## Gotchas
+
+- `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15 and 10.42.0.0/16, and on hostnames from `$OLAB_DENYLIST`. Use documentation addresses in tests and docs.
+- Collections are pinned by commit SHA with the release tag as a trailing comment. The nl6 version in `catalog/first-lab.yml` must match the `labmonkeys.nl6` pin; a test checks it.
+- `tests/fixtures/first-lab.yml` is a copy of `catalog/first-lab.yml`. Change both.
+- Proxmox guests name NIC n `ens{18+n}` (q35; `enp6s*` is only an altname). KVM guests name it `enp{n+1}s0`.
+- Every new source file starts with the SPDX header `Apache-2.0` and `Copyright <year> Ronny Trommer <ronny@no42.org>`.
+- `docs/plans/` records the original plans. Do not update it to match the code.
+- `openspec/` is local-only and ignored by git.
