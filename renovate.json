@@ -1,0 +1,49 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "labels": ["dependencies"],
+  "enabledManagers": ["github-actions", "dockerfile", "pip_requirements", "ansible-galaxy", "terraform", "custom.regex"],
+  "pip_requirements": {
+    "managerFilePatterns": ["/(^|/)ansible/constraints\\.txt$/"]
+  },
+  "customManagers": [
+    {
+      "description": "Git-pinned Ansible collections: the commit SHA of a release tag, with the tag as a trailing comment",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)ansible/requirements\\.yml$/"],
+      "matchStrings": [
+        "- name: https://github\\.com/(?<depName>[^/\\s]+/[^/.#\\s]+)(\\.git)?(#\\S*)?\\s+type: git\\s+version: (?<currentDigest>[0-9a-f]{40})\\s+# (?<currentValue>v\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["major"],
+      "addLabels": ["breaking-change"]
+    },
+    {
+      "description": "requirements-dev.txt and ansible/constraints.txt pin ansible-core together; re-check the collections' requires_ansible ranges",
+      "matchPackageNames": ["ansible-core"],
+      "groupName": "ansible-core"
+    },
+    {
+      "description": "Providers come from the OpenTofu registry, and the lock files carry its hashes",
+      "matchDatasources": ["terraform-provider"],
+      "registryUrls": ["https://registry.opentofu.org"]
+    },
+    {
+      "description": "ubuntu-26.04 is a no42 runner label, not a GitHub runner image",
+      "matchDatasources": ["github-runners"],
+      "enabled": false
+    },
+    {
+      "description": "required_version constrains OpenTofu, not Terraform",
+      "matchDepNames": ["hashicorp/terraform"],
+      "enabled": false
+    }
+  ]
+}

@@ -24,6 +24,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 Sign off every commit with `git commit -s`.
 The sign-off certifies the [DCO](https://developercertificate.org/).
 The `Signed-off-by` trailer names a human, the person responsible for the contribution.
+Commits authored by Renovate need no sign-off, because a bot cannot certify the DCO.
 
 ## AI-assisted contributions
 
