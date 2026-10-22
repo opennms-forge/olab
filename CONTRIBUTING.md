@@ -13,6 +13,8 @@ Reference the issue in the pull request with `Closes #<number>`.
 Run `make help` for the development targets.
 Run `make check` before you push.
 CI runs it together with `make image-smoke`, and a pull request needs both green.
+`main` takes no direct pushes.
+Pull requests merge as one squashed commit once both checks pass.
 `docs/design.md` explains the design.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>[scope]: <description>`, for example `fix(kvm): use an absolute backing path`.
