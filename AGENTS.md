@@ -17,6 +17,17 @@
 - Users run olab through `bin/olab`, which runs the container image.
   Code changes reach `bin/olab` only after `make image`.
 
+## Issues and PRs
+
+- The repository is on Forgejo at git.no42.org.
+  Use `fj`, not `gh`.
+- File issues with `fj issue create --no-template --body-file <file> "<title>"`, using the sections of the issue forms.
+  Do not use `--template`: fj then expects its own form format and creates the issue even from an unedited form.
+- Label with `fj issue edit <n> labels -a <label>`.
+  `priority/p1` to `priority/p4` are exclusive.
+- Open PRs with `fj pr create --base main --head <branch> --body-file <file> "<title>"` and a `Closes #<n>` line.
+- Merge with `fj pr merge <n> -M squash` after `ci / check` and `ci / image` pass.
+
 ## Gotchas
 
 - `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15 and 10.42.0.0/16, and on hostnames from `$OLAB_DENYLIST`.
