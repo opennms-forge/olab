@@ -9,7 +9,8 @@ Reference the issue in the pull request with `Closes #<number>`.
 ## Make the change
 
 Run `make help` for the development targets.
-Run `make check` before you push. CI runs the same target, and a pull request needs it green.
+Run `make check` before you push.
+CI runs it together with `make image-smoke`, and a pull request needs both green.
 `docs/design.md` explains the design.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>[scope]: <description>`, for example `fix(kvm): use an absolute backing path`.
@@ -29,4 +30,5 @@ Agents find project instructions in `AGENTS.md`.
 
 ## Security
 
-Do not report vulnerabilities in a public issue. See `SECURITY.md`.
+Do not report vulnerabilities in a public issue.
+See `SECURITY.md`.
