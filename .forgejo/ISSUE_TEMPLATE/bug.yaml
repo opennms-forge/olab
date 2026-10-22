@@ -1,0 +1,60 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+about: Something olab does is broken or wrong.
+title: "[Area] <what breaks> when <trigger>"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Report vulnerabilities by email to ronny@no42.org, not here. See SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: olab version
+      description: Output of `olab --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - Proxmox VE
+        - KVM/libvirt
+        - Not provider-specific
+    validations:
+      required: true
+  - type: textarea
+    id: preconditions
+    attributes:
+      label: Preconditions
+      description: The spec, config and host state before the first step. Remove addresses and hostnames of your lab.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: One command per step, with exact arguments.
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened, how often, and the error output.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround
+      description: Write "None known" if there is none.

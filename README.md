@@ -1,5 +1,9 @@
 # olab
 
+[![CI](https://git.no42.org/no42/olab/badges/workflows/ci.yml/badge.svg?branch=main)](https://git.no42.org/no42/olab/actions?workflow=ci.yml)
+[![Release](https://git.no42.org/no42/olab/badges/release.svg)](https://git.no42.org/no42/olab/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 olab brings OpenNMS labs up on a Proxmox VE or KVM host and tears them down again.
 You describe a lab in a small YAML spec: which components, which versions, which sizes and which networks.
 olab creates the VMs with OpenTofu, configures them with the `indigo423.opennms` and `labmonkeys.nl6` Ansible collections, and writes an endpoints file that tells you where everything is.
@@ -27,16 +31,17 @@ mkdir -p ~/.local/bin
 install -m 0755 bin/olab ~/.local/bin/olab
 ```
 
-The wrapper runs `git.no42.org/no42/olab` with the tag it was released with.
-The registry is private, so run `docker login git.no42.org` before the first released tag is pulled.
-Until a release exists, build the image from the checkout:
+The wrapper runs `git.no42.org/no42/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
+The registry is private, so log in once before the first pull:
 
 ```sh
-make image
+docker login git.no42.org
 olab --version
 ```
 
-`make image` tags the image `git.no42.org/no42/olab:0.1.0`, the wrapper's default tag.
+To run your own changes, `make image` builds the image from the checkout under the same tag.
+Docker then uses that local build instead of the released image.
+Run `docker image rm git.no42.org/no42/olab:<version>` to go back to the release.
 
 The wrapper mounts the current directory at `/work` in the container.
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
@@ -181,3 +186,10 @@ See `docs/design.md` for the design.
 `make check-identifiers` rejects lab hostnames matching the regexes in `$OLAB_DENYLIST`, one per line.
 Set `OLAB_DENYLIST` as a repository secret for CI and keep the patterns in `~/.config/olab/denylist` locally.
 Never commit the patterns.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes how to propose a change, and [RELEASING.md](RELEASING.md) how a release is cut.
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+olab is licensed under the [Apache License 2.0](LICENSE).

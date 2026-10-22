@@ -11,6 +11,11 @@ __pycache__/
 _bmad-output/
 _bmad/
 openspec/
+.claude/settings.local.json
+.agent/
+# OpenSpec writes these next to openspec/.
+.claude/commands/opsx/
+.claude/skills/openspec-*/
 
 # OpenTofu
 .terraform/

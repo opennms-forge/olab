@@ -1,0 +1,45 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: Enhancement request
+about: New or changed behaviour in olab.
+title: "<Verb> <capability> on <where>"
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Who is hurt, how often, and what it costs them today. No solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      value: |
+        - **As a** <role>,
+        - **I want to** <action>,
+        - **so that** <outcome>.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include "Do nothing" and why it was rejected.
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      value: |
+        **Scenario:** <name>
+
+        - **Given** <starting state>,
+        - **When** <action>,
+        - **Then** <observable result>.
+    validations:
+      required: true
