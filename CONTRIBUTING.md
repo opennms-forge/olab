@@ -3,7 +3,9 @@
 ## Start from an issue
 
 Open an issue before you open a pull request.
-The issue forms ask for the facts a reviewer needs.
+Use the bug or enhancement form.
+The forms ask for the facts a reviewer needs.
+A blank issue, for example one filed with `fj issue create`, follows the same sections as the form.
 Reference the issue in the pull request with `Closes #<number>`.
 
 ## Make the change
