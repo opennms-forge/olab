@@ -15,7 +15,7 @@
 set -eu
 
 IMAGE_REPO=git.no42.org/no42/olab
-DEFAULT_VERSION=0.1.0
+DEFAULT_VERSION=0.1.1-rc1
 
 config_dir="$HOME/.config/olab"
 state_dir="$HOME/.local/share/olab"
