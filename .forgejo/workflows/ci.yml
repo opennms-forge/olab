@@ -110,7 +110,7 @@ jobs:
           fi
       - run: make check-identifiers
 
-  # olab: build the image and run its smoke test on every PR, on the label the release image job uses.
+  # olab: build the image and run its smoke test on every PR; the release job repeats it for both platforms.
   image-smoke:
     runs-on: ubuntu-26.04
     timeout-minutes: 60

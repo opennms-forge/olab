@@ -51,8 +51,11 @@ include $(foreach e,$(ECOSYSTEMS),mk/$(e).mk) mk/common.mk
 # ---- olab -------------------------------------------------------------------
 # Lines below the include are olab's. Public targets gain olab steps through double-colon rules.
 
-# The release image name; the wrapper bin/olab runs it.
+# The release image name; the wrapper bin/olab runs it. The pipelines export IMAGE and sign $IMAGE@<digest>,
+# so their value wins over this default.
+ifneq ($(origin IMAGE),environment)
 IMAGE := git.no42.org/no42/olab
+endif
 # olab reports this version; check-version and image-smoke compare against it.
 OLAB_VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
 # The OpenTofu pin lives in the Dockerfile; `make tofu` reads it from there.
