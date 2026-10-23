@@ -125,13 +125,6 @@
         "ghcr.io/astral-sh/uv"
       ],
       "groupName": "uv"
-    },
-    {
-      "description": "ansible-opennms 0.12.0 passes db: to postgresql_query, which community.postgresql 5.0.0 removed (opennms-forge/ansible-opennms#209); lift once a fixed ansible-opennms is pinned",
-      "matchDepNames": [
-        "community.postgresql"
-      ],
-      "allowedVersions": "<5.0.0"
     }
   ]
 }
