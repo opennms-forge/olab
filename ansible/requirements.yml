@@ -9,7 +9,7 @@ collections:
     version: 48e3dd69a6848ff603d38f1c5ee4b34c2b346c54  # v0.37.0
 
   - name: community.postgresql
-    version: "4.2.0"
+    version: "5.0.0"
   - name: community.general
     version: "13.4.0"
   - name: ansible.posix
