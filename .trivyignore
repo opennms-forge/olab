@@ -1,0 +1,15 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# HIGH findings in upstream Go binaries with no fixed release as of 2026-10-23.
+# Each entry expires, so `make image-scan` fails again once the date passes and the pins get re-checked.
+# OpenTofu 1.13.2 (newest): golang.org/x/mod, golang.org/x/net and google.golang.org/grpc modules.
+CVE-2026-56864 exp:2026-11-30
+CVE-2026-56865 exp:2026-11-30
+CVE-2026-84445 exp:2026-11-30
+# OpenTofu 1.13.2 and dmacvicar/libvirt 0.9.9 (newest): golang.org/x/net.
+CVE-2026-78669 exp:2026-11-30
+# bpg/proxmox 0.118.0 and dmacvicar/libvirt 0.9.9 (newest): built with an older Go standard library.
+CVE-2026-111943 exp:2026-11-30
+CVE-2026-78667 exp:2026-11-30
+CVE-2026-97031 exp:2026-11-30

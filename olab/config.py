@@ -7,6 +7,9 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+
+# olab requires Python >= 3.12, so the Python 3.7 compatibility rule does not apply.
+# nosemgrep: python.lang.compatibility.python37.python37-compatibility-importlib2
 from importlib import resources
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path

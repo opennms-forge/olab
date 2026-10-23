@@ -3,9 +3,9 @@
 FROM python:3.14-slim-bookworm@sha256:945c2676dc2b18e0c1f16879244122c57c0ffede60006bf3df159c507a31bcae
 
 # The single source of the OpenTofu pin; the Makefile reads it for `make tofu`.
-ARG TOFU_VERSION=1.13.1
-ARG TOFU_SHA256_AMD64=378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69
-ARG TOFU_SHA256_ARM64=9c1ef375aa1852db0b2888aa921b640c71f8140d4682aa4fec99378a64fa7dc3
+ARG TOFU_VERSION=1.13.2
+ARG TOFU_SHA256_AMD64=ac05d9952662c7db28dd57e93f0a68018837bfdf9342384ec0987977c16a9645
+ARG TOFU_SHA256_ARM64=88e2d9e3f94f97b76ab2faf55ade87578f56aed19c5e45fa139d70e994366d1f
 ARG TARGETARCH
 # Build version from `make image` (git describe); olab itself reports olab/__init__.py.
 ARG VERSION=dev
@@ -50,6 +50,11 @@ RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requiremen
  && uv pip install --system --no-cache --no-deps . \
  && rm -rf /src /tmp/requirements.txt /usr/local/bin/uv
 
+# olab installs with uv and never runs pip. The base image's pip, its vendored libraries and the bundled
+# ensurepip wheels carry CVEs the image would otherwise ship.
+RUN python -m pip uninstall --yes --quiet pip \
+ && rm -rf /usr/local/lib/python3.*/ensurepip/_bundled /usr/local/bin/pip*
+
 COPY ansible /opt/olab/ansible
 RUN ansible-galaxy collection install --no-deps \
       -r /opt/olab/ansible/requirements.yml -p /opt/olab/collections
@@ -64,4 +69,7 @@ RUN mkdir -p "$TF_PLUGIN_CACHE_DIR" \
 COPY catalog /opt/olab/catalog
 
 WORKDIR /work
+# Runs as root: bin/olab mounts the user's config, state and keys at their host paths. A non-root user
+# needs the wrapper to map UIDs first, tracked in no42/olab#44.
+# nosemgrep: dockerfile.security.missing-user-entrypoint.missing-user-entrypoint
 ENTRYPOINT ["olab"]

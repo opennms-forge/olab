@@ -24,9 +24,13 @@ endif
 commitlint::
 	sh mk/commitlint.sh $(COMMIT_RANGE)
 
+# The reference renovate.json sets no minimumReleaseAge on purpose (pipelines.md, "Renovate owns the tool
+# pins"), so the semgrep rule that demands one is excluded.
+SAST_EXCLUDE_RULES := package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age
+
 sast::
 	@$(call require,semgrep)
-	semgrep scan --config p/default --error --metrics=off --quiet .
+	semgrep scan --config p/default $(foreach r,$(SAST_EXCLUDE_RULES),--exclude-rule $(r)) --error --metrics=off --quiet .
 
 release-build::
 	@$(MAKE) -s checksums
