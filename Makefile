@@ -97,8 +97,9 @@ tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	rm -f "build/dl/$$tgz"; \
 	tofu version
 
+# --no-cache: parallel CI jobs share the galaxy response cache, and a concurrent run corrupts it.
 collections: ## Install the pinned Ansible collections into build/collections
-	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-galaxy collection install --no-deps -r ansible/requirements.yml -p build/collections
+	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-galaxy collection install --no-deps --no-cache -r ansible/requirements.yml -p build/collections
 
 check-identifiers: ## Fail on lab identifiers in tracked files (OLAB_DENYLIST adds hostname patterns)
 	python3 scripts/check-identifiers.py
