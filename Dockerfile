@@ -2,20 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM python:3.14-slim-bookworm@sha256:945c2676dc2b18e0c1f16879244122c57c0ffede60006bf3df159c507a31bcae
 
-ARG OLAB_VERSION=0.1.0
-# The OpenTofu pin lives in the Makefile, which passes these as build args.
-ARG TOFU_VERSION
-ARG TOFU_SHA256_AMD64
-ARG TOFU_SHA256_ARM64
+# The single source of the OpenTofu pin; the Makefile reads it for `make tofu`.
+ARG TOFU_VERSION=1.13.1
+ARG TOFU_SHA256_AMD64=378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69
+ARG TOFU_SHA256_ARM64=9c1ef375aa1852db0b2888aa921b640c71f8140d4682aa4fec99378a64fa7dc3
 ARG TARGETARCH
+# Build version from `make image` (git describe); olab itself reports olab/__init__.py.
+ARG VERSION=dev
+LABEL org.opencontainers.image.version="${VERSION}"
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # git is for ansible-galaxy git installs, openssh-client for Ansible and the SSH wait.
+# Unpinned on purpose: each base-image refresh brings the current Debian security fixes.
+# hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client \
  && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
-    : "${TOFU_VERSION:?pass TOFU_* build args, use make image}" "${TOFU_SHA256_AMD64:?}" "${TOFU_SHA256_ARM64:?}"; \
     case "${TARGETARCH:-amd64}" in \
       amd64) sum="$TOFU_SHA256_AMD64" ;; \
       arm64) sum="$TOFU_SHA256_ARM64" ;; \
@@ -35,13 +40,15 @@ ENV OLAB_HOME=/opt/olab \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Runtime dependencies come from uv.lock, so the image runs the versions CI tested.
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 WORKDIR /src
-COPY pyproject.toml requirements.txt README.md LICENSE ./
-COPY ansible/constraints.txt ansible/constraints.txt
+COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY olab olab
-RUN sed -i "s/^__version__ = .*/__version__ = \"${OLAB_VERSION}\"/" olab/__init__.py \
- && pip install -r requirements.txt -c ansible/constraints.txt ansible-core . \
- && rm -rf /src
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt \
+ && uv pip install --system --no-cache -r /tmp/requirements.txt \
+ && uv pip install --system --no-cache --no-deps . \
+ && rm -rf /src /tmp/requirements.txt /usr/local/bin/uv
 
 COPY ansible /opt/olab/ansible
 RUN ansible-galaxy collection install --no-deps \

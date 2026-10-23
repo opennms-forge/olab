@@ -2,9 +2,11 @@
 
 ## Commands
 
-- `make check`: lint, tests and the identifier guard (ruff, yamllint, ansible-lint, `tofu fmt`, pytest, `tofu test`).
-  CI runs it together with `make image-smoke`.
-- One test: `make venv`, then `build/venv/bin/pytest tests/test_wiring.py::test_nic_name`.
+- `make setup` first: mise installs the pinned tools from `mise.toml`, uv the locked Python environment, then OpenTofu and the collections.
+- `make check`: format check, lint (ruff, hadolint, actionlint, zizmor, gitleaks, yamllint, ansible-lint, `tofu fmt`, identifier guard), tests (pytest, `tofu test`) and the wheel build.
+  CI also runs `make commitlint`, `make audit` and `make image-smoke`.
+- One test: `uv run pytest tests/test_wiring.py::test_nic_name`.
+- The Makefile is the ci-standard contract: never edit `mk/` or the root Makefile above the `include` line; olab's targets go below it.
 - `make image-smoke`: build the image for the host and check it.
   `PLATFORM=linux/amd64` checks another platform.
 - `make help` lists every target.

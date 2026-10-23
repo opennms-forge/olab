@@ -39,9 +39,9 @@ docker login git.no42.org
 olab --version
 ```
 
-To run your own changes, `make image` builds the image from the checkout under the same tag.
-Docker then uses that local build instead of the released image.
-Run `docker image rm git.no42.org/no42/olab:<version>` to go back to the release.
+To run your own changes, `make image` builds the image from the checkout.
+Its tag is the `git describe` version, which `make print-VERSION` prints, for example `0.1.0-21-g6e96cec`.
+Run the wrapper with `OLAB_VERSION=<that tag> olab …` to use it.
 
 The wrapper mounts the current directory at `/work` in the container.
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
@@ -178,8 +178,10 @@ echo 0.1.0 > .olab-version
 
 ## Development
 
+olab follows the no42 ci-standard: the Makefile is the only interface, locally and in CI.
+Install [mise](https://mise.run), then run `make setup`; it installs the pinned tools from `mise.toml`, the Python environment from `uv.lock`, OpenTofu and the collections.
 Run `make help` for the development targets.
-`make check` runs lint, tests and the identifier guard.
+`make check` runs the format check, lint, tests and the wheel build, as the CI gate does.
 `make image` builds the container image and `make image-smoke` checks it.
 See `docs/design.md` for the design.
 

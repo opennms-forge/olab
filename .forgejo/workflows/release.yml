@@ -14,16 +14,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    runs-on: python-26.04
-    timeout-minutes: 30
-    env:
-      # The job image holds uv behind a mise shim with no default version selected.
-      MISE_UV_VERSION: "0.13"
+  gates:
+    uses: ./.forgejo/workflows/gates.yml
+    secrets:
+      MISE_GITHUB_TOKEN: ${{ secrets.MISE_GITHUB_TOKEN }}
+
+  # Transitional until the ci-standard release pipeline with cosign signing replaces this job (#4).
+  image:
+    needs: gates
+    # The no42 job image for this label carries the Docker CLI with buildx; arm64 runs under QEMU.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check the tag matches the version
         env:
           TAG: ${{ github.ref_name }}
@@ -37,30 +45,19 @@ jobs:
             printf '%s\n' "$DENYLIST" > "$f"
             echo "OLAB_DENYLIST=$f" >> "$GITHUB_ENV"
           fi
-      - run: make tofu
-      - run: make check
-
-  image:
-    needs: check
-    # The no42 job image for this label carries the Docker CLI with buildx.
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      # arm64 runs under QEMU emulation on the amd64 runner.
+      - run: make check-identifiers
       - name: Smoke-test the amd64 image
-        env:
-          TAG: ${{ github.ref_name }}
-        run: make image-smoke VERSION="${TAG#v}" PLATFORM=linux/amd64
+        run: make image-smoke PLATFORM=linux/amd64
       - name: Smoke-test the arm64 image
-        env:
-          TAG: ${{ github.ref_name }}
-        run: make image-smoke VERSION="${TAG#v}" PLATFORM=linux/arm64
+        run: make image-smoke PLATFORM=linux/arm64
       - name: Push the image
         env:
           TAG: ${{ github.ref_name }}
           REGISTRY_USER: ${{ github.actor }}
           OLAB_REGISTRY_TOKEN: ${{ secrets.OLAB_REGISTRY_TOKEN }}
-        run: make image-push VERSION="${TAG#v}"
+        run: |
+          trap 'docker logout git.no42.org' EXIT
+          printf '%s' "$OLAB_REGISTRY_TOKEN" | docker login git.no42.org -u "$REGISTRY_USER" --password-stdin
+          make image-push IMAGE_TAG="${TAG#v}"
+          digest=$(cat build/image-digest)
+          docker buildx imagetools create -t git.no42.org/no42/olab:latest "git.no42.org/no42/olab@$digest"

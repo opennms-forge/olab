@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,7 @@ def test_ansible_cfg_resolves_roles_path(tmp_path):
     env.pop("ANSIBLE_ROLES_PATH", None)
     out = subprocess.run(
         [
-            str(root / "build" / "venv" / "bin" / "ansible-config"),
+            str(Path(sys.executable).parent / "ansible-config"),
             "dump",
             "--only-changed",
             "--format",

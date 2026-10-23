@@ -1,7 +1,7 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==84.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -12,7 +12,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["PyYAML", "jsonschema"]
+# ansible-core is a runtime dependency: olab runs ansible-playbook and ansible-galaxy.
+# ansible-core stays inside the intersection of the pinned collections' requires_ansible ranges.
+dependencies = ["PyYAML>=6.0", "jsonschema>=4.26", "ansible-core>=2.21,<2.22"]
+
+[dependency-groups]
+dev = ["pytest>=9.1", "ruff>=0.16", "yamllint>=1.38", "ansible-lint>=26.9"]
 
 [project.scripts]
 olab = "olab.cli:main"

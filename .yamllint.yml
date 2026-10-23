@@ -1,5 +1,8 @@
 ---
 extends: default
+# The workflows come from the ci-standard references, whose lines run past 160; actionlint and zizmor lint them.
+ignore: |
+  .forgejo/workflows/
 rules:
   line-length:
     max: 160

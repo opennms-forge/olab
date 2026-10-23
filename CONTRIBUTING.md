@@ -10,6 +10,7 @@ Reference the issue in the pull request with `Closes #<number>`.
 
 ## Make the change
 
+Install [mise](https://mise.run), then run `make setup` once; it installs the pinned tools and the locked Python environment.
 Run `make help` for the development targets.
 Run `make check` before you push.
 CI runs it together with `make image-smoke`, and a pull request needs both green.

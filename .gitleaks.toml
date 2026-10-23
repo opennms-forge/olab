@@ -1,0 +1,11 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# `make lint` runs `gitleaks dir .`, which also reads untracked, generated directories.
+# build/collections holds third-party Ansible collections with test fixtures; .venv holds packages.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated and third-party content, never tracked"
+paths = ['''^build/''', '''^\.venv/''']

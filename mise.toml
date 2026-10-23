@@ -1,0 +1,17 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+# Tools outside any ecosystem, installed by make setup through mise. One tool per line, an exact version.
+# A trailing '# <ecosystem> [<ecosystem>...]' comment marks a line only those ecosystems need; untagged lines are common.
+# The versions here are initial pins: Renovate bumps them in each repository and in this file.
+[tools]
+actionlint = "1.7.12"
+zizmor = "1.31.1"
+gitleaks = "8.30.1"
+semgrep = "1.182.1"
+docker-cli = "29.9.2"
+"pipx:pip-audit" = "2.10.1" # python
+uv = "0.13.5"
+hadolint = "2.15.1" # container
+trivy = "0.76.1"
+syft = "1.55.0"
+cosign = "3.1.4"

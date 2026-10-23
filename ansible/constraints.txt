@@ -1,5 +1,0 @@
-# Ansible control-plane pin.
-# Collections are pinned exactly, so ansible-core is pinned too.
-# 2.21.3 sits inside the intersection of every requires_ansible range
-# in requirements.yml. Moving this pin means re-checking that intersection.
-ansible-core==2.21.5

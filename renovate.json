@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "OpenTofu itself stays manual: the Makefile pins TOFU_VERSION with two SHA-256 checksums that Renovate cannot compute.",
+  "description": "OpenTofu itself stays manual: the Dockerfile ARGs pin TOFU_VERSION with two SHA-256 checksums that Renovate cannot compute.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests"
@@ -11,16 +11,12 @@
   "enabledManagers": [
     "github-actions",
     "dockerfile",
-    "pip_requirements",
+    "pep621",
     "ansible-galaxy",
     "terraform",
-    "custom.regex"
+    "custom.regex",
+    "mise"
   ],
-  "pip_requirements": {
-    "managerFilePatterns": [
-      "/(^|/)ansible/constraints\\.txt$/"
-    ]
-  },
   "customManagers": [
     {
       "description": "Git-pinned Ansible collections: the commit SHA of a release tag, with the tag as a trailing comment",
@@ -44,7 +40,7 @@
       ]
     },
     {
-      "description": "requirements-dev.txt and ansible/constraints.txt pin ansible-core together; re-check the collections' requires_ansible ranges",
+      "description": "ansible-core is locked in uv.lock; re-check the collections' requires_ansible ranges on every move",
       "matchPackageNames": [
         "ansible-core"
       ],
@@ -113,6 +109,22 @@
         "hashicorp/terraform"
       ],
       "enabled": false
+    },
+    {
+      "description": "The tool pins in mise.toml are Renovate's: make check runs with the bumped tool on the pull request, then it merges",
+      "matchManagers": [
+        "mise"
+      ],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "uv is pinned in mise.toml and as the Dockerfile's uv image; move both together",
+      "matchDepNames": [
+        "uv",
+        "ghcr.io/astral-sh/uv"
+      ],
+      "groupName": "uv"
     }
   ]
 }

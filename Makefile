@@ -1,45 +1,85 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-PYTHON ?= python3
-VENV   := build/venv
-BIN    := $(VENV)/bin
-STAMP  := $(VENV)/.stamp
-VERSION    ?= $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
-IMAGE_REPO := git.no42.org/no42/olab
-IMAGE      := $(IMAGE_REPO):$(VERSION)
-# Empty builds and runs for the host platform; set it to check one platform, e.g. linux/arm64.
-PLATFORM   ?=
-# Release images carry both platforms in one manifest list.
-PLATFORMS  := linux/amd64,linux/arm64
+#
+# ci-standard root Makefile. Identical across repos except the ECOSYSTEMS and NAME lines.
+# Public targets are declared here with a ## description and implemented in mk/<ecosystem>.mk.
+# Every target is a double-colon rule so several ecosystems can stack recipes on one name.
 
-# Pinned OpenTofu. This is the single source for `make tofu` and the Dockerfile.
-TOFU_VERSION      := 1.13.1
-TOFU_SHA256_AMD64 := 378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69
-TOFU_SHA256_ARM64 := 9c1ef375aa1852db0b2888aa921b640c71f8140d4682aa4fec99378a64fa7dc3
-# A tofu already on PATH wins over the one `make tofu` installs.
-export PATH := $(PATH):$(CURDIR)/build/bin
+# One or more of: go rust maven gradle python node container
+ECOSYSTEMS := python container
 
 .DEFAULT_GOAL := help
-.PHONY: help venv tofu check lint test check-identifiers image image-smoke image-push check-version collections
+SHELL := /bin/sh
+# The artifact name. Set it when it differs from the directory name.
+NAME ?= olab
+ifeq ($(origin VERSION),undefined)
+VERSION := $(or $(shell git describe --tags --match 'v*' --always --dirty 2>/dev/null | sed 's/^v//'),dev)
+endif
+COMMIT_RANGE ?= origin/main..HEAD
+export NAME VERSION
 
-help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+.PHONY: help setup fmt fmt-check lint test build check commitlint audit sast release-build image image-push image-scan sbom clean checksums cache-info
 
-venv: $(STAMP) ## Create the dev virtualenv
+help: ## List public targets
+	@sed -nE 's/^([a-z-]+):+[^#]*## (.*)$$/\1|\2/p' $(firstword $(MAKEFILE_LIST)) | awk -F'|' '{printf "%-14s %s\n", $$1, $$2}'
 
-# uv when available: the no42 job images ship uv but not python3-venv.
-$(STAMP): pyproject.toml requirements.txt requirements-dev.txt
-	@if uv --version >/dev/null 2>&1; then \
-	  uv venv --quiet --allow-existing --python $(PYTHON) $(VENV) && \
-	  uv pip install --quiet --python $(BIN)/python -r requirements-dev.txt; \
-	else \
-	  $(PYTHON) -m venv $(VENV) && \
-	  $(BIN)/pip install --quiet --upgrade pip && \
-	  $(BIN)/pip install --quiet -r requirements-dev.txt; \
-	fi
-	touch $@
+setup:: ## Install pinned toolchain and dependencies
+	@command -v mise >/dev/null 2>&1 || { echo "error: mise not found; install it first (https://mise.run)" >&2; exit 1; }
+	@# A Forgejo runner exports GITHUB_TOKEN, valid for that instance only. mise and cargo-binstall would send it to
+	@# api.github.com, get 401, and fall back to rate-limited anonymous calls or to building tools from source.
+	@# MISE_GITHUB_TOKEN, when the repository defines it, still reaches mise.
+	@if [ -n "$$GITHUB_TOKEN" ] && [ "$${GITHUB_SERVER_URL:-https://github.com}" != "https://github.com" ]; then env -u GITHUB_TOKEN mise install; else mise install; fi
+fmt:: ## Format code in place
+fmt-check:: ## Fail if fmt would change anything
+lint:: ## Static analysis, workflow lint, secret scan
+test:: ## Run tests, JUnit XML in build/reports/
+build:: ## Build for the host platform into build/
+check:: fmt-check lint test build ## PR gate: fmt-check lint test build
+commitlint:: ## Validate commits in COMMIT_RANGE
+audit:: ## Dependency vulnerability check
+sast:: ## Static security analysis
+release-build:: ## Cross-platform artifacts and checksums into dist/
+	@rm -rf dist
+image:: ## Build the container image
+image-push:: ## Build PLATFORMS and push the image
+image-scan:: ## Scan the container image
+sbom:: ## CycloneDX SBOM of the tree into dist/
+clean:: ## Remove build/ and dist/
 
-check: tofu lint test check-identifiers ## Lint, tests and the identifier guard; CI also runs make image-smoke
+include $(foreach e,$(ECOSYSTEMS),mk/$(e).mk) mk/common.mk
+
+# ---- olab -------------------------------------------------------------------
+# Lines below the include are olab's. Public targets gain olab steps through double-colon rules.
+
+# The release image name; the wrapper bin/olab runs it.
+IMAGE := git.no42.org/no42/olab
+# olab reports this version; check-version and image-smoke compare against it.
+OLAB_VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
+# The OpenTofu pin lives in the Dockerfile; `make tofu` reads it from there.
+TOFU_VERSION      := $(shell sed -n 's/^ARG TOFU_VERSION=//p' Dockerfile)
+TOFU_SHA256_AMD64 := $(shell sed -n 's/^ARG TOFU_SHA256_AMD64=//p' Dockerfile)
+TOFU_SHA256_ARM64 := $(shell sed -n 's/^ARG TOFU_SHA256_ARM64=//p' Dockerfile)
+# A tofu already on PATH wins over the one `make tofu` installs.
+export PATH := $(PATH):$(CURDIR)/build/bin
+# Empty builds and runs image-smoke for the host platform; set it to check another, e.g. linux/arm64.
+PLATFORM ?=
+DOCKER_PLATFORM = $(if $(PLATFORM),--platform $(PLATFORM))
+
+.PHONY: tofu collections check-identifiers check-version image-smoke
+
+setup::
+	@$(MAKE) --no-print-directory tofu collections
+
+lint::
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 $(UV) run --locked yamllint -c .yamllint.yml
+	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-lint ansible
+	tofu fmt -check -recursive providers
+	@$(MAKE) --no-print-directory check-identifiers
+
+test::
+	@for d in providers/*/; do \
+		(cd "$$d" && tofu init -backend=false -input=false >/dev/null && tofu test) || exit 1; \
+	done
 
 tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	@if command -v tofu >/dev/null 2>&1; then echo "tofu: using $$(command -v tofu)"; exit 0; fi; \
@@ -57,56 +97,22 @@ tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	rm -f "build/dl/$$tgz"; \
 	tofu version
 
-collections: $(STAMP) ## Install the pinned Ansible collections into build/collections
-	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(BIN)/ansible-galaxy collection install --no-deps -r ansible/requirements.yml -p build/collections
+collections: ## Install the pinned Ansible collections into build/collections
+	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-galaxy collection install --no-deps -r ansible/requirements.yml -p build/collections
 
-lint: $(STAMP) ## ruff, yamllint, ansible-lint and tofu fmt (when present)
-	$(BIN)/ruff check .
-	$(BIN)/ruff format --check .
-	git ls-files -z '*.yml' '*.yaml' | xargs -0 $(BIN)/yamllint -c .yamllint.yml
-	@if [ -d ansible ]; then $(MAKE) --no-print-directory collections && ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" PATH="$(CURDIR)/$(BIN):$$PATH" $(BIN)/ansible-lint ansible; else echo "lint: no ansible/, skipping ansible-lint"; fi
-	@if [ -d providers ]; then tofu fmt -check -recursive providers; else echo "lint: no providers/, skipping tofu fmt"; fi
-
-test: $(STAMP) ## pytest, then tofu test per provider root (when present)
-	$(BIN)/pytest -q
-	@for d in providers/*/; do \
-		[ -d "$$d" ] || { echo "test: no providers/, skipping tofu test"; break; }; \
-		(cd "$$d" && tofu init -backend=false -input=false >/dev/null && tofu test) || exit 1; \
-	done
-
-check-identifiers: $(STAMP) ## Fail on lab identifiers in tracked files
-	$(BIN)/python scripts/check-identifiers.py
-
-IMAGE_BUILD_ARGS = --build-arg OLAB_VERSION=$(VERSION) --build-arg TOFU_VERSION=$(TOFU_VERSION) --build-arg TOFU_SHA256_AMD64=$(TOFU_SHA256_AMD64) --build-arg TOFU_SHA256_ARM64=$(TOFU_SHA256_ARM64)
-DOCKER_PLATFORM  = $(if $(PLATFORM),--platform $(PLATFORM))
-
-image: ## Build the container image for PLATFORM (default: host), tagged with the olab version
-	docker build $(DOCKER_PLATFORM) $(IMAGE_BUILD_ARGS) -t $(IMAGE) .
-
-image-smoke: image ## Build the image for PLATFORM (default: host) and check olab, tofu, collections and the catalog inside it
-	docker run --rm $(DOCKER_PLATFORM) $(IMAGE) --version | grep -Fx "olab $(VERSION)"
-	docker run --rm $(DOCKER_PLATFORM) --entrypoint tofu $(IMAGE) version
-	docker run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
-	docker run --rm $(DOCKER_PLATFORM) $(IMAGE) validate -f /opt/olab/catalog/first-lab.yml
+check-identifiers: ## Fail on lab identifiers in tracked files (OLAB_DENYLIST adds hostname patterns)
+	python3 scripts/check-identifiers.py
 
 check-version: ## Fail unless TAG (vX.Y.Z) matches olab/__init__.py and bin/olab
 	@test -n "$(TAG)" || { echo "check-version: TAG is required, for example TAG=v0.1.0" >&2; exit 2; }
-	@v="$$(sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)"; \
-	if [ "$(TAG)" != "v$$v" ]; then echo "check-version: tag is $(TAG) but olab/__init__.py has v$$v" >&2; exit 1; fi; \
+	@if [ "$(TAG)" != "v$(OLAB_VERSION)" ]; then echo "check-version: tag is $(TAG) but olab/__init__.py has v$(OLAB_VERSION)" >&2; exit 1; fi; \
 	w="$$(sed -n 's/^DEFAULT_VERSION=//p' bin/olab)"; \
 	if [ "$(TAG)" != "v$$w" ]; then echo "check-version: tag is $(TAG) but bin/olab has DEFAULT_VERSION=$$w" >&2; exit 1; fi; \
 	echo "check-version: $(TAG) matches olab/__init__.py and bin/olab"
 
-# The classic image store holds one platform per tag, so a docker-container
-# builder builds and pushes the manifest list.
-image-push: ## Log in with REGISTRY_USER and OLAB_REGISTRY_TOKEN (env), build PLATFORMS and push :VERSION and :latest
-	@test -n "$$REGISTRY_USER" && test -n "$$OLAB_REGISTRY_TOKEN" || { echo "image-push: REGISTRY_USER and OLAB_REGISTRY_TOKEN must be set" >&2; exit 2; }
-	@printf '%s' "$$OLAB_REGISTRY_TOKEN" | docker login git.no42.org -u "$$REGISTRY_USER" --password-stdin
-	set -e; trap 'docker buildx rm olab-release >/dev/null 2>&1 || true; docker logout git.no42.org' EXIT; \
-	docker buildx create --name olab-release --driver docker-container --bootstrap; \
-	docker buildx build --builder olab-release --platform $(PLATFORMS) $(IMAGE_BUILD_ARGS) -t $(IMAGE) -t $(IMAGE_REPO):latest --push .; \
-	for tag in $(VERSION) latest; do \
-	  for p in $$(echo $(PLATFORMS) | tr ',' ' '); do \
-	    docker buildx imagetools inspect $(IMAGE_REPO):$$tag | grep -q "Platform: *$$p$$" || { echo "image-push: $(IMAGE_REPO):$$tag has no $$p image" >&2; exit 1; }; \
-	  done; \
-	done
+image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tofu, collections and the catalog inside it
+	$(DOCKER) build $(DOCKER_PLATFORM) --build-arg VERSION=$(VERSION) -f $(DOCKERFILE) -t $(IMAGE):$(IMAGE_TAG) .
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) --version | grep -Fx "olab $(OLAB_VERSION)"
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint tofu $(IMAGE):$(IMAGE_TAG) version
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/first-lab.yml
