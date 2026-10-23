@@ -58,6 +58,16 @@
       "groupName": "Ansible Galaxy collections"
     },
     {
+      "description": "ansible-core 2.21 fails on Python 3.15 (dataclasses._is_type was removed); lift the cap when ansible-core supports 3.15",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "allowedVersions": "<3.15"
+    },
+    {
       "description": "A new Python interpreter in the base image is not a routine bump",
       "matchDatasources": [
         "docker"
