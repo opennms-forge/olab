@@ -18,6 +18,10 @@ def _options(private_key: Path, known_hosts: Path) -> list[str]:
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={known_hosts}",
         "-o", "IdentitiesOnly=yes",
+        # Long quiet tasks (an OpenNMS restart, a package download) dropped idle
+        # connections; a probe every 30 s keeps them up and gives up after 3 minutes.
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=6",
         "-i", str(private_key),
     ]  # fmt: skip
 

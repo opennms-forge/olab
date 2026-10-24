@@ -47,3 +47,13 @@ def test_jump_host_port():
 def test_join_round_trips():
     args = ssh_common_args("root@pve.example.net", KEY, KH)
     assert shlex.split(shlex.join(args)) == args
+
+
+def test_keepalive_on_every_hop():
+    # Long quiet tasks (OpenNMS restart, package downloads) dropped the connection (#64).
+    from olab.sshargs import ssh_direct_args
+
+    args = ssh_common_args("root@pve.example.net", KEY, KH)
+    for hop in (args, _proxy(args), ssh_direct_args(KEY, KH)):
+        assert "ServerAliveInterval=30" in hop
+        assert "ServerAliveCountMax=6" in hop
