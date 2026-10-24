@@ -7,6 +7,12 @@ from olab import cli
 from tests.helpers import EXAMPLE, ROOT, TOKEN
 
 
+@pytest.fixture(autouse=True)
+def _no_host_home(monkeypatch):
+    """OLAB_HOST_HOME from the caller's shell or the container must not change key paths."""
+    monkeypatch.delenv("OLAB_HOST_HOME", raising=False)
+
+
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
     """A config in tmp_path, a state dir in tmp_path and OLAB_HOME at the repo."""

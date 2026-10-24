@@ -4,11 +4,11 @@
 #
 # Run olab from its container image.
 #
-# Paths: the container runs with the host's HOME, and the config and state
-# directories are mounted at their host paths. A key path such as
-# ~/.ssh/id_ed25519 in the config therefore names the same absolute path
-# inside and outside the container, so olab, OpenTofu and Ansible all see
-# one path per key. The current directory is mounted at /work.
+# Paths: the container runs as the caller with a container-local HOME. The
+# config and state directories and the keys are mounted at their host paths,
+# and olab gets the host home as OLAB_HOST_HOME, so a key path such as
+# ~/.ssh/id_ed25519 in the config names the same absolute path inside and
+# outside the container. The current directory is mounted at /work.
 #
 # Image tag, first match wins: $OLAB_VERSION, a .olab-version file in the
 # current directory, the default below.
@@ -34,7 +34,19 @@ mkdir -p "$config_dir" "$state_dir"
 set -- "$IMAGE_REPO:$version" "$@"
 set -- -v "$PWD:/work" -w /work "$@"
 set -- -v "$config_dir:$config_dir:ro" -v "$state_dir:$state_dir" "$@"
-set -- -e "HOME=$HOME" "$@"
+# Run as the caller, so files olab writes belong to them (#44). Rootless Docker
+# and Podman already map container root to the caller, so --user is left out there.
+# HOME stays container-local; the host paths reach olab explicitly.
+if ! { docker --version 2>/dev/null | grep -qi podman || docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; }; then
+  owner=$(find "$state_dir" ! -user "$(id -u)" -print -quit 2>/dev/null || true)
+  if [ -n "$owner" ]; then
+    echo "olab: $owner belongs to another user, likely root from an earlier release." >&2
+    echo "olab: run once: sudo chown -R \"\$(id -u):\$(id -g)\" $state_dir" >&2
+    exit 1
+  fi
+  set -- --user "$(id -u):$(id -g)" "$@"
+fi
+set -- -e "OLAB_HOST_HOME=$HOME" -e "OLAB_CONFIG=$config" -e "OLAB_STATE_DIR=$state_dir" "$@"
 
 # Print the value of a top-level key, without quotes or a trailing comment.
 top_value() {

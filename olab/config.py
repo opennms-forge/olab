@@ -218,6 +218,14 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
     )
 
 
+def _key_path(value: str) -> Path:
+    """Expand ~/ against OLAB_HOST_HOME when set: in the container HOME is container-local (#44)."""
+    host_home = os.environ.get("OLAB_HOST_HOME")
+    if host_home and (value == "~" or value.startswith("~/")):
+        return Path(host_home) / value[2:]
+    return Path(value).expanduser()
+
+
 def load_config(path: Path | None = None) -> Config:
     if path is None:
         path = Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG)
@@ -239,8 +247,8 @@ def load_config(path: Path | None = None) -> Config:
     if default is not None and default not in providers:
         raise ConfigError(f"{default!r} is not under providers", "default_provider")
     return Config(
-        ssh_public_key=Path(data["ssh_public_key"]).expanduser(),
-        ssh_private_key=Path(data["ssh_private_key"]).expanduser(),
+        ssh_public_key=_key_path(data["ssh_public_key"]),
+        ssh_private_key=_key_path(data["ssh_private_key"]),
         providers=providers,
         default_provider=default,
     )

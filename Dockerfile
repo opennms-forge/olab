@@ -13,11 +13,12 @@ LABEL org.opencontainers.image.version="${VERSION}"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# git is for ansible-galaxy git installs, openssh-client for Ansible and the SSH wait.
+# git is for ansible-galaxy git installs, openssh-client for Ansible and the SSH wait,
+# libnss-wrapper gives the caller's UID a passwd entry (docker/entrypoint.sh).
 # Unpinned on purpose: each base-image refresh brings the current Debian security fixes.
 # hadolint ignore=DL3008
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client \
+ && apt-get install -y --no-install-recommends ca-certificates curl git libnss-wrapper openssh-client \
  && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
@@ -68,8 +69,11 @@ RUN mkdir -p "$TF_PLUGIN_CACHE_DIR" \
 
 COPY catalog /opt/olab/catalog
 
+COPY docker/entrypoint.sh /usr/local/bin/olab-entrypoint
+
 WORKDIR /work
-# Runs as root: bin/olab mounts the user's config, state and keys at their host paths. A non-root user
-# needs the wrapper to map UIDs first, tracked in no42/olab#44.
-# nosemgrep: dockerfile.security.missing-user-entrypoint.missing-user-entrypoint
-ENTRYPOINT ["olab"]
+# bin/olab runs the container as the caller's UID; this default only applies to a plain docker run.
+# HOME is container-local and writable; the host paths arrive as OLAB_HOST_HOME, OLAB_CONFIG and OLAB_STATE_DIR.
+ENV HOME=/tmp/olab-home
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/olab-entrypoint", "olab"]

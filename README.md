@@ -44,6 +44,13 @@ Its tag is the `git describe` version, which `make print-VERSION` prints, for ex
 Run the wrapper with `OLAB_VERSION=<that tag> olab …` to use it.
 
 The wrapper mounts the current directory at `/work` in the container.
+The container runs as your user, so the files olab writes belong to you.
+Earlier releases ran it as `root`.
+On a Linux host, take over state those versions wrote once:
+
+```sh
+sudo chown -R "$(id -u):$(id -g)" ~/.local/share/olab
+```
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
 
 ## Configure olab
@@ -132,7 +139,8 @@ components:
 **Post-deploy playbooks** are your own playbooks.
 olab runs them after its own deployment, against the same inventory.
 Paths are relative to the spec file.
-Each playbook gets `olab_endpoints_file` with the path of the endpoints file:
+Each playbook gets `olab_endpoints_file` with the path of the endpoints file.
+Inside the container `~` is a container-local directory, so a playbook refers to files on your machine by absolute paths below the spec file's directory.
 
 ```yaml
 post_deploy:
@@ -173,8 +181,6 @@ echo 0.1.0 > .olab-version
 - The wrapper always uses `~/.config/olab` and `~/.local/share/olab`.
   It ignores `OLAB_CONFIG` and `OLAB_STATE_DIR` set on the host.
 - `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
-- The container runs as `root`.
-  On a Linux host, files olab writes to `~/.local/share/olab` belong to `root`.
 
 ## Development
 

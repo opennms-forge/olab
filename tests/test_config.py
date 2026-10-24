@@ -178,3 +178,11 @@ def test_malformed_yaml_does_not_echo_content(tmp_path):
 def test_unreadable_path_is_config_error(tmp_path):
     with pytest.raises(ConfigError, match="cannot read"):
         load_config(tmp_path)
+
+
+def test_key_paths_expand_against_olab_host_home(monkeypatch):
+    # In the container HOME is container-local; the wrapper passes the host home (#44).
+    monkeypatch.setenv("OLAB_HOST_HOME", "/host/home")
+    cfg = load_config(EXAMPLE)
+    assert cfg.ssh_public_key == Path("/host/home/.ssh/id_ed25519.pub")
+    assert cfg.ssh_private_key == Path("/host/home/.ssh/id_ed25519")
