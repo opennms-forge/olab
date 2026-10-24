@@ -31,6 +31,18 @@ def _read(path: Path) -> dict[str, str]:
     return data
 
 
+def _password() -> str:
+    """A random password that does not start with '-'.
+
+    Tools such as OpenNMS's scvcli take passwords as positional arguments and read a
+    leading dash as an option (#62).
+    """
+    while True:
+        value = secrets.token_urlsafe(24)
+        if not value.startswith("-"):
+            return value
+
+
 def ensure_secrets(dir: Path) -> dict[str, str]:
     """Return the deployment's secrets, generating any that are missing."""
     path = Path(dir) / FILE
@@ -39,7 +51,7 @@ def ensure_secrets(dir: Path) -> dict[str, str]:
     if not missing:
         return data
     for k in missing:
-        data[k] = secrets.token_urlsafe(24)
+        data[k] = _password()
     path.parent.mkdir(parents=True, exist_ok=True)
     # mkstemp creates the file with mode 0600.
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".secrets-", suffix=".tmp")
