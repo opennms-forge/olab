@@ -34,6 +34,17 @@ def test_play_order():
     assert "olab_base" in _roles(_plays()[0])
 
 
+def test_core_play_waits_for_the_web_ui_after_the_role_handlers():
+    # post_tasks run after the handlers of the roles section have flushed (#71).
+    core = next(p for p in _plays() if p["hosts"] == "core")
+    tasks = core.get("post_tasks", [])
+    assert [t["ansible.builtin.uri"]["url"] for t in tasks] == [
+        "http://localhost:8980/opennms/login.jsp"
+    ]
+    # Like the role, skip the wait when Core is not started.
+    assert "skip_startup" in tasks[0]["when"]
+
+
 def test_ansible_cfg_resolves_roles_path(tmp_path):
     root = Path(__file__).parent.parent
     env = {**os.environ, "ANSIBLE_CONFIG": str(root / "ansible" / "ansible.cfg")}

@@ -19,6 +19,20 @@
   become: true
   roles:
     - indigo423.opennms.opennms_core
+  # The role waits for Core, then its "Restart opennms" handler restarts it at the end of
+  # the roles section. post_tasks run after that flush, so up returns once Core serves (#71).
+  # Remove once opennms-forge/ansible-opennms#223 is fixed in the pinned release.
+  post_tasks:
+    - name: Wait for OpenNMS Core to serve its web UI after the restart
+      ansible.builtin.uri:
+        url: http://localhost:8980/opennms/login.jsp
+        status_code: 200
+      register: core_web
+      until: core_web.status | default(0) == 200
+      # The stop alone can take 3 minutes before systemd kills it.
+      retries: "{{ opennms_startup_retries | default(60) }}"
+      delay: "{{ opennms_startup_delay | default(10) }}"
+      when: skip_startup | default("false") == "false"
 
 - name: Deploy nl6
   hosts: net_sim
