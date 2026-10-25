@@ -81,14 +81,14 @@ On KVM it creates the `mgmt.network` libvirt network as NAT when you set one and
 
 ## Bring up the first lab
 
-`catalog/first-lab.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.5 and the nl6 network simulator:
+`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.5 and the nl6 network simulator:
 
 ```sh
-olab validate -f catalog/first-lab.yml
-olab up -f catalog/first-lab.yml
+olab validate -f catalog/core-single.yml
+olab up -f catalog/core-single.yml
 ```
 
-The image carries the same file as `/opt/olab/catalog/first-lab.yml`, so `olab up -f /opt/olab/catalog/first-lab.yml` works from any directory.
+The image carries the same file as `/opt/olab/catalog/core-single.yml`, so `olab up -f /opt/olab/catalog/core-single.yml` works from any directory.
 `olab up` prints a summary when it is done.
 Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
 Changing the components, their `count` or their networks needs `olab down` first.
@@ -96,22 +96,22 @@ Changing the components, their `count` or their networks needs `olab down` first
 ## Read the endpoints
 
 ```sh
-olab show                       # all deployments
-olab show first-lab             # one deployment
-olab endpoints first-lab        # JSON
-olab endpoints first-lab --format yaml
+olab show                         # all deployments
+olab show core-single             # one deployment
+olab endpoints core-single        # JSON
+olab endpoints core-single --format yaml
 ```
 
 The endpoints file lists every host with its management address, its internal network addresses and its ports.
 The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -J root@pve.example.net olab@192.0.2.101`.
 `jump_host` must be the Proxmox node named in `node`.
 The template is built where `prepare` connects, and clones use local storage.
-olab also keeps the file at `~/.local/share/olab/deployments/first-lab/endpoints.json`.
+olab also keeps the file at `~/.local/share/olab/deployments/core-single/endpoints.json`.
 
 ## Tear it down
 
 ```sh
-olab down first-lab
+olab down core-single
 ```
 
 `down` destroys the VMs, removes the deployment state and frees its addresses.
@@ -121,6 +121,10 @@ It also works on a deployment whose `up` failed halfway.
 
 Copy a catalog spec next to your experiment and change it.
 The field reference is [docs/spec-reference.md](docs/spec-reference.md).
+Catalog specs follow the slug scheme of the [opennms-benchmark deployments](https://github.com/opennms-forge/opennms-benchmark/tree/main/deployments): `<focus>-<shape>`.
+The focus is the component that sets the topology apart, such as `vm`, `mimir` or `es`, or `core` when none does.
+The shape is `single`, `min`, `ha` or `cluster`.
+The file name matches the spec's `name`.
 olab offers three hooks, and olab code never changes for one lab.
 
 **Component vars** are passed to the collection role of that component:

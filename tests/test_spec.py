@@ -7,7 +7,7 @@ import yaml
 
 from olab.spec import SpecError, load_spec
 
-FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
+FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 
 
 def _load_modified(tmp_path, mutate):
@@ -24,7 +24,7 @@ def _path_of(tmp_path, mutate):
     return ei.value.path
 
 
-def test_loads_first_lab():
+def test_loads_core_single():
     spec = load_spec(FIXTURE)
     assert list(spec.components) == ["database", "core", "nl6"]
     assert spec.components["core"].kind.name == "opennms-core"

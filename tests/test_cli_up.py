@@ -39,7 +39,7 @@ def test_up_runs_post_deploy(lab):
     argv = calls[3][0]
     assert argv[0] == "ansible-playbook"
     assert str(spec.parent.resolve() / "extra.yml") in argv
-    d = lab["state"] / "deployments" / "first-lab"
+    d = lab["state"] / "deployments" / "core-single"
     assert f"@{d / 'secrets.json'}" in argv
     assert f"olab_endpoints_file={d / 'endpoints.json'}" in argv
 
@@ -69,7 +69,7 @@ def test_token_not_written(lab):
 
 def test_validate_ok(capsys):
     assert cli.main(["validate", "-f", str(FIXTURE)]) == 0
-    assert "first-lab: 3 nodes" in capsys.readouterr().out
+    assert "core-single: 3 nodes" in capsys.readouterr().out
 
 
 def test_version(capsys):
@@ -110,7 +110,7 @@ def test_failed_subprocess_exit_1(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 1
     err = capsys.readouterr().err
     assert "tofu exited with code 3" in err and TOKEN not in err
-    assert "partially created" in err and "olab down first-lab" in err
+    assert "partially created" in err and "olab down core-single" in err
 
 
 def test_up_kvm_has_no_token(lab):
@@ -123,7 +123,7 @@ def test_up_kvm_has_no_token(lab):
 
 def test_state_layout_and_tf_copy(lab):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
-    d = lab["state"] / "deployments" / "first-lab"
+    d = lab["state"] / "deployments" / "core-single"
     for name in ("allocation.json", "secrets.json", "inventory.yml", "endpoints.json"):
         assert (d / name).is_file()
     assert stat.S_IMODE((d / "secrets.json").stat().st_mode) == 0o600
@@ -132,7 +132,7 @@ def test_state_layout_and_tf_copy(lab):
         p.name for p in (ROOT / "providers" / "proxmox").glob("*.tf")
     )
     assert not (tofu / "tests").exists()
-    assert json.loads((tofu / "olab.auto.tfvars.json").read_text())["deployment"] == "first-lab"
+    assert json.loads((tofu / "olab.auto.tfvars.json").read_text())["deployment"] == "core-single"
     secrets = json.loads((d / "secrets.json").read_text())
     # A second up keeps the secrets and refreshes the .tf files.
     (tofu / "main.tf").write_text("stale")
@@ -156,7 +156,9 @@ def test_ansible_env_and_known_hosts(lab):
     assert f"UserKnownHostsFile={known}" in proxy
     assert proxy.endswith("-W %h:%p root@pve.example.net")
     assert not any("ProxyJump" in a for a in ssh)
-    inv = yaml.safe_load((lab["state"] / "deployments" / "first-lab" / "inventory.yml").read_text())
+    inv = yaml.safe_load(
+        (lab["state"] / "deployments" / "core-single" / "inventory.yml").read_text()
+    )
     for h in inv["all"]["hosts"].values():
         args = shlex.split(h["ansible_ssh_common_args"])
         assert f"UserKnownHostsFile={known}" in args and proxy in args
@@ -189,7 +191,7 @@ def test_wrong_olab_home_allocates_nothing(lab, monkeypatch, capsys):
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
     assert r.calls == []
-    assert not (lab["state"] / "deployments" / "first-lab" / "allocation.json").exists()
+    assert not (lab["state"] / "deployments" / "core-single" / "allocation.json").exists()
     assert "OLAB_HOME" in capsys.readouterr().err
 
 
@@ -198,12 +200,12 @@ def test_site_playbook_missing_allocates_nothing(lab, monkeypatch, capsys):
     shutil.copytree(ROOT / "providers" / "proxmox", home / "providers" / "proxmox")
     monkeypatch.setenv("OLAB_HOME", str(home))
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 2
-    assert not (lab["state"] / "deployments" / "first-lab" / "allocation.json").exists()
+    assert not (lab["state"] / "deployments" / "core-single" / "allocation.json").exists()
     assert "site.yml" in capsys.readouterr().err
 
 
 def test_corrupt_secrets_exit_2(lab, capsys):
-    d = lab["state"] / "deployments" / "first-lab"
+    d = lab["state"] / "deployments" / "core-single"
     d.mkdir(parents=True)
     (d / "secrets.json").write_text("{not json")
     r = FakeRunner()
@@ -214,7 +216,7 @@ def test_corrupt_secrets_exit_2(lab, capsys):
 
 
 def test_existing_secrets_rechmod(lab):
-    d = lab["state"] / "deployments" / "first-lab"
+    d = lab["state"] / "deployments" / "core-single"
     d.mkdir(parents=True)
     keep = {"postgres_password": "a", "opennms_datasource_db_password": "b"}
     (d / "secrets.json").write_text(json.dumps(keep))
@@ -245,14 +247,14 @@ def test_ssh_wait_retries_then_fails(lab, capsys):
     assert len([a for a, _, _ in r.calls if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
     assert "ansible-playbook" not in r.argv0s()
     err = capsys.readouterr().err
-    assert "first-lab-database" in err and "connect to host port 22: refused" in err
+    assert "core-single-database" in err and "connect to host port 22: refused" in err
     assert "kex" not in err and "partially created" in err
 
 
 def test_up_prints_endpoints_summary(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     out = capsys.readouterr().out
-    assert "first-lab-core" in out and "192.0.2.101" in out and "8980" in out
+    assert "core-single-core" in out and "192.0.2.101" in out and "8980" in out
 
 
 def test_python_dash_m(lab):
@@ -266,7 +268,7 @@ def test_python_dash_m(lab):
         cwd=ROOT,
     )
     assert p.returncode == 0, p.stderr
-    assert "first-lab: 3 nodes" in p.stdout
+    assert "core-single: 3 nodes" in p.stdout
 
 
 def test_kvm_pool_path_parses_dir_pool(lab):

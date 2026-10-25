@@ -15,23 +15,23 @@ variables {
   proxmox_api_token = "mock-token"
 }
 
-run "plan_first_lab" {
+run "plan_core_single" {
   command = plan
 
   variables {
     # Same values the CLI writes to olab.auto.tfvars.json, kept in sync by tests/test_tofu.py.
-    deployment           = jsondecode(file("tests/first-lab.tfvars.json")).deployment
-    nodes                = jsondecode(file("tests/first-lab.tfvars.json")).nodes
-    networks             = jsondecode(file("tests/first-lab.tfvars.json")).networks
-    ssh_public_key       = jsondecode(file("tests/first-lab.tfvars.json")).ssh_public_key
-    admin_user           = jsondecode(file("tests/first-lab.tfvars.json")).admin_user
-    proxmox_endpoint     = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_endpoint
-    proxmox_insecure     = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_insecure
-    proxmox_ssh_username = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_ssh_username
-    proxmox_node         = jsondecode(file("tests/first-lab.tfvars.json")).proxmox_node
-    storage              = jsondecode(file("tests/first-lab.tfvars.json")).storage
-    snippets_datastore   = jsondecode(file("tests/first-lab.tfvars.json")).snippets_datastore
-    template_vm_id       = jsondecode(file("tests/first-lab.tfvars.json")).template_vm_id
+    deployment           = jsondecode(file("tests/core-single.tfvars.json")).deployment
+    nodes                = jsondecode(file("tests/core-single.tfvars.json")).nodes
+    networks             = jsondecode(file("tests/core-single.tfvars.json")).networks
+    ssh_public_key       = jsondecode(file("tests/core-single.tfvars.json")).ssh_public_key
+    admin_user           = jsondecode(file("tests/core-single.tfvars.json")).admin_user
+    proxmox_endpoint     = jsondecode(file("tests/core-single.tfvars.json")).proxmox_endpoint
+    proxmox_insecure     = jsondecode(file("tests/core-single.tfvars.json")).proxmox_insecure
+    proxmox_ssh_username = jsondecode(file("tests/core-single.tfvars.json")).proxmox_ssh_username
+    proxmox_node         = jsondecode(file("tests/core-single.tfvars.json")).proxmox_node
+    storage              = jsondecode(file("tests/core-single.tfvars.json")).storage
+    snippets_datastore   = jsondecode(file("tests/core-single.tfvars.json")).snippets_datastore
+    template_vm_id       = jsondecode(file("tests/core-single.tfvars.json")).template_vm_id
     # The fixture key path does not exist here. The provider is mocked, so a placeholder will do.
     proxmox_ssh_private_key = "tests/placeholder-private-key"
   }

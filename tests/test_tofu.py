@@ -10,7 +10,7 @@ from olab.image import BASE_IMAGE
 from olab.spec import load_spec
 from olab.tofu import render_vars
 
-FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
+FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 ROOT = Path(__file__).parent.parent
 PRIVATE_KEY = Path("/keys/id_ed25519")
@@ -34,10 +34,10 @@ def _kvm_cfg(**changes):
     return dataclasses.replace(cfg, **changes)
 
 
-def test_render_first_lab_proxmox(tmp_path):
+def test_render_core_single_proxmox(tmp_path):
     v = _render(tmp_path)
     core = v["nodes"]["core"]
-    assert core["hostname"] == "first-lab-core"
+    assert core["hostname"] == "core-single-core"
     assert (core["memory_mib"], core["vcpu"], core["disk_gb"]) == (16384, 4, 40)
     assert core["vm_id"] == 7001
     nic0, nic2 = core["nics"][0], core["nics"][2]
@@ -85,12 +85,12 @@ def test_render_kvm(tmp_path):
     assert core["nics"][0]["bridge"] == "br0"
     assert v["base_volume"] == f"/storage/{BASE_IMAGE.name}.qcow2"
     assert v["storage_pool"] == "default"
-    assert core["nics"][2]["libvirt_network"] == "olab-first-lab-sim"
+    assert core["nics"][2]["libvirt_network"] == "olab-core-single-sim"
     assert "proxmox_ssh_private_key" not in v
     assert "template_vm_id" not in v
 
 
-def test_render_first_lab_kvm(tmp_path):
+def test_render_core_single_kvm(tmp_path):
     bridged = _render(tmp_path / "a", cfg=_kvm_cfg())
     mgmt = bridged["nodes"]["core"]["nics"][0]
     assert (mgmt["bridge"], mgmt["libvirt_network"]) == ("br0", None)
@@ -103,9 +103,9 @@ def test_render_first_lab_kvm(tmp_path):
         for node in v["nodes"].values():
             for nic in node["nics"][1:]:
                 assert nic["bridge"] is None
-                assert nic["libvirt_network"] == f"olab-first-lab-{nic['network']}"
+                assert nic["libvirt_network"] == f"olab-core-single-{nic['network']}"
         sim = v["nodes"]["nl6"]["nics"][1]
-        assert sim["libvirt_network"] == "olab-first-lab-sim"
+        assert sim["libvirt_network"] == "olab-core-single-sim"
 
 
 def _macs(v):
@@ -122,7 +122,7 @@ def test_kvm_macs_are_stable_and_unique(tmp_path):
 
 def test_kvm_macs_differ_between_deployments(tmp_path):
     other = tmp_path / "other-lab.yml"
-    other.write_text(FIXTURE.read_text().replace("name: first-lab", "name: other-lab"))
+    other.write_text(FIXTURE.read_text().replace("name: core-single", "name: other-lab"))
     a = _render(tmp_path / "s", "kvm")
     b = _render(tmp_path / "s", "kvm", spec_file=other)
     assert not set(_macs(a)) & set(_macs(b))
@@ -153,12 +153,12 @@ def test_no_token_in_vars(tmp_path, monkeypatch):
 
 def test_proxmox_tofu_fixture_matches_render(tmp_path):
     """The tofu test inputs are exactly what render_vars produces for the first lab."""
-    fixture = ROOT / "providers" / "proxmox" / "tests" / "first-lab.tfvars.json"
+    fixture = ROOT / "providers" / "proxmox" / "tests" / "core-single.tfvars.json"
     assert json.loads(fixture.read_text()) == _render(tmp_path)
 
 
 def test_kvm_tofu_fixture_matches_render(tmp_path):
-    fixture = ROOT / "providers" / "kvm" / "tests" / "first-lab.tfvars.json"
+    fixture = ROOT / "providers" / "kvm" / "tests" / "core-single.tfvars.json"
     assert json.loads(fixture.read_text()) == _render(tmp_path, "kvm")
 
 

@@ -84,7 +84,7 @@
         "labmonkeys-space/nl6"
       ],
       "prBodyNotes": [
-        "This PR fails `test_first_lab_nl6_matches_collection_pin` until the nl6 version in `catalog/first-lab.yml`, `tests/fixtures/first-lab.yml`, `tests/test_catalog.py` and `tests/test_wiring.py` follows. Run the release checklist before merging."
+        "This PR fails `test_core_single_nl6_matches_collection_pin` until the nl6 version in `catalog/core-single.yml`, `tests/fixtures/core-single.yml`, `tests/test_catalog.py` and `tests/test_wiring.py` follows. Run the release checklist before merging."
       ]
     },
     {

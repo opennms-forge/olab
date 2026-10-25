@@ -9,7 +9,7 @@ import yaml
 from olab.run import RunError
 
 ROOT = Path(__file__).parent.parent
-FIXTURE = ROOT / "tests" / "fixtures" / "first-lab.yml"
+FIXTURE = ROOT / "tests" / "fixtures" / "core-single.yml"
 EXAMPLE = ROOT / "docs" / "config.example.yml"
 TOKEN = "olab-test-token-9f3a1c"
 

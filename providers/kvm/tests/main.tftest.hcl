@@ -4,24 +4,24 @@
 # Plans the first lab against a mocked provider, so it runs without a KVM host.
 mock_provider "libvirt" {}
 
-run "plan_first_lab" {
+run "plan_core_single" {
   command = plan
 
   variables {
     # Same values the CLI writes to olab.auto.tfvars.json, kept in sync by tests/test_tofu.py.
-    deployment     = jsondecode(file("tests/first-lab.tfvars.json")).deployment
-    nodes          = jsondecode(file("tests/first-lab.tfvars.json")).nodes
-    networks       = jsondecode(file("tests/first-lab.tfvars.json")).networks
-    ssh_public_key = jsondecode(file("tests/first-lab.tfvars.json")).ssh_public_key
-    admin_user     = jsondecode(file("tests/first-lab.tfvars.json")).admin_user
-    libvirt_uri    = jsondecode(file("tests/first-lab.tfvars.json")).libvirt_uri
-    storage_pool   = jsondecode(file("tests/first-lab.tfvars.json")).storage_pool
-    base_volume    = jsondecode(file("tests/first-lab.tfvars.json")).base_volume
+    deployment     = jsondecode(file("tests/core-single.tfvars.json")).deployment
+    nodes          = jsondecode(file("tests/core-single.tfvars.json")).nodes
+    networks       = jsondecode(file("tests/core-single.tfvars.json")).networks
+    ssh_public_key = jsondecode(file("tests/core-single.tfvars.json")).ssh_public_key
+    admin_user     = jsondecode(file("tests/core-single.tfvars.json")).admin_user
+    libvirt_uri    = jsondecode(file("tests/core-single.tfvars.json")).libvirt_uri
+    storage_pool   = jsondecode(file("tests/core-single.tfvars.json")).storage_pool
+    base_volume    = jsondecode(file("tests/core-single.tfvars.json")).base_volume
   }
 
   assert {
-    condition     = sort([for n in libvirt_network.internal : n.name]) == tolist(["olab-first-lab-db", "olab-first-lab-sim"])
-    error_message = "expected the isolated networks olab-first-lab-db and olab-first-lab-sim"
+    condition     = sort([for n in libvirt_network.internal : n.name]) == tolist(["olab-core-single-db", "olab-core-single-sim"])
+    error_message = "expected the isolated networks olab-core-single-db and olab-core-single-sim"
   }
 
   assert {
@@ -35,8 +35,8 @@ run "plan_first_lab" {
   }
 
   assert {
-    condition     = libvirt_domain.vm["core"].devices.interfaces[1].source.network.network == "olab-first-lab-db"
-    error_message = "core's second interface must sit on olab-first-lab-db"
+    condition     = libvirt_domain.vm["core"].devices.interfaces[1].source.network.network == "olab-core-single-db"
+    error_message = "core's second interface must sit on olab-core-single-db"
   }
 
   assert {
@@ -67,16 +67,16 @@ run "plan_mgmt_libvirt_network" {
   command = plan
 
   variables {
-    deployment     = jsondecode(file("tests/first-lab.tfvars.json")).deployment
-    networks       = jsondecode(file("tests/first-lab.tfvars.json")).networks
-    ssh_public_key = jsondecode(file("tests/first-lab.tfvars.json")).ssh_public_key
-    admin_user     = jsondecode(file("tests/first-lab.tfvars.json")).admin_user
-    libvirt_uri    = jsondecode(file("tests/first-lab.tfvars.json")).libvirt_uri
-    storage_pool   = jsondecode(file("tests/first-lab.tfvars.json")).storage_pool
-    base_volume    = jsondecode(file("tests/first-lab.tfvars.json")).base_volume
+    deployment     = jsondecode(file("tests/core-single.tfvars.json")).deployment
+    networks       = jsondecode(file("tests/core-single.tfvars.json")).networks
+    ssh_public_key = jsondecode(file("tests/core-single.tfvars.json")).ssh_public_key
+    admin_user     = jsondecode(file("tests/core-single.tfvars.json")).admin_user
+    libvirt_uri    = jsondecode(file("tests/core-single.tfvars.json")).libvirt_uri
+    storage_pool   = jsondecode(file("tests/core-single.tfvars.json")).storage_pool
+    base_volume    = jsondecode(file("tests/core-single.tfvars.json")).base_volume
     # The fixture uses mgmt.bridge. Swap NIC 0 of every node to mgmt.network.
     nodes = {
-      for k, n in jsondecode(file("tests/first-lab.tfvars.json")).nodes : k => merge(n, {
+      for k, n in jsondecode(file("tests/core-single.tfvars.json")).nodes : k => merge(n, {
         nics = concat([merge(n.nics[0], { bridge = null, libvirt_network = "olab-mgmt" })], slice(n.nics, 1, length(n.nics)))
       })
     }

@@ -11,11 +11,11 @@ from olab.allocate import AllocationError, allocate, release, used
 from olab.config import load_config
 from olab.spec import load_spec
 
-FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
+FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 
 
-def _spec(name="first-lab", count=None):
+def _spec(name="core-single", count=None):
     spec = load_spec(FIXTURE)
     spec.name = name
     if count:
@@ -27,12 +27,12 @@ def _pve():
     return load_config(EXAMPLE).provider("proxmox")
 
 
-def test_first_lab_layout(tmp_path):
+def test_core_single_layout(tmp_path):
     a = allocate(_spec(), _pve(), tmp_path)
     assert [n.hostname for n in a.nodes] == [
-        "first-lab-database",
-        "first-lab-core",
-        "first-lab-nl6",
+        "core-single-database",
+        "core-single-core",
+        "core-single-nl6",
     ]
     assert a.networks["db"].cidr.compressed == "198.18.0.0/24"
     assert a.networks["sim"].cidr.compressed == "198.18.1.0/24"
@@ -46,7 +46,7 @@ def test_first_lab_layout(tmp_path):
     assert [str(n.mgmt) for n in a.nodes] == ["192.0.2.100", "192.0.2.101", "192.0.2.102"]
     assert [n.vm_id for n in a.nodes] == [7000, 7001, 7002]
     assert [a.networks["db"].vlan, a.networks["sim"].vlan] == [3000, 3001]
-    assert (tmp_path / "deployments" / "first-lab" / "allocation.json").exists()
+    assert (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
 
 
 def test_idempotent(tmp_path):
@@ -56,13 +56,13 @@ def test_idempotent(tmp_path):
 
 def test_shape_change_errors(tmp_path):
     allocate(_spec(), _pve(), tmp_path)
-    with pytest.raises(AllocationError, match="olab down first-lab"):
+    with pytest.raises(AllocationError, match="olab down core-single"):
         allocate(_spec(count=2), _pve(), tmp_path)
 
 
 def test_second_deployment_is_disjoint(tmp_path):
     first = allocate(_spec(), _pve(), tmp_path)
-    path = tmp_path / "deployments" / "first-lab" / "allocation.json"
+    path = tmp_path / "deployments" / "core-single" / "allocation.json"
     before = path.read_bytes()
     other = allocate(_spec("other"), _pve(), tmp_path)
     assert [str(n.mgmt) for n in other.nodes] == ["192.0.2.103", "192.0.2.104", "192.0.2.105"]
@@ -74,7 +74,7 @@ def test_second_deployment_is_disjoint(tmp_path):
 
 def test_release_frees_values(tmp_path):
     allocate(_spec(), _pve(), tmp_path)
-    release("first-lab", tmp_path)
+    release("core-single", tmp_path)
     assert used(tmp_path, exclude="x") == set()
     again = allocate(_spec("other"), _pve(), tmp_path)
     assert again.nodes[0].vm_id == 7000
@@ -87,7 +87,7 @@ def test_exhausted_range_errors(tmp_path):
         allocate(_spec(), pve, tmp_path)
     assert "3" in str(ei.value)
     assert "providers.proxmox.mgmt.range" in str(ei.value)
-    assert not (tmp_path / "deployments" / "first-lab" / "allocation.json").exists()
+    assert not (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
 
 
 def test_exhausted_vlans_errors(tmp_path):
@@ -101,8 +101,8 @@ def test_count_expansion(tmp_path):
     a = allocate(_spec(count=2), _pve(), tmp_path)
     keys = [n.key for n in a.nodes]
     assert keys == ["database", "core-01", "core-02", "nl6"]
-    assert a.nodes[1].hostname == "first-lab-core-01"
-    assert a.nodes[2].hostname == "first-lab-core-02"
+    assert a.nodes[1].hostname == "core-single-core-01"
+    assert a.nodes[2].hostname == "core-single-core-02"
     assert a.nodes[2].internal["db"] == IPv4Address("198.18.0.12")
     assert a.nodes[3].internal["sim"] == IPv4Address("198.18.1.13")
     assert a.nodes[2].index == 2 and a.nodes[2].component == "core"

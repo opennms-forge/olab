@@ -15,13 +15,13 @@ def test_catalog_specs_validate():
     for name, spec in loaded.items():
         assert spec.name == name, f"{name}.yml declares name {spec.name}"
 
-    kinds = {(c.kind.name, c.version) for c in loaded["first-lab"].components.values()}
+    kinds = {(c.kind.name, c.version) for c in loaded["core-single"].components.values()}
     assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.5"), ("nl6", "0.37.0")}
 
 
-def test_first_lab_nl6_matches_collection_pin():
+def test_core_single_nl6_matches_collection_pin():
     text = (CATALOG.parent / "ansible" / "requirements.yml").read_text()
     pin = re.search(r"labmonkeys-space/nl6\.git.*\n.*\n\s+version: [0-9a-f]{40}  # v(\S+)", text)
     assert pin, "labmonkeys.nl6 is not pinned to a release commit SHA with a # vX.Y.Z comment"
-    nl6 = load_spec(CATALOG / "first-lab.yml").components["nl6"]
+    nl6 = load_spec(CATALOG / "core-single.yml").components["nl6"]
     assert nl6.version == pin.group(1)

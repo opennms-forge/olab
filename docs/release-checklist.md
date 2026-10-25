@@ -9,7 +9,7 @@ Record each run in the History table at the end.
 
 - [ ] `make check` passes on the release commit.
 - [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
-- [ ] In `catalog/first-lab.yml`, the nl6 component version is that nl6 release.
+- [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
 - [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, and `PROXMOX_VE_API_TOKEN` is exported for Proxmox.
 
@@ -26,14 +26,14 @@ Run every step with `--provider $P` if it is not your default.
    ```
 2. [ ] Bring up the first lab.
    ```
-   olab up -f catalog/first-lab.yml --provider $P
+   olab up -f catalog/core-single.yml --provider $P
    ```
 3. [ ] Three components are listed: database, core and nl6.
    ```
-   olab endpoints first-lab
+   olab endpoints core-single
    ```
 4. [ ] Create 5 devices through the nl6 API, then poll one from core.
-   Take the nl6 and core mgmt addresses from `olab endpoints first-lab`.
+   Take the nl6 and core mgmt addresses from `olab endpoints core-single`.
    Run the curl from a host that reaches the nl6 mgmt address, for example over the jump host.
    The devices start at `10.42.0.1`.
    ```
@@ -57,16 +57,16 @@ Run every step with `--provider $P` if it is not your default.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
    mkdir -p scratch
-   sed 's/^name: first-lab$/name: first-lab-b/' catalog/first-lab.yml > scratch/first-lab-b.yml
-   olab up -f scratch/first-lab-b.yml --provider $P
-   olab endpoints first-lab-b
+   sed 's/^name: core-single$/name: core-single-b/' catalog/core-single.yml > scratch/core-single-b.yml
+   olab up -f scratch/core-single-b.yml --provider $P
+   olab endpoints core-single-b
    ```
-   Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show first-lab` and `olab show first-lab-b`.
+   Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show core-single` and `olab show core-single-b`.
    The raw values are in `allocation.json` under `~/.local/share/olab/deployments/<name>/`.
 7. [ ] Tear down both and check nothing is left.
    ```
-   olab down first-lab
-   olab down first-lab-b
+   olab down core-single
+   olab down core-single-b
    ```
    No VMs, volumes, networks or VLANs from either deployment remain on the host.
 

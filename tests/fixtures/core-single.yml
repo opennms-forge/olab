@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 olab: 1
-name: first-lab
+name: core-single
 description: PostgreSQL 18, Horizon Core 36.0.5 and nl6.
 components:
   database: {kind: postgresql, version: "18", size: small, networks: [db]}

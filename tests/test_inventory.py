@@ -12,7 +12,7 @@ from olab.endpoints import build_endpoints, write_endpoints
 from olab.inventory import build_inventory
 from olab.spec import External, load_spec
 
-FIXTURE = Path(__file__).parent / "fixtures" / "first-lab.yml"
+FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 KH = Path("/state dir/known_hosts")
 
@@ -29,18 +29,18 @@ def test_inventory_groups(tmp_path):
     spec, alloc, cfg = _setup(tmp_path)
     inv = build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]
     g = inv["children"]
-    assert list(g["database"]["hosts"]) == ["first-lab-database"]
-    assert list(g["core"]["hosts"]) == ["first-lab-core"]
-    assert list(g["net_sim"]["hosts"]) == ["first-lab-nl6"]
-    nodes = ["first-lab-database", "first-lab-core", "first-lab-nl6"]
+    assert list(g["database"]["hosts"]) == ["core-single-database"]
+    assert list(g["core"]["hosts"]) == ["core-single-core"]
+    assert list(g["net_sim"]["hosts"]) == ["core-single-nl6"]
+    nodes = ["core-single-database", "core-single-core", "core-single-nl6"]
     assert list(g["olab_nodes"]["hosts"]) == nodes
     for h in inv["hosts"].values():
         args = shlex.split(h["ansible_ssh_common_args"])
         assert f"UserKnownHostsFile={KH}" in args
         proxy = [a for a in args if a.startswith("ProxyCommand=")]
         assert len(proxy) == 1 and proxy[0].endswith(f"-W %h:%p {cfg.jump_host}")
-    assert inv["hosts"]["first-lab-core"]["ansible_host"] == "192.0.2.101"
-    assert inv["hosts"]["first-lab-core"]["ansible_user"] == "olab"
+    assert inv["hosts"]["core-single-core"]["ansible_host"] == "192.0.2.101"
+    assert inv["hosts"]["core-single-core"]["ansible_user"] == "olab"
 
 
 def test_external_host_in_inventory(tmp_path):
@@ -60,7 +60,7 @@ def test_endpoints_shape(tmp_path):
     assert e["components"]["core"]["ports"]["web"] == 8980
     assert e["components"]["nl6"]["sim_network"] == "10.42.0.0/16"
     assert e["components"]["core"]["hosts"][0]["networks"]["db"] == "198.18.0.11"
-    assert e["deployment"] == "first-lab"
+    assert e["deployment"] == "core-single"
 
 
 def test_write_endpoints(tmp_path):

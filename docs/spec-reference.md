@@ -6,7 +6,7 @@ Errors name the location in the spec, for example `components.core.routes[0].via
 
 ```yaml
 olab: 1
-name: first-lab
+name: core-single
 description: PostgreSQL 18, Horizon Core 36.0.5 and nl6.
 components:
   database: {kind: postgresql, version: "18", size: small, networks: [db]}
