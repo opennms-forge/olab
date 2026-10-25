@@ -1,6 +1,7 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 import os
+import pwd
 import re
 import subprocess
 from pathlib import Path
@@ -48,6 +49,8 @@ def test_wrapper_runs_as_the_calling_user(tmp_path):
     home, out = _run_wrapper(tmp_path)
     args = out.stdout.splitlines()
     assert args[args.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    # The entrypoint names the passwd entry and USER after the host user (#68).
+    assert f"OLAB_HOST_USER={pwd.getpwuid(os.getuid()).pw_name}" in args
     # HOME stays container-local (#44); the host paths are passed explicitly.
     assert not any(a.startswith("HOME=") for a in args)
     assert f"OLAB_HOST_HOME={home}" in args

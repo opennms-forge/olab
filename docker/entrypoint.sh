@@ -14,12 +14,17 @@ if ! getent passwd "$(id -u)" >/dev/null 2>&1; then
   # The library sits under an architecture directory, so find it instead of naming it.
   lib=$(find /usr/lib -name libnss_wrapper.so -print -quit)
   [ -n "$lib" ] || { echo "olab-entrypoint: libnss_wrapper.so not found; ssh needs a passwd entry for uid $(id -u)" >&2; exit 1; }
+  # The host user name, so ssh and libvirt URIs without user@ log in as on the host.
+  name=${OLAB_HOST_USER:-olab}
   dir=$(mktemp -d)
   getent passwd >"$dir/passwd"
   getent group >"$dir/group"
-  echo "olab:x:$(id -u):$(id -g):olab:$HOME:/bin/sh" >>"$dir/passwd"
-  getent group "$(id -g)" >/dev/null 2>&1 || echo "olab:x:$(id -g):" >>"$dir/group"
+  echo "$name:x:$(id -u):$(id -g):$name:$HOME:/bin/sh" >>"$dir/passwd"
+  getent group "$(id -g)" >/dev/null 2>&1 || echo "$name:x:$(id -g):" >>"$dir/group"
   export LD_PRELOAD="$lib" NSS_WRAPPER_PASSWD="$dir/passwd" NSS_WRAPPER_GROUP="$dir/group"
+  # Static Go binaries such as the libvirt provider ignore LD_PRELOAD; their user lookup
+  # falls back to USER and HOME (#68).
+  export USER="$name"
 fi
 
 exec "$@"

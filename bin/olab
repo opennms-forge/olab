@@ -44,7 +44,7 @@ if ! { docker --version 2>/dev/null | grep -qi podman || docker info --format '{
     echo "olab: run once: sudo chown -R \"\$(id -u):\$(id -g)\" $state_dir" >&2
     exit 1
   fi
-  set -- --user "$(id -u):$(id -g)" "$@"
+  set -- --user "$(id -u):$(id -g)" -e "OLAB_HOST_USER=$(id -un)" "$@"
 fi
 set -- -e "OLAB_HOST_HOME=$HOME" -e "OLAB_CONFIG=$config" -e "OLAB_STATE_DIR=$state_dir" "$@"
 

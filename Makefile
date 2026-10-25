@@ -120,4 +120,4 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint tofu $(IMAGE):$(IMAGE_TAG) version
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/first-lab.yml
-	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) ssh -G localhost >/dev/null
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 -e OLAB_HOST_USER=smoke --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) sh -c 'ssh -G localhost >/dev/null && test "$$USER" = smoke && test "$$(id -un)" = smoke'
