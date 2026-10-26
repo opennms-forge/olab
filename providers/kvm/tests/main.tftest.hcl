@@ -61,6 +61,11 @@ run "plan_core_single" {
     condition     = strcontains(libvirt_cloudinit_disk.ci["core"].network_config, "10.42.0.0/16")
     error_message = "core's cloud-init network config must carry the route to nl6's simulated network"
   }
+
+  assert {
+    condition     = alltrue([for d in libvirt_cloudinit_disk.ci : strcontains(d.user_data, "/etc/apt/apt.conf.d/99olab-no-periodic")])
+    error_message = "every node's cloud-init user data must turn off apt's periodic jobs (#79)"
+  }
 }
 
 run "plan_mgmt_libvirt_network" {

@@ -22,6 +22,13 @@ locals {
       package_update = true
       packages       = ["qemu-guest-agent"]
       runcmd         = [["systemctl", "enable", "--now", "qemu-guest-agent"]]
+      # Turn off apt's periodic jobs before they can start. Unattended-upgrades restarted
+      # sshd and networkd mid-playbook and dropped Ansible's connection (#79).
+      # write_files runs before network-online.target, which apt-daily*.service wait for.
+      write_files = [{
+        path    = "/etc/apt/apt.conf.d/99olab-no-periodic"
+        content = "APT::Periodic::Update-Package-Lists \"0\";\nAPT::Periodic::Unattended-Upgrade \"0\";\n"
+      }]
     })])
   }
 
