@@ -72,10 +72,33 @@ jobs:
           GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
         run: |
           echo "${REGISTRY_TOKEN:-$GH_TOKEN}" | docker login "${GITHUB_SERVER_URL#https://}" -u "${REGISTRY_USERNAME:-$GITHUB_ACTOR}" --password-stdin
+          # The digest rc points at before this push; empty on the first run.
+          old=$(docker buildx imagetools inspect "$IMAGE:rc" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
           # Builds PLATFORMS into one manifest list and signs its digest, which covers every platform.
           make image-push IMAGE_TAG=rc
           digest=$(cat build/image-digest)
           cosign sign --yes --use-signing-config=false --tlog-upload=false --key env://COSIGN_PRIVATE_KEY "$IMAGE@$digest"
+          # cosign keeps the signature under the tag sha256-<hex> of the signed digest, which outlives the old rc.
+          # Delete it unless a release still points at that digest: X.Y follows an X.Y.Z, so latest and X.Y.Z cover them.
+          if [ -n "$old" ] && [ "$old" != "$digest" ]; then
+            keep=""
+            for tag in latest $(git tag -l 'v*' | sed 's/^v//'); do
+              if [ "$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}' 2>/dev/null)" = "$old" ]; then keep=$tag; break; fi
+            done
+            if [ -n "$keep" ]; then
+              echo "Keeping the signature of $old: $IMAGE:$keep points at it"
+            else
+              # Forgejo deletes registry tags through its package API only: /packages/<owner>/container/<name>/<version>.
+              repo=${IMAGE#*/}
+              # The credentials go in on stdin, which keeps the token off the command line.
+              status=$(printf 'user = "%s:%s"\n' "${REGISTRY_USERNAME:-$GITHUB_ACTOR}" "${REGISTRY_TOKEN:-$GH_TOKEN}" | curl -s -K - -o /dev/null -w '%{http_code}' -X DELETE \
+                "$GITHUB_SERVER_URL/api/v1/packages/${repo%%/*}/container/${repo#*/}/${old/:/-}" || true)
+              case "$status" in
+                204|404) echo "Deleted the signature of $old" ;;
+                *) echo "::warning::Could not delete the signature tag ${old/:/-} (HTTP $status)" ;;
+              esac
+            fi
+          fi
       # Opt out with the repository variable PREVIEW_RELEASE=false for repos that want no rolling prerelease.
       - if: hashFiles('dist/*') != '' && vars.PREVIEW_RELEASE != 'false'
         name: Refresh rolling preview prerelease
