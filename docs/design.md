@@ -47,7 +47,7 @@ These would make olab a failure even if it technically works.
 
 ## Constraints
 
-- Repository: `https://git.no42.org/no42/olab`, private at first, public once it is clean of lab identifiers. The repository does not exist yet.
+- Repository: `https://code.no42.org/no42/olab`, private at first, public once it is clean of lab identifiers. The repository does not exist yet.
 - License: Apache-2.0, matching `opennms-benchmark`, nl6 and `ansible-opennms`.
 - Providers in scope: Proxmox (bpg/proxmox) and KVM (dmacvicar/libvirt). Both already read topology specs in `opennms-benchmark` and are the starting point.
 - OpenNMS components come from `opennms-forge/ansible-opennms` (today pinned at v0.11.0, `8d94a8b5`). Missing features are added there, not worked around in olab.
@@ -150,7 +150,7 @@ Provider endpoint, API token, jump host, storage pool, bridges, VLANs, SSH keys 
 
 Builder's calls, not discussed in detail with the author:
 
-- While the repository is private, CI runs on Forgejo Actions at git.no42.org and images go to the Forgejo container registry there. When the repository goes public, images move to ghcr.
+- While the repository is private, CI runs on Forgejo Actions at code.no42.org and images go to the Forgejo container registry there. When the repository goes public, images move to ghcr.
 - CI calls Makefile targets only: lint, `tofu validate` and `tofu plan` for both providers, and the image build.
 - CI cannot reach real hypervisors. The end-to-end check (first lab up and down on Proxmox and on KVM) is a manual checklist run before each release, with the result noted in the release notes.
 

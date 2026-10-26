@@ -54,7 +54,7 @@ include $(foreach e,$(ECOSYSTEMS),mk/$(e).mk) mk/common.mk
 # The release image name; the wrapper bin/olab runs it. The pipelines export IMAGE and sign $IMAGE@<digest>,
 # so their value wins over this default.
 ifneq ($(origin IMAGE),environment)
-IMAGE := git.no42.org/no42/olab
+IMAGE := code.no42.org/no42/olab
 endif
 # olab reports this version; check-version and image-smoke compare against it.
 OLAB_VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)

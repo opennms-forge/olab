@@ -21,7 +21,7 @@
 
 ## Issues and PRs
 
-- The repository is on Forgejo at git.no42.org.
+- The repository is on Forgejo at code.no42.org.
   Use `fj`, not `gh`.
 - File issues with `fj issue create --no-template --body-file <file> "<title>"`, using the sections of the issue forms.
   Do not use `--template`: fj then expects its own form format and creates the issue even from an unedited form.

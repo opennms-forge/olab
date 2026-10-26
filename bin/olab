@@ -14,7 +14,7 @@
 # current directory, the default below.
 set -eu
 
-IMAGE_REPO=git.no42.org/no42/olab
+IMAGE_REPO=code.no42.org/no42/olab
 DEFAULT_VERSION=0.2.1
 
 config_dir="$HOME/.config/olab"

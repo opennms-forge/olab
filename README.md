@@ -1,7 +1,7 @@
 # olab
 
-[![CI](https://git.no42.org/no42/olab/badges/workflows/ci.yml/badge.svg?branch=main)](https://git.no42.org/no42/olab/actions?workflow=ci.yml)
-[![Release](https://git.no42.org/no42/olab/badges/release.svg)](https://git.no42.org/no42/olab/releases/latest)
+[![CI](https://code.no42.org/no42/olab/badges/workflows/ci.yml/badge.svg?branch=main)](https://code.no42.org/no42/olab/actions?workflow=ci.yml)
+[![Release](https://code.no42.org/no42/olab/badges/release.svg)](https://code.no42.org/no42/olab/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 olab brings OpenNMS labs up on a Proxmox VE or KVM host and tears them down again.
@@ -31,11 +31,11 @@ mkdir -p ~/.local/bin
 install -m 0755 bin/olab ~/.local/bin/olab
 ```
 
-The wrapper runs `git.no42.org/no42/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
+The wrapper runs `code.no42.org/no42/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
 The registry is private, so log in once before the first pull:
 
 ```sh
-docker login git.no42.org
+docker login code.no42.org
 olab --version
 ```
 

@@ -10,7 +10,7 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 4. Tag the merged bump commit: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
 5. The `release` workflow runs the gates, then checks that the tag matches `__version__` (`make check-version`), runs the identifier guard with the `OLAB_DENYLIST` secret, and smoke-tests the image for `linux/amd64` and `linux/arm64`.
    A failure in any of these stops the release before anything is pushed.
-6. It then builds the wheel, sdist and an SBOM, signs them, and pushes one manifest list for `linux/amd64` and `linux/arm64` to `git.no42.org/no42/olab`.
+6. It then builds the wheel, sdist and an SBOM, signs them, and pushes one manifest list for `linux/amd64` and `linux/arm64` to `code.no42.org/no42/olab`.
    Stable tags get the image tags `X.Y.Z`, `X.Y` and `latest`.
    It creates the Forgejo release with these files attached:
    - `olab-<version>-py3-none-any.whl` and `olab-<version>.tar.gz`
@@ -23,7 +23,7 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 
 Prerelease tags (`vX.Y.Z-rc1`) are marked as prereleases and never move `latest`.
 
-Every push to `main` publishes a preview image at `git.no42.org/no42/olab:rc`, for both platforms and signed.
+Every push to `main` publishes a preview image at `code.no42.org/no42/olab:rc`, for both platforms and signed.
 The `rc` tag is mutable and overwritten on each build.
 The same push refreshes the rolling `preview` prerelease with the wheel and sdist from the latest main commit.
 
@@ -38,7 +38,7 @@ Signatures are not recorded in the public transparency log, so verification pass
 
 ## Verifying signatures
 
-    cosign verify --key cosign.pub --insecure-ignore-tlog git.no42.org/no42/olab:X.Y.Z
+    cosign verify --key cosign.pub --insecure-ignore-tlog code.no42.org/no42/olab:X.Y.Z
 
     cosign verify-blob --key cosign.pub --insecure-ignore-tlog --bundle checksums.txt.sigstore.json checksums.txt
 
