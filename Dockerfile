@@ -16,8 +16,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # git is for ansible-galaxy git installs, openssh-client for Ansible and the SSH wait,
 # libnss-wrapper gives the caller's UID a passwd entry (docker/entrypoint.sh).
 # Unpinned on purpose: each base-image refresh brings the current Debian security fixes.
+# The upgrade takes fixes Debian ships before the base image is rebuilt, which image-scan would flag.
 # hadolint ignore=DL3008
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends ca-certificates curl git libnss-wrapper openssh-client \
  && rm -rf /var/lib/apt/lists/*
 
