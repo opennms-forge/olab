@@ -12,3 +12,9 @@ self-hosted-runner:
     - python-26.04
     - node-26.04
     - container-26.04
+# Forgejo accepts a full URL in `uses:` and Renovate needs it to look the action up on code.forgejo.org;
+# actionlint only knows the GitHub owner/repo form.
+paths:
+  .forgejo/workflows/*.yml:
+    ignore:
+      - 'specifying action "https://code\.forgejo\.org/[^"]+" in invalid format'

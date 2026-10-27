@@ -121,7 +121,7 @@ jobs:
           # and cosign.pub alone verifies the signature.
           cosign sign-blob --yes --use-signing-config=false --tlog-upload=false --key env://COSIGN_PRIVATE_KEY --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
       - name: Publish release
-        uses: actions/forgejo-release@5c6400d8716a75c2cd219f55ae9401f145209449  # v2.9.1
+        uses: https://code.forgejo.org/actions/forgejo-release@5c6400d8716a75c2cd219f55ae9401f145209449  # v2.9.1
         with:
           direction: upload
           tag: ${{ github.ref_name }}
