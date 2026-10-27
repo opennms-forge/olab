@@ -41,11 +41,34 @@ def test_unknown_kind(tmp_path):
     assert _path_of(tmp_path, m) == "components.database.kind"
 
 
-def test_unknown_size(tmp_path):
-    def m(d):
-        d["components"]["core"]["size"] = "huge"
+def test_loads_parsed_size():
+    spec = load_spec(FIXTURE)
+    core = spec.components["core"]
+    assert (core.size.memory_mib, core.size.vcpu, core.size.disk_gb) == (16384, 4, None)
 
-    assert _path_of(tmp_path, m) == "components.core.size"
+
+def test_size_with_disk(tmp_path):
+    def m(d):
+        d["components"]["core"]["size"] = "c4-m16-d80"
+
+    assert _load_modified(tmp_path, m).components["core"].size.disk_gb == 80
+
+
+def test_bad_size_names_path_and_form(tmp_path):
+    def m(d):
+        d["components"]["core"]["size"] = "xlarge"
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "components.core.size"
+    assert "c<cores>-m<GiB>[-d<GiB>]" in ei.value.message
+
+
+def test_disk_gb_field_is_rejected(tmp_path):
+    def m(d):
+        d["components"]["core"]["disk_gb"] = 80
+
+    assert _path_of(tmp_path, m).startswith("components.core")
 
 
 def test_unknown_route_target(tmp_path):
@@ -103,12 +126,9 @@ def test_route_with_no_shared_network(tmp_path):
     assert _path_of(tmp_path, m) == "components.core.routes[0].via"
 
 
-def test_sizes_and_kinds():
+def test_kinds():
     from olab.kinds import KINDS
-    from olab.sizes import SIZES
 
-    assert SIZES["xlarge"] == (16384, 4)
-    assert SIZES["xxxlarge-mem48"] == (49152, 16)
     assert KINDS["nl6"].routed_cidr_default == "10.42.0.0/16"
     assert KINDS["opennms-core"].default_disk_gb == 40
 

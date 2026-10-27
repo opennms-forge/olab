@@ -18,7 +18,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from olab.kinds import KINDS, Kind
-from olab.sizes import SIZES
+from olab.sizes import Size, parse_size
 
 
 class SpecError(Exception):
@@ -53,9 +53,8 @@ class Component:
     name: str
     kind: Kind
     version: str
-    size: str
+    size: Size
     count: int = 1
-    disk_gb: int | None = None
     networks: list[str] = field(default_factory=list)
     routes: list[Route] = field(default_factory=list)
     vars: dict[str, Any] = field(default_factory=dict)
@@ -130,10 +129,10 @@ def load_spec(path: Path) -> Spec:
             raise SpecError(
                 f"{base}.kind", f"unknown kind {raw['kind']!r}, use one of {sorted(KINDS)}"
             )
-        if raw["size"] not in SIZES:
-            raise SpecError(
-                f"{base}.size", f"unknown size {raw['size']!r}, use one of {list(SIZES)}"
-            )
+        try:
+            size = parse_size(raw["size"])
+        except ValueError as e:
+            raise SpecError(f"{base}.size", str(e)) from None
         nets = raw.get("networks", [])
         for i, net in enumerate(nets):
             if net == "mgmt":
@@ -151,9 +150,8 @@ def load_spec(path: Path) -> Spec:
             name=name,
             kind=kind,
             version=raw["version"],
-            size=raw["size"],
+            size=size,
             count=raw.get("count", 1),
-            disk_gb=raw.get("disk_gb"),
             networks=list(nets),
             routes=routes,
             vars=dict(raw.get("vars", {})),

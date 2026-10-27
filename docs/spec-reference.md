@@ -9,14 +9,14 @@ olab: 1
 name: core-single
 description: PostgreSQL 18, Horizon Core 36.0.5 and nl6.
 components:
-  database: {kind: postgresql, version: "18", size: small, networks: [db]}
+  database: {kind: postgresql, version: "18", size: c2-m4, networks: [db]}
   core:
     kind: opennms-core
     version: "36.0.5"
-    size: xlarge
+    size: c4-m16
     networks: [db, sim]
     routes: [{via: nl6}]
-  nl6: {kind: nl6, version: "0.37.0", size: small, networks: [sim]}
+  nl6: {kind: nl6, version: "0.37.0", size: c2-m4, networks: [sim]}
 external: {}
 post_deploy: []
 ```
@@ -44,9 +44,8 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 | --- | --- | --- | --- |
 | `kind` | yes | string | What the VM runs. One of `postgresql`, `opennms-core`, `nl6`. |
 | `version` | yes | string | Version handed to the role. Quote it, so `18` stays a string. |
-| `size` | yes | string | Size class, see below. |
+| `size` | yes | string | Size name, see below. |
 | `count` | no | integer >= 1 | Number of identical VMs. Default `1`. |
-| `disk_gb` | no | integer >= 1 | Disk size in GiB. Default per kind. |
 | `networks` | no | list of strings | Internal networks the VM joins, in NIC order. Default none. |
 | `routes` | no | list of routes | Static routes on the VM. Default none. |
 | `vars` | no | mapping | Variables passed to the role. They win over what olab sets. |
@@ -71,18 +70,12 @@ Database passwords are generated once per deployment and passed to every play.
 
 ### Sizes
 
-| Size | Memory | vCPU |
-| --- | --- | --- |
-| `tiny` | 2 GiB | 2 |
-| `small` | 4 GiB | 2 |
-| `medium` | 8 GiB | 2 |
-| `large` | 8 GiB | 4 |
-| `xlarge` | 16 GiB | 4 |
-| `xxlarge` | 16 GiB | 8 |
-| `xxxlarge` | 16 GiB | 16 |
-| `xxlarge-mem` | 32 GiB | 8 |
-| `xxxlarge-mem` | 32 GiB | 16 |
-| `xxxlarge-mem48` | 48 GiB | 16 |
+A size name has the form `c<cores>-m<GiB>[-d<GiB>]`, for example `c2-m4`, `c4-m16` or `c16-m48-d120`.
+`c` is the vCPU count, from 1 to 64.
+`m` is the memory in GiB, from 1 to 512.
+`d` is the root disk in GiB, from 1 to 2048.
+Without `-d` the kind's default disk applies, 40 GiB for `opennms-core` and 20 GiB otherwise.
+Any other spelling is an error, including the former tier names such as `small` or `xlarge`.
 
 ### Networks
 

@@ -31,7 +31,6 @@
         "version": {"type": "string", "minLength": 1},
         "size": {"type": "string"},
         "count": {"type": "integer", "minimum": 1},
-        "disk_gb": {"type": "integer", "minimum": 1},
         "networks": {"type": "array", "items": {"$ref": "#/$defs/network"}},
         "routes": {
           "type": "array",

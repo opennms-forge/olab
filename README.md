@@ -134,7 +134,7 @@ components:
   core:
     kind: opennms-core
     version: "36.0.5"
-    size: xlarge
+    size: c4-m16
     networks: [db, sim]
     vars:
       opennms_jvm_conf: {JAVA_HEAP_SIZE: 8192}

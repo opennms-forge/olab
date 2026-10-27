@@ -4,6 +4,8 @@ import dataclasses
 import json
 from pathlib import Path
 
+import yaml
+
 from olab.allocate import allocate
 from olab.config import load_config
 from olab.image import BASE_IMAGE
@@ -32,6 +34,15 @@ def _kvm_cfg(**changes):
         mgmt = dataclasses.replace(cfg.mgmt, bridge=None, network=changes.pop("mgmt_network"))
         changes["mgmt"] = mgmt
     return dataclasses.replace(cfg, **changes)
+
+
+def test_size_disk_overrides_kind_default(tmp_path):
+    data = yaml.safe_load(FIXTURE.read_text())
+    data["components"]["core"]["size"] = "c4-m16-d80"
+    p = tmp_path / "spec.yml"
+    p.write_text(yaml.safe_dump(data))
+    v = _render(tmp_path, spec_file=p)
+    assert v["nodes"]["core"]["disk_gb"] == 80
 
 
 def test_render_core_single_proxmox(tmp_path):

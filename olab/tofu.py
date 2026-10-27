@@ -16,7 +16,6 @@ from urllib.parse import quote
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
 from olab.image import BASE_IMAGE
-from olab.sizes import SIZES
 from olab.spec import Spec
 from olab.wiring import nic_name, routes
 
@@ -126,12 +125,11 @@ def render_vars(
     nodes = {}
     for node in alloc.nodes:
         comp = spec.components[node.component]
-        memory_mib, vcpu = SIZES[comp.size]
         nodes[node.key] = {
             "hostname": node.hostname,
-            "memory_mib": memory_mib,
-            "vcpu": vcpu,
-            "disk_gb": comp.disk_gb or comp.kind.default_disk_gb,
+            "memory_mib": comp.size.memory_mib,
+            "vcpu": comp.size.vcpu,
+            "disk_gb": comp.size.disk_gb or comp.kind.default_disk_gb,
             "vm_id": node.vm_id,
             "nics": _nics(spec, alloc, provider_cfg, node),
             "routes": [{"to": to, "via": via} for to, via in node_routes[node.hostname]],

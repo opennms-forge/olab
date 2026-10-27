@@ -1,22 +1,43 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Size classes, copied from opennms-benchmark terraform/proxmox/main.tf size_map.
+"""Parse a size name `c<cores>-m<GiB>[-d<GiB>]` such as `c4-m16` or `c16-m48-d120`.
 
-Appended, never reordered: a deployment's class must keep meaning what it did.
+`c` is the vCPU count, `m` the memory in GiB, `d` the root disk in GiB.
+Without `-d` the component kind's default disk applies.
+Bounds: cores 1 to 64, memory 1 to 512 GiB, disk 1 to 2048 GiB.
 """
 
-# name -> (memory_mib, vcpu)
-SIZES: dict[str, tuple[int, int]] = {
-    "tiny": (2048, 2),
-    "small": (4096, 2),
-    "medium": (8192, 2),
-    "large": (8192, 4),
-    "xlarge": (16384, 4),
-    # CPU-heavy tiers at xlarge's memory.
-    "xxlarge": (16384, 8),
-    "xxxlarge": (16384, 16),
-    # Memory tiers for GC pressure and RAM-sized caches.
-    "xxlarge-mem": (32768, 8),
-    "xxxlarge-mem": (32768, 16),
-    "xxxlarge-mem48": (49152, 16),
-}
+import re
+from dataclasses import dataclass
+
+CORES = (1, 64)
+MEMORY_GIB = (1, 512)
+DISK_GIB = (1, 2048)
+
+_FORM = "c<cores>-m<GiB>[-d<GiB>]"
+_NAME = re.compile(r"c(\d+)-m(\d+)(?:-d(\d+))?")
+
+
+@dataclass(frozen=True)
+class Size:
+    memory_mib: int
+    vcpu: int
+    disk_gb: int | None
+
+
+def _bounded(name: str, what: str, value: int, bounds: tuple[int, int]) -> int:
+    lo, hi = bounds
+    if not lo <= value <= hi:
+        raise ValueError(f"{name}: {what} must be {lo} to {hi}")
+    return value
+
+
+def parse_size(name: str) -> Size:
+    """Return the Size for `name`, or raise ValueError naming the expected form or bound."""
+    m = _NAME.fullmatch(name)
+    if m is None:
+        raise ValueError(f"{name!r} is not a size name, expected {_FORM}")
+    cores = _bounded(name, "cores", int(m[1]), CORES)
+    memory = _bounded(name, "memory GiB", int(m[2]), MEMORY_GIB)
+    disk = _bounded(name, "disk GiB", int(m[3]), DISK_GIB) if m[3] is not None else None
+    return Size(memory_mib=memory * 1024, vcpu=cores, disk_gb=disk)
