@@ -4,13 +4,12 @@ import dataclasses
 import json
 from pathlib import Path
 
-import yaml
-
 from olab.allocate import allocate
 from olab.config import load_config
 from olab.image import BASE_IMAGE
 from olab.spec import load_spec
 from olab.tofu import render_vars
+from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
@@ -37,11 +36,10 @@ def _kvm_cfg(**changes):
 
 
 def test_size_disk_overrides_kind_default(tmp_path):
-    data = yaml.safe_load(FIXTURE.read_text())
-    data["components"]["core"]["size"] = "c4-m16-d80"
-    p = tmp_path / "spec.yml"
-    p.write_text(yaml.safe_dump(data))
-    v = _render(tmp_path, spec_file=p)
+    def m(d):
+        d["components"]["core"]["size"] = "c4-m16-d80"
+
+    v = _render(tmp_path, spec_file=write_modified(tmp_path, m))
     assert v["nodes"]["core"]["disk_gb"] == 80
 
 

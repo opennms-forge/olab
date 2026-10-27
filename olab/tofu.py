@@ -129,7 +129,9 @@ def render_vars(
             "hostname": node.hostname,
             "memory_mib": comp.size.memory_mib,
             "vcpu": comp.size.vcpu,
-            "disk_gb": comp.size.disk_gb or comp.kind.default_disk_gb,
+            "disk_gb": comp.size.disk_gb
+            if comp.size.disk_gb is not None
+            else comp.kind.default_disk_gb,
             "vm_id": node.vm_id,
             "nics": _nics(spec, alloc, provider_cfg, node),
             "routes": [{"to": to, "via": via} for to, via in node_routes[node.hostname]],

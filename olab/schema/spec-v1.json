@@ -29,7 +29,7 @@
       "properties": {
         "kind": {"type": "string"},
         "version": {"type": "string", "minLength": 1},
-        "size": {"type": "string"},
+        "size": {"type": "string", "pattern": "^c[0-9]+-m[0-9]+(-d[0-9]+)?$"},
         "count": {"type": "integer", "minimum": 1},
         "networks": {"type": "array", "items": {"$ref": "#/$defs/network"}},
         "routes": {

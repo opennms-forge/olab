@@ -15,7 +15,8 @@ MEMORY_GIB = (1, 512)
 DISK_GIB = (1, 2048)
 
 _FORM = "c<cores>-m<GiB>[-d<GiB>]"
-_NAME = re.compile(r"c(\d+)-m(\d+)(?:-d(\d+))?")
+_INT = r"(?:0|[1-9][0-9]*)"
+_NAME = re.compile(rf"c({_INT})-m({_INT})(?:-d({_INT}))?")
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,7 @@ class Size:
 def _bounded(name: str, what: str, value: int, bounds: tuple[int, int]) -> int:
     lo, hi = bounds
     if not lo <= value <= hi:
-        raise ValueError(f"{name}: {what} must be {lo} to {hi}")
+        raise ValueError(f"{name!r}: {what} must be {lo} to {hi}")
     return value
 
 

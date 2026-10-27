@@ -3,19 +3,15 @@
 from pathlib import Path
 
 import pytest
-import yaml
 
 from olab.spec import SpecError, load_spec
+from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 
 
 def _load_modified(tmp_path, mutate):
-    data = yaml.safe_load(FIXTURE.read_text())
-    mutate(data)
-    p = tmp_path / "spec.yml"
-    p.write_text(yaml.safe_dump(data))
-    return load_spec(p)
+    return load_spec(write_modified(tmp_path, mutate))
 
 
 def _path_of(tmp_path, mutate):
@@ -61,14 +57,24 @@ def test_bad_size_names_path_and_form(tmp_path):
     with pytest.raises(SpecError) as ei:
         _load_modified(tmp_path, m)
     assert ei.value.path == "components.core.size"
-    assert "c<cores>-m<GiB>[-d<GiB>]" in ei.value.message
+    assert "'xlarge' does not match" in ei.value.message
+
+
+def test_out_of_bounds_size_names_bound(tmp_path):
+    def m(d):
+        d["components"]["core"]["size"] = "c0-m16"
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "components.core.size"
+    assert ei.value.message == "'c0-m16': cores must be 1 to 64"
 
 
 def test_disk_gb_field_is_rejected(tmp_path):
     def m(d):
         d["components"]["core"]["disk_gb"] = 80
 
-    assert _path_of(tmp_path, m).startswith("components.core")
+    assert _path_of(tmp_path, m) == "components.core.disk_gb"
 
 
 def test_unknown_route_target(tmp_path):

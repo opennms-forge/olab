@@ -61,6 +61,15 @@ class FakeRunner:
         return [c for c in self.calls if c[0][0] not in ("ssh", "ssh-keygen")]
 
 
+def write_modified(tmp_path, mutate) -> Path:
+    """Write the core-single fixture with `mutate(data)` applied and return its path."""
+    data = yaml.safe_load(FIXTURE.read_text())
+    mutate(data)
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
 def _spec(tmp_path, **changes):
     data = yaml.safe_load(FIXTURE.read_text())
     data.update(changes)

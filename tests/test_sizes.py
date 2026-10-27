@@ -15,7 +15,18 @@ def test_parses_disk():
 
 @pytest.mark.parametrize(
     "name",
-    ["C4-M16", "c4", "m16-c4", "c4-m16-d40-x1", "c4-m16-", "c4-m16gb", "xlarge", ""],
+    [
+        "C4-M16",
+        "c4",
+        "m16-c4",
+        "c4-m16-d40-x1",
+        "c4-m16-",
+        "c4-m16gb",
+        "xlarge",
+        "",
+        "c04-m16",
+        "c\u0664-m16",
+    ],
 )
 def test_rejects_bad_grammar(name):
     with pytest.raises(ValueError, match=r"c<cores>-m<GiB>\[-d<GiB>\]"):
