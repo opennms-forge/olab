@@ -28,7 +28,9 @@
 - Label with `fj issue edit <n> labels -a <label>`.
   `priority/p1` to `priority/p4` are exclusive.
 - Open PRs with `fj pr create --base main --head <branch> --body-file <file> "<title>"` and a `Closes #<n>` line.
-- Merge with `fj pr merge <n> -M squash` after `ci / check` and `ci / image` pass.
+- Merge with `fj pr merge <n> -M squash -t "<title> (#<n>)" -m "<body>"` after `ci / check` and `ci / image` pass.
+  The body must end with `Signed-off-by: Ronny Trommer <ronny@no42.org>`.
+  fj ignores `.forgejo/default_merge_message/SQUASH_TEMPLATE.md`, and commitlint on `main` fails a squash commit without the trailer.
   `main` is protected: it takes no direct pushes, no merge commits and no merge before both checks pass.
 
 ## Gotchas
