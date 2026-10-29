@@ -59,7 +59,9 @@ RUN python -m pip uninstall --yes --quiet pip \
  && rm -rf /usr/local/lib/python3.*/ensurepip/_bundled /usr/local/bin/pip*
 
 COPY ansible /opt/olab/ansible
-RUN ansible-galaxy collection install --no-deps \
+# --no-cache: after a transient Galaxy error, ansible-core's retry reads the empty cache entry the failed
+# request left behind and aborts with "Missing expected 'results' in ansible-galaxy cache".
+RUN ansible-galaxy collection install --no-deps --no-cache \
       -r /opt/olab/ansible/requirements.yml -p /opt/olab/collections
 
 # Fetch provider plugins once into the cache. The committed lock files decide the versions.
