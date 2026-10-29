@@ -16,7 +16,7 @@ def test_catalog_specs_validate():
         assert spec.name == name, f"{name}.yml declares name {spec.name}"
 
     kinds = {(c.kind.name, c.version) for c in loaded["core-single"].components.values()}
-    assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.5"), ("nl6", "0.37.0")}
+    assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.5"), ("nl6", "0.37.1")}
 
 
 def test_core_single_nl6_matches_collection_pin():
