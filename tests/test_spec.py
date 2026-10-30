@@ -127,7 +127,7 @@ def test_post_deploy_resolves_against_spec_dir(tmp_path):
 
 def test_route_with_no_shared_network(tmp_path):
     def m(d):
-        d["components"]["nl6"]["networks"] = ["other"]
+        d["components"]["nl6"]["networks"] = ["es"]
 
     assert _path_of(tmp_path, m) == "components.core.routes[0].via"
 
@@ -143,3 +143,240 @@ def test_error_str_shows_path_and_message():
     e = SpecError("a.b", "boom")
     assert "a.b" in str(e)
     assert "boom" in str(e)
+
+
+DISTRIBUTED = Path(__file__).parent / "fixtures" / "core-minion-kafka.yml"
+
+
+def _load_distributed(tmp_path, mutate):
+    import yaml
+
+    data = yaml.safe_load(DISTRIBUTED.read_text())
+    mutate(data)
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    return load_spec(path)
+
+
+def _distributed_error(tmp_path, mutate):
+    with pytest.raises(SpecError) as ei:
+        _load_distributed(tmp_path, mutate)
+    return ei.value
+
+
+def test_segments_match_schema_enum():
+    import json
+
+    from olab.kinds import SEGMENTS
+
+    schema = json.loads((Path(__file__).parent.parent / "olab/schema/spec-v1.json").read_text())
+    assert schema["$defs"]["network"]["enum"] == list(SEGMENTS)
+
+
+def test_segments_match_docs():
+    import re
+
+    from olab.kinds import SEGMENTS
+
+    doc = (Path(__file__).parent.parent / "docs" / "spec-reference.md").read_text()
+    section = doc.split("### Networks", 1)[1].split("\n### ", 1)[0]
+    assert re.findall(r"^\| `([a-z]+)` \|", section, re.M) == list(SEGMENTS)
+
+
+def test_unknown_segment(tmp_path):
+    def m(d):
+        d["components"]["nl6"]["networks"] = ["kafka"]
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "components.nl6.networks[0]"
+    assert "msgbus" in ei.value.message
+
+
+def test_loads_distributed_lab():
+    spec = load_spec(DISTRIBUTED)
+    assert spec.networks == ["db", "msgbus", "sim"]
+    assert spec.components["core"].peers == {
+        "database": ("database", "db"),
+        "broker": ("kafka", "msgbus"),
+    }
+    assert spec.components["minion"].peers == {"broker": ("kafka", "msgbus")}
+    assert spec.components["kafka"].peers == {"clients": ("kafka", "msgbus")}
+    assert spec.components["minion"].routes[0].via == "nl6"
+    assert spec.components["core"].routes == []
+
+
+def test_single_node_kind_rejects_count(tmp_path):
+    def m(d):
+        d["components"]["kafka"]["count"] = 3
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.kafka.count"
+    assert "one instance" in e.message
+
+
+def test_minion_count_allowed(tmp_path):
+    def m(d):
+        d["components"]["minion"]["count"] = 2
+
+    assert _load_distributed(tmp_path, m).components["minion"].count == 2
+
+
+def test_core_without_database_fails_at_load(tmp_path):
+    def m(d):
+        del d["components"]["database"]
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.core"
+    assert "exactly one postgresql" in e.message
+
+
+def test_database_with_count_rejected(tmp_path):
+    def m(d):
+        d["components"]["database"]["count"] = 2
+
+    assert _path_of(tmp_path, m) == "components.database.count"
+
+
+def test_minion_without_kafka(tmp_path):
+    def m(d):
+        del d["components"]["kafka"]
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.minion"
+    assert "exactly one kafka" in e.message
+
+
+def test_two_brokers_rejected(tmp_path):
+    def m(d):
+        d["components"]["kafka2"] = dict(d["components"]["kafka"])
+
+    assert _distributed_error(tmp_path, m).path == "components.core"
+
+
+def test_two_metric_stores_rejected(tmp_path):
+    def m(d):
+        d["components"]["core"]["networks"].append("metrics")
+        for name, kind in (("mimir", "mimir"), ("vm", "victoriametrics")):
+            d["components"][name] = {
+                "kind": kind,
+                "version": "1",
+                "size": "c2-m4",
+                "networks": ["metrics"],
+            }
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.core"
+    assert "at most one metric store" in e.message
+
+
+def test_minion_and_core_on_different_brokers(tmp_path):
+    def m(d):
+        d["components"]["kafka2"] = {
+            "kind": "kafka",
+            "version": "4.4.0",
+            "size": "c2-m4",
+            "networks": ["es"],
+        }
+        d["components"]["minion"]["networks"] = ["es", "sim"]
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.minion"
+    assert "kafka2" in e.message and "core" in e.message
+
+
+def test_core_without_kafka_but_minion_with(tmp_path):
+    def m(d):
+        d["components"]["core"]["networks"] = ["db"]
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.minion"
+
+
+def test_kafka_clients_on_different_segments(tmp_path):
+    def m(d):
+        d["components"]["kafka"]["networks"] = ["msgbus", "db"]
+        d["components"]["core"]["networks"] = ["db"]
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.minion"
+    assert "one address" in e.message
+
+
+def test_kafka_clients_share_one_of_several_segments(tmp_path):
+    def m(d):
+        d["components"]["kafka"]["networks"] = ["db", "msgbus"]
+
+    spec = _load_distributed(tmp_path, m)
+    # core shares db and msgbus with the broker, minion only msgbus: msgbus wins for all
+    assert spec.components["core"].peers["broker"] == ("kafka", "msgbus")
+    assert spec.components["minion"].peers["broker"] == ("kafka", "msgbus")
+    assert spec.components["kafka"].peers["clients"] == ("kafka", "msgbus")
+
+
+def test_kafka_without_clients_advertises_first_segment(tmp_path):
+    def m(d):
+        del d["components"]["minion"]
+        d["components"]["core"]["networks"] = ["db"]
+
+    spec = _load_distributed(tmp_path, m)
+    assert spec.components["kafka"].peers == {"clients": ("kafka", "msgbus")}
+
+
+def test_validate_reports_missing_kafka(tmp_path, capsys):
+    import yaml
+
+    from olab import cli
+
+    data = yaml.safe_load(DISTRIBUTED.read_text())
+    del data["components"]["kafka"]
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    assert cli.main(["validate", "-f", str(path)]) == 2
+    assert "components.minion" in capsys.readouterr().err
+
+
+def test_minion_listed_before_core(tmp_path):
+    def m(d):
+        comps = d["components"]
+        d["components"] = {k: comps[k] for k in ["database", "kafka", "minion", "core", "nl6"]}
+
+    spec = _load_distributed(tmp_path, m)
+    assert spec.components["minion"].peers["broker"] == ("kafka", "msgbus")
+
+
+def test_mimir_reached_over_two_segments_rejected(tmp_path):
+    def m(d):
+        d["components"]["core"]["networks"].append("metrics")
+        d["components"]["core2"] = {
+            "kind": "opennms-core",
+            "version": "36.0.5",
+            "size": "c4-m16",
+            "networks": ["db", "msgbus", "es"],
+        }
+        d["components"]["mimir"] = {
+            "kind": "mimir",
+            "version": "3.0.4",
+            "size": "c2-m4",
+            "networks": ["metrics", "es"],
+        }
+
+    e = _distributed_error(tmp_path, m)
+    assert e.path == "components.mimir"
+    assert "one address" in e.message
+
+
+def test_pg_hba_follows_core_database_peer(tmp_path):
+    from olab.allocate import allocate
+    from olab.config import load_config
+    from olab.wiring import host_vars
+
+    def m(d):
+        # The core uses an external database but still shares db with the olab one.
+        d["components"]["core"]["vars"] = {"opennms_datasource_db_host": "203.0.113.9"}
+
+    spec = _load_distributed(tmp_path, m)
+    cfg = load_config(Path(__file__).parent.parent / "docs" / "config.example.yml").provider("kvm")
+    hv = host_vars(spec, allocate(spec, cfg, tmp_path))
+    assert hv["core-minion-kafka-database"]["postgres_hba_permissions_v4"] == "198.18.0.0/24"
+    assert hv["core-minion-kafka-core"]["opennms_datasource_db_host"] == "203.0.113.9"

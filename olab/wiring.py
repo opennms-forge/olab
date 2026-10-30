@@ -1,13 +1,48 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Compute per-host Ansible vars and static routes from a spec and its allocation."""
+"""Compute per-host Ansible vars and static routes from a spec and its allocation.
+
+Which peer a component talks to, and over which network, is resolved by `olab.spec`.
+This module only turns those peers into addresses and role variables.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from olab.allocate import Allocation, Node
-from olab.spec import Component, Spec, SpecError
+from olab.spec import Component, Spec, SpecError, _shared
+
+# The pinned stub_kafka role applies this dict verbatim for a single broker, so the
+# whole thing is written with the advertised address filled in.
+KAFKA_SERVER_PROPERTIES: dict[str, Any] = {
+    "process.roles": "broker,controller",
+    "node.id": 1,
+    "controller.quorum.voters": "1@localhost:9093",
+    "listeners": "PLAINTEXT://:9092,CONTROLLER://:9093",
+    "inter.broker.listener.name": "PLAINTEXT",
+    "advertised.listeners": "PLAINTEXT://localhost:9092",
+    "controller.listener.names": "CONTROLLER",
+    "listener.security.protocol.map": (
+        "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,SSL:SSL,"
+        "SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL"
+    ),
+    "num.network.threads": 3,
+    "num.io.threads": 8,
+    "socket.send.buffer.bytes": 102400,
+    "socket.receive.buffer.bytes": 102400,
+    "socket.request.max.bytes": 104857600,
+    "num.partitions": 1,
+    "num.recovery.threads.per.data.dir": 1,
+    "offsets.topic.replication.factor": 1,
+    "transaction.state.log.replication.factor": 1,
+    "transaction.state.log.min.isr": 1,
+    "log.retention.hours": 168,
+    "log.segment.bytes": 1073741824,
+    "log.retention.check.interval.ms": 300000,
+    "log.dirs": "{{ kafka_log_dir }}",
+}
 
 
 def nic_name(provider: str, index: int) -> str:
@@ -22,6 +57,17 @@ def _nodes(alloc: Allocation, comp: str) -> list[Node]:
     return [n for n in alloc.nodes if n.component == comp]
 
 
+def _addr(alloc: Allocation, peer: tuple[str, str]) -> str:
+    """Address of a peer's first VM on the network the peer is reached on."""
+    name, net = peer
+    return str(_nodes(alloc, name)[0].internal[net])
+
+
+def _endpoint(spec: Spec, alloc: Allocation, peer: tuple[str, str], port: str) -> str:
+    """`address:port` of a peer, the port taken from its kind's registry entry."""
+    return f"{_addr(alloc, peer)}:{spec.components[peer[0]].kind.ports[port]}"
+
+
 def _routed_cidr(comp: Component) -> str | None:
     kind = comp.kind
     if kind.routed_cidr_var is None:
@@ -29,35 +75,66 @@ def _routed_cidr(comp: Component) -> str | None:
     return str(comp.vars.get(kind.routed_cidr_var, kind.routed_cidr_default))
 
 
-def _shared(a: Component, b: Component) -> list[str]:
-    return [n for n in a.networks if n in b.networks]
-
-
 def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
-    if "opennms_datasource_db_host" in comp.vars:
+    out: dict[str, Any] = {}
+    if "database" in comp.peers:
+        out["opennms_datasource_db_host"] = _addr(alloc, comp.peers["database"])
+    if "broker" in comp.peers:
+        out["opennms_message_broker"] = "kafka"
+        out["opennms_properties_message_broker"] = {
+            "org.opennms.activemq.broker.disable": True,
+            "org.opennms.core.ipc.strategy": "kafka",
+            "org.opennms.core.ipc.sink.initialSleepTime": 60000,
+            "org.opennms.core.ipc.kafka.bootstrap.servers": (
+                _endpoint(spec, alloc, comp.peers["broker"], "broker")
+            ),
+        }
+    if "flows" in comp.peers:
+        out["opennms_elastic_flows"] = {
+            "elasticUrl": f"http://{_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
+        }
+    if "timeseries" in comp.peers:
+        store, _ = comp.peers["timeseries"]
+        base = f"http://{_endpoint(spec, alloc, comp.peers['timeseries'], 'http')}"
+        if spec.components[store].kind.name == "mimir":
+            write, read = f"{base}/api/v1/push", f"{base}/prometheus/api/v1"
+        else:
+            write, read = f"{base}/api/v1/write", f"{base}/prometheus/api/v1"
+        out["opennms_remotewrite"] = {"enabled": True, "write_url": write, "read_url": read}
+    return out
+
+
+def _minion_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
+    return {
+        "opennms_minion_kafka": {
+            "bootstrap.servers": _endpoint(spec, alloc, comp.peers["broker"], "broker")
+        },
+        "opennms_minion_controller": {"id": node.hostname, "location": comp.name},
+    }
+
+
+def _kafka_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
+    if "clients" not in comp.peers:
         return {}
-    cands = [
-        (other, net)
-        for other in spec.components.values()
-        if other.kind.name == "postgresql"
-        for net in _shared(comp, other)[:1]
-    ]
-    if len(cands) != 1:
-        raise SpecError(
-            f"components.{comp.name}",
-            f"needs exactly one postgresql component on a shared network, found {len(cands)}",
-        )
-    other, net = cands[0]
-    if other.count != 1:
-        raise SpecError(f"components.{other.name}.count", "must be 1 when a core uses it")
-    return {"opennms_datasource_db_host": str(_nodes(alloc, other.name)[0].internal[net])}
+    props = dict(KAFKA_SERVER_PROPERTIES)
+    props["advertised.listeners"] = (
+        f"PLAINTEXT://{_endpoint(spec, alloc, comp.peers['clients'], 'broker')}"
+    )
+    return {"kafka_server_properties": props}
 
 
-def _pg_vars(spec: Spec, alloc: Allocation, comp: Component) -> dict[str, Any]:
+def _mimir_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
+    if "core" not in comp.peers:
+        return {}
+    return {"mimir_instance_addr": str(node.internal[comp.peers["core"][1]])}
+
+
+def _pg_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
     nets: list[str] = []
     for other in spec.components.values():
-        if other.kind.name == "opennms-core":
-            nets += [n for n in _shared(comp, other)[:1] if n not in nets]
+        peer = other.peers.get("database")
+        if peer is not None and peer[0] == comp.name and peer[1] not in nets:
+            nets.append(peer[1])
     if not nets and comp.networks:
         nets = [comp.networks[0]]
     out: dict[str, Any] = {"postgres_listen_addresses": "*"}
@@ -66,7 +143,7 @@ def _pg_vars(spec: Spec, alloc: Allocation, comp: Component) -> dict[str, Any]:
     return out
 
 
-def _nl6_vars(spec: Spec, alloc: Allocation, comp: Component) -> dict[str, Any]:
+def _nl6_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
     net = None
     for other in spec.components.values():
         if any(r.via == comp.name for r in other.routes):
@@ -81,19 +158,34 @@ def _nl6_vars(spec: Spec, alloc: Allocation, comp: Component) -> dict[str, Any]:
     return {"nl6_net_interface": nic_name(alloc.provider, 1 + comp.networks.index(net))}
 
 
+_VARS: dict[str, Callable[[Spec, Allocation, Component, Node], dict[str, Any]]] = {
+    "opennms-core": _core_vars,
+    "opennms-minion": _minion_vars,
+    "kafka": _kafka_vars,
+    "mimir": _mimir_vars,
+    "postgresql": _pg_vars,
+    "nl6": _nl6_vars,
+}
+
+
+def _merge_vars(derived: dict[str, Any], spec_vars: dict[str, Any]) -> None:
+    """Spec vars win; a mapping is merged one level deep into a derived mapping."""
+    for key, value in spec_vars.items():
+        if isinstance(value, dict) and isinstance(derived.get(key), dict):
+            derived[key] = {**derived[key], **value}
+        else:
+            derived[key] = value
+
+
 def host_vars(spec: Spec, alloc: Allocation) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for node in alloc.nodes:
         comp = spec.components[node.component]
         v: dict[str, Any] = {comp.kind.version_var: comp.version}
-        kind = comp.kind.name
-        if kind == "opennms-core":
-            v.update(_core_vars(spec, alloc, comp, node))
-        elif kind == "postgresql":
-            v.update(_pg_vars(spec, alloc, comp))
-        elif kind == "nl6":
-            v.update(_nl6_vars(spec, alloc, comp))
-        v.update(comp.vars)
+        derive = _VARS.get(comp.kind.name)
+        if derive is not None:
+            v.update(derive(spec, alloc, comp, node))
+        _merge_vars(v, comp.vars)
         out[node.hostname] = v
     return out
 

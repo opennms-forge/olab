@@ -93,6 +93,9 @@ The image carries the same file as `/opt/olab/catalog/core-single.yml`, so `olab
 Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
 Changing the components, their `count` or their networks needs `olab down` first.
 
+`catalog/core-minion-kafka.yml` adds Kafka and a Minion: Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
+It comes up connected but empty; create a requisition in the `minion` location to start polling.
+
 ## Read the endpoints
 
 ```sh

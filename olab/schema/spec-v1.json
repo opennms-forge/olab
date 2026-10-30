@@ -21,7 +21,7 @@
     "post_deploy": {"type": "array", "items": {"type": "string", "minLength": 1}}
   },
   "$defs": {
-    "network": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,14}$"},
+    "network": {"type": "string", "enum": ["db", "msgbus", "sim", "es", "metrics"]},
     "component": {
       "type": "object",
       "additionalProperties": false,

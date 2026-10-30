@@ -10,11 +10,12 @@ from olab.spec import SpecError, load_spec
 from olab.wiring import host_vars, nic_name, routes
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
+DISTRIBUTED = Path(__file__).parent / "fixtures" / "core-minion-kafka.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 
 
-def _setup(tmp_path, provider="proxmox", mutate=None):
-    spec = load_spec(FIXTURE)
+def _setup(tmp_path, provider="proxmox", mutate=None, fixture=FIXTURE):
+    spec = load_spec(fixture)
     if mutate:
         mutate(spec)
     cfg = load_config(EXAMPLE).provider(provider)
@@ -72,11 +73,166 @@ def test_spec_vars_win(tmp_path):
     assert v["opennms_datasource_db_host"] == "203.0.113.9"
 
 
-def test_core_without_database(tmp_path):
+def test_route_error_when_via_has_no_routed_network(tmp_path):
     def m(s):
-        del s.components["database"]
+        s.components["core"].routes[0].via = "database"
+        s.components["core"].routes[0].to = None
 
     spec, alloc, _ = _setup(tmp_path, mutate=m)
     with pytest.raises(SpecError) as e:
-        host_vars(spec, alloc)
-    assert e.value.path == "components.core"
+        routes(spec, alloc)
+    assert e.value.path == "components.core.routes[0]"
+
+
+def _distributed(tmp_path, provider="proxmox", mutate=None):
+    spec, alloc, _ = _setup(tmp_path, provider, mutate, DISTRIBUTED)
+    return spec, alloc, host_vars(spec, alloc)
+
+
+# Allocation order: database .10, kafka .11, core .12, minion .13, nl6 .14.
+# db=198.18.0, msgbus=198.18.1, sim=198.18.2.
+KAFKA_MSGBUS = "198.18.1.11"
+
+
+def test_kafka_advertises_client_segment(tmp_path):
+    v = _distributed(tmp_path)[2]["core-minion-kafka-kafka"]
+    props = v["kafka_server_properties"]
+    assert props["advertised.listeners"] == f"PLAINTEXT://{KAFKA_MSGBUS}:9092"
+    assert props["listeners"] == "PLAINTEXT://:9092,CONTROLLER://:9093"
+    assert props["log.dirs"] == "{{ kafka_log_dir }}"
+    assert v["kafka_version"] == "4.4.0"
+
+
+def test_core_with_kafka(tmp_path):
+    v = _distributed(tmp_path)[2]["core-minion-kafka-core"]
+    assert v["opennms_datasource_db_host"] == "198.18.0.10"
+    assert v["opennms_message_broker"] == "kafka"
+    broker = v["opennms_properties_message_broker"]
+    assert broker["org.opennms.core.ipc.kafka.bootstrap.servers"] == f"{KAFKA_MSGBUS}:9092"
+    assert broker["org.opennms.core.ipc.strategy"] == "kafka"
+    assert "opennms_elastic_flows" not in v
+    assert "opennms_remotewrite" not in v
+
+
+def test_core_without_kafka_keeps_default(tmp_path):
+    v = host_vars(*_setup(tmp_path)[:2])["core-single-core"]
+    assert "opennms_message_broker" not in v
+    assert "opennms_properties_message_broker" not in v
+
+
+def test_minion_vars(tmp_path):
+    v = _distributed(tmp_path)[2]["core-minion-kafka-minion"]
+    assert v["opennms_version"] == "36.0.5"
+    assert v["opennms_minion_kafka"] == {"bootstrap.servers": f"{KAFKA_MSGBUS}:9092"}
+    assert v["opennms_minion_controller"] == {
+        "id": "core-minion-kafka-minion",
+        "location": "minion",
+    }
+
+
+def test_minion_location_override_keeps_id(tmp_path):
+    def m(s):
+        s.components["minion"].vars["opennms_minion_controller"] = {"location": "remote"}
+
+    v = _distributed(tmp_path, mutate=m)[2]["core-minion-kafka-minion"]
+    assert v["opennms_minion_controller"] == {
+        "id": "core-minion-kafka-minion",
+        "location": "remote",
+    }
+
+
+def test_scalar_var_replaces(tmp_path):
+    def m(s):
+        s.components["minion"].vars["opennms_version"] = "36.0.4"
+
+    v = _distributed(tmp_path, mutate=m)[2]["core-minion-kafka-minion"]
+    assert v["opennms_version"] == "36.0.4"
+
+
+def test_minion_routes_to_nl6_and_core_does_not(tmp_path):
+    spec, alloc, _ = _distributed(tmp_path)
+    r = routes(spec, alloc)
+    assert r["core-minion-kafka-minion"] == [("10.42.0.0/16", "198.18.2.14")]
+    assert r["core-minion-kafka-core"] == []
+
+
+def test_nl6_interface_follows_minion_route(tmp_path):
+    assert (
+        _distributed(tmp_path / "pve")[2]["core-minion-kafka-nl6"]["nl6_net_interface"] == "ens19"
+    )
+    kvm = _distributed(tmp_path / "kvm", "kvm")[2]["core-minion-kafka-nl6"]
+    assert kvm["nl6_net_interface"] == "enp2s0"
+
+
+def _with_store(kind):
+    def m(s):
+        from olab.kinds import KINDS
+        from olab.spec import Component, _resolve_peers
+
+        s.components["core"].networks.append("metrics")
+        s.components["store"] = Component("store", KINDS[kind], "1", s.components["kafka"].size)
+        s.components["store"].networks = ["metrics"]
+        s.networks.append("metrics")
+        for c in s.components.values():
+            c.peers.clear()
+        _resolve_peers(s.components)
+
+    return m
+
+
+def test_core_with_victoriametrics(tmp_path):
+    hv = _distributed(tmp_path, mutate=_with_store("victoriametrics"))[2]
+    # store is allocated after nl6: host .15 on metrics 198.18.3
+    assert hv["core-minion-kafka-core"]["opennms_remotewrite"] == {
+        "enabled": True,
+        "write_url": "http://198.18.3.15:8428/api/v1/write",
+        "read_url": "http://198.18.3.15:8428/prometheus/api/v1",
+    }
+    assert "mimir_instance_addr" not in hv["core-minion-kafka-store"]
+
+
+def test_core_with_mimir(tmp_path):
+    hv = _distributed(tmp_path, mutate=_with_store("mimir"))[2]
+    assert hv["core-minion-kafka-core"]["opennms_remotewrite"] == {
+        "enabled": True,
+        "write_url": "http://198.18.3.15:8080/api/v1/push",
+        "read_url": "http://198.18.3.15:8080/prometheus/api/v1",
+    }
+    assert hv["core-minion-kafka-store"]["mimir_instance_addr"] == "198.18.3.15"
+    assert hv["core-minion-kafka-store"]["mimir_version"] == "1"
+
+
+def test_core_with_elasticsearch(tmp_path):
+    def m(s):
+        from olab.kinds import KINDS
+        from olab.spec import Component, _resolve_peers
+
+        s.components["core"].networks.append("es")
+        s.components["es"] = Component(
+            "es", KINDS["elasticsearch"], "8.18.2", s.components["kafka"].size
+        )
+        s.components["es"].networks = ["es"]
+        s.networks.append("es")
+        for c in s.components.values():
+            c.peers.clear()
+        _resolve_peers(s.components)
+
+    hv = _distributed(tmp_path, mutate=m)[2]
+    assert hv["core-minion-kafka-core"]["opennms_elastic_flows"] == {
+        "elasticUrl": "http://198.18.3.15:9200"
+    }
+    assert hv["core-minion-kafka-es"]["es_version"] == "8.18.2"
+
+
+def test_kafka_properties_match_the_pinned_role_defaults():
+    """The dict is written in full, so it must not drift from the stub_kafka defaults."""
+    import yaml
+
+    from olab.wiring import KAFKA_SERVER_PROPERTIES
+
+    collection = Path(__file__).parent.parent / "build/collections/ansible_collections"
+    defaults = collection / "indigo423/opennms/roles/stub_kafka/defaults/main.yml"
+    if not defaults.exists():
+        pytest.skip("run `make setup` to install the pinned collection")
+    role = yaml.safe_load(defaults.read_text())["kafka_server_properties"]
+    assert KAFKA_SERVER_PROPERTIES == role

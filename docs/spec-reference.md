@@ -42,13 +42,13 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
-| `kind` | yes | string | What the VM runs. One of `postgresql`, `opennms-core`, `nl6`. |
+| `kind` | yes | string | What the VM runs. See the kinds table below. |
 | `version` | yes | string | Version handed to the role. Quote it, so `18` stays a string. |
 | `size` | yes | string | Size name, see below. |
 | `count` | no | integer >= 1 | Number of identical VMs. Default `1`. |
-| `networks` | no | list of strings | Internal networks the VM joins, in NIC order. Default none. |
+| `networks` | no | list of strings | Internal networks the VM joins, in NIC order, from the fixed list below. Default none. |
 | `routes` | no | list of routes | Static routes on the VM. Default none. |
-| `vars` | no | mapping | Variables passed to the role. They win over what olab sets. |
+| `vars` | no | mapping | Variables passed to the role. They win over what olab sets; a mapping is merged one level deep into a mapping olab sets. |
 
 ### Kinds
 
@@ -56,13 +56,43 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 | --- | --- | --- | --- | --- | --- |
 | `postgresql` | `database` | `indigo423.opennms.stub_pgsql` | `pg_version` | 20 GiB | `postgresql` 5432 |
 | `opennms-core` | `core` | `indigo423.opennms.opennms_core` | `opennms_version` | 40 GiB | `web` 8980 |
+| `opennms-minion` | `minion` | `indigo423.opennms.opennms_minion` | `opennms_version` | 20 GiB | none |
+| `kafka` | `message_broker` | `indigo423.opennms.stub_kafka` | `kafka_version` | 50 GiB | `broker` 9092 |
+| `elasticsearch` | `elasticsearch` | `indigo423.opennms.stub_elasticsearch` | `es_version` | 50 GiB | `http` 9200 |
+| `mimir` | `mimir` | `indigo423.opennms.stub_mimir` | `mimir_version` | 50 GiB | `http` 8080 |
+| `victoriametrics` | `victoriametrics` | `indigo423.opennms.stub_victoriametrics` | `victoriametrics_version` | 50 GiB | `http` 8428 |
 | `nl6` | `net_sim` | `labmonkeys.nl6.nl6` | `nl6_version` | 20 GiB | `api` 8080 |
 
-olab sets these role variables from the spec, unless `vars` sets them:
+`kafka`, `elasticsearch`, `mimir` and `victoriametrics` run as one VM; a `count` above 1 is an error.
+`opennms-minion` may have a `count`; all its VMs share one location.
+
+### Wiring
+
+olab wires components over the networks they share.
+A component finds its peer as the one component of the right kind on a network both join, and uses the peer's address on that network.
+`mgmt` is never used.
+`olab validate` reports a missing, ambiguous or unreachable peer with the component's location in the spec.
+
+olab sets these role variables, unless `vars` sets them:
 
 - `opennms-core` gets `opennms_datasource_db_host`, the address of the one `postgresql` component on a network both share.
   It is an error if there is not exactly one such component, or if it has a `count` above 1.
   Set `opennms_datasource_db_host` in the core's `vars` to point at a database olab does not manage.
+- `opennms-core` that shares a network with a `kafka` gets `opennms_message_broker: kafka` and `opennms_properties_message_broker` with the broker's address as bootstrap server.
+  Without a `kafka` the core keeps the collection's default.
+  Two brokers on shared networks is an error.
+- `opennms-core` that shares a network with an `elasticsearch` gets `opennms_elastic_flows` with `elasticUrl` pointing at it.
+  The `stub_elasticsearch` role installs the OpenNMS drift plugin for the pair `es_version` and `drift_version`; an `elasticsearch` version other than the role default needs a matching `drift_version` in `vars`.
+- `opennms-core` that shares a network with a `mimir` or `victoriametrics` gets `opennms_remotewrite` enabled with that store's write and read URLs.
+  One metric store per core.
+- `opennms-minion` needs exactly one `kafka` on a shared network, and it must be the core's broker when the spec has a core.
+  It gets `opennms_minion_kafka` with the broker as bootstrap server and `opennms_minion_controller` with the hostname as `id` and the instance name as `location`.
+  Override the location with `vars: {opennms_minion_controller: {location: berlin}}`; the `id` stays.
+- `kafka` gets `kafka_server_properties`, the collection's single-broker defaults with `advertised.listeners` set to its address on the network its clients use.
+  A broker advertises one address, so every core and minion that uses it must share one network with it; otherwise it is an error.
+  A broker nobody uses advertises on its first network.
+- `mimir` gets `mimir_instance_addr`, its address on the network it shares with the core.
+  Several cores must reach one `mimir` over the same network; otherwise it is an error.
 - `postgresql` gets `postgres_listen_addresses: "*"` and `postgres_hba_permissions_v4` set to the CIDR of the network it shares with the core.
 - `nl6` gets `nl6_net_interface`, its NIC on the network a routing component shares with it.
 
@@ -81,7 +111,18 @@ Any other spelling is an error, including the former tier names such as `small` 
 
 Every VM gets the management network `mgmt` as its first NIC.
 Do not list `mgmt`, it is an error.
-A network name matches `^[a-z][a-z0-9-]{0,14}$` and may appear once per component.
+Internal networks come from a fixed list, each named after the traffic it carries, so a capture on one network shows one conversation.
+A name may appear once per component.
+
+| Network | Carries |
+| --- | --- |
+| `db` | Core to PostgreSQL. |
+| `msgbus` | Core and Minion to Kafka. |
+| `sim` | Core or Minion to the simulated devices behind nl6. |
+| `es` | Core to Elasticsearch, for flows. |
+| `metrics` | Core to Mimir or VictoriaMetrics, over remote_write. |
+
+Any other name is an error.
 
 Internal networks belong to one deployment and are isolated from everything else.
 Internal network *k* in order of first appearance in the spec, counting from 0, gets `198.18.<k>.0/24`.

@@ -17,6 +17,27 @@ def test_catalog_specs_validate():
 
     kinds = {(c.kind.name, c.version) for c in loaded["core-single"].components.values()}
     assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.5"), ("nl6", "0.37.1")}
+    kinds = {(c.kind.name, c.version) for c in loaded["core-minion-kafka"].components.values()}
+    assert kinds == {
+        ("postgresql", "18"),
+        ("kafka", "4.4.0"),
+        ("opennms-core", "36.0.5"),
+        ("opennms-minion", "36.0.5"),
+        ("nl6", "0.37.1"),
+    }
+
+
+def test_every_catalog_spec_has_an_identical_fixture():
+    for spec in sorted(CATALOG.glob("*.yml")):
+        fixture = CATALOG.parent / "tests" / "fixtures" / spec.name
+        assert fixture.exists(), f"{fixture} is missing"
+        assert fixture.read_text() == spec.read_text(), f"{fixture} differs from {spec}"
+
+
+def test_catalog_specs_are_listed_in_readme():
+    readme = (CATALOG.parent / "README.md").read_text()
+    for spec in CATALOG.glob("*.yml"):
+        assert f"catalog/{spec.name}" in readme
 
 
 def test_core_single_nl6_matches_collection_pin():

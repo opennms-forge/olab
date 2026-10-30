@@ -13,6 +13,34 @@
   roles:
     - indigo423.opennms.stub_pgsql
 
+- name: Deploy Kafka
+  hosts: message_broker
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.stub_kafka
+
+- name: Deploy Elasticsearch
+  hosts: elasticsearch
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.stub_elasticsearch
+
+- name: Deploy Mimir
+  hosts: mimir
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.stub_mimir
+
+- name: Deploy VictoriaMetrics
+  hosts: victoriametrics
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.stub_victoriametrics
+
 - name: Deploy OpenNMS Core
   hosts: core
   gather_facts: true
@@ -33,6 +61,13 @@
       retries: "{{ opennms_startup_retries | default(60) }}"
       delay: "{{ opennms_startup_delay | default(10) }}"
       when: skip_startup | default("false") == "false"
+
+- name: Deploy OpenNMS Minion
+  hosts: minion
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.opennms_minion
 
 - name: Deploy nl6
   hosts: net_sim

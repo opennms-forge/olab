@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from olab.kinds import KINDS, Kind
+from olab.kinds import KINDS, SEGMENTS, Kind
 from olab.sizes import Size, parse_size
 
 
@@ -58,6 +58,9 @@ class Component:
     networks: list[str] = field(default_factory=list)
     routes: list[Route] = field(default_factory=list)
     vars: dict[str, Any] = field(default_factory=dict)
+    # Resolved peers by role (database, broker, flows, timeseries, core, clients):
+    # the peer's instance name and the network this component reaches it on.
+    peers: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -105,7 +108,106 @@ def _check_shape(data: Any) -> None:
             raise SpecError(_fmt_path(parts), "is not a known key")
     if err.validator == "propertyNames":
         raise SpecError(_fmt_path(parts), err.message)
+    if err.validator == "enum" and parts and parts[-2:-1] == ["networks"]:
+        raise SpecError(
+            _fmt_path(parts), f"unknown network {err.instance!r}, use one of {list(SEGMENTS)}"
+        )
     raise SpecError(_fmt_path(parts), err.message)
+
+
+def _shared(a: Component, b: Component) -> list[str]:
+    return [n for n in a.networks if n in b.networks]
+
+
+def _one_peer(
+    components: dict[str, Component], comp: Component, kinds: set[str], label: str, required: bool
+) -> tuple[str, str] | None:
+    cands = [
+        (other.name, shared[0])
+        for other in components.values()
+        if other.kind.name in kinds and (shared := _shared(comp, other))
+    ]
+    if len(cands) > 1 or (required and not cands):
+        bound = "exactly" if required else "at most"
+        raise SpecError(
+            f"components.{comp.name}",
+            f"needs {bound} one {label} on a shared network, found {len(cands)}",
+        )
+    return cands[0] if cands else None
+
+
+def _resolve_peers(components: dict[str, Component]) -> None:
+    cores = [c for c in components.values() if c.kind.name == "opennms-core"]
+    minions = [c for c in components.values() if c.kind.name == "opennms-minion"]
+    for core in cores:
+        if "opennms_datasource_db_host" not in core.vars:
+            db = _one_peer(components, core, {"postgresql"}, "postgresql component", True)
+            assert db is not None
+            if components[db[0]].count != 1:
+                raise SpecError(f"components.{db[0]}.count", "must be 1 when a core uses it")
+            core.peers["database"] = db
+        for role, kinds, label in (
+            ("broker", {"kafka"}, "kafka"),
+            ("flows", {"elasticsearch"}, "elasticsearch"),
+            ("timeseries", {"mimir", "victoriametrics"}, "metric store"),
+        ):
+            peer = _one_peer(components, core, kinds, label, False)
+            if peer is not None:
+                core.peers[role] = peer
+    # Cores first: a minion's broker is checked against every core's.
+    for minion in minions:
+        peer = _one_peer(components, minion, {"kafka"}, "kafka", True)
+        assert peer is not None
+        minion.peers["broker"] = peer
+        for core in cores:
+            if core.peers.get("broker", (None,))[0] != peer[0]:
+                raise SpecError(
+                    f"components.{minion.name}",
+                    f"uses {peer[0]} but {core.name} does not; "
+                    f"a core and its minions must share one kafka",
+                )
+    for broker in components.values():
+        if broker.kind.name == "kafka":
+            _resolve_broker_segment(components, broker)
+    for store in components.values():
+        if store.kind.name == "mimir":
+            _resolve_store_segment(store, cores)
+
+
+def _resolve_store_segment(store: Component, cores: list[Component]) -> None:
+    """Mimir advertises one address, so every core that writes to it uses the same network."""
+    users = [c for c in cores if c.peers.get("timeseries", (None,))[0] == store.name]
+    nets = {c.peers["timeseries"][1] for c in users}
+    if len(nets) > 1:
+        raise SpecError(
+            f"components.{store.name}",
+            f"is reached over {sorted(nets)}; a mimir advertises one address, "
+            f"so all cores must share one network with it",
+        )
+    if users:
+        store.peers["core"] = (users[0].name, users[0].peers["timeseries"][1])
+
+
+def _resolve_broker_segment(components: dict[str, Component], broker: Component) -> None:
+    """Pick the one network every client reaches the broker on; it is what Kafka advertises."""
+    clients = [c for c in components.values() if c.peers.get("broker", (None,))[0] == broker.name]
+    if not clients:
+        if broker.networks:
+            broker.peers["clients"] = (broker.name, broker.networks[0])
+        return
+    first = clients[0]
+    common = _shared(first, broker)
+    for client in clients[1:]:
+        common = [n for n in common if n in client.networks]
+        if not common:
+            raise SpecError(
+                f"components.{client.name}",
+                f"reaches {broker.name} on no network that {first.name} also uses; "
+                f"a kafka advertises one address, so all its clients share one network with it",
+            )
+    for client in clients:
+        client.peers["broker"] = (broker.name, common[0])
+    broker.peers["clients"] = (broker.name, common[0])
 
 
 def load_spec(path: Path) -> Spec:
@@ -133,6 +235,13 @@ def load_spec(path: Path) -> Spec:
             size = parse_size(raw["size"])
         except ValueError as e:
             raise SpecError(f"{base}.size", str(e)) from None
+        count = raw.get("count", 1)
+        if kind.max_count is not None and count > kind.max_count:
+            n = kind.max_count
+            raise SpecError(
+                f"{base}.count",
+                f"{kind.name} supports {'one instance' if n == 1 else f'{n} instances'}",
+            )
         nets = raw.get("networks", [])
         for i, net in enumerate(nets):
             if net == "mgmt":
@@ -151,7 +260,7 @@ def load_spec(path: Path) -> Spec:
             kind=kind,
             version=raw["version"],
             size=size,
-            count=raw.get("count", 1),
+            count=count,
             networks=list(nets),
             routes=routes,
             vars=dict(raw.get("vars", {})),
@@ -165,6 +274,8 @@ def load_spec(path: Path) -> Spec:
                 raise SpecError(where, f"no component named {r.via!r}")
             if not set(comp.networks) & set(via.networks):
                 raise SpecError(where, f"{name} and {r.via} share no internal network")
+
+    _resolve_peers(components)
 
     networks: list[str] = []
     for comp in components.values():

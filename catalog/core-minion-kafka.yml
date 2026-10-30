@@ -1,0 +1,23 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+olab: 1
+name: core-minion-kafka
+description: Core and Minion over Kafka; the Minion polls nl6 at a remote site.
+components:
+  database: {kind: postgresql, version: "18", size: c2-m4, networks: [db]}
+  kafka: {kind: kafka, version: "4.4.0", size: c2-m4, networks: [msgbus]}
+  core:
+    kind: opennms-core
+    version: "36.0.5"
+    size: c4-m16
+    networks: [db, msgbus]
+  minion:
+    kind: opennms-minion
+    version: "36.0.5"
+    size: c2-m4
+    networks: [msgbus, sim]
+    routes: [{via: nl6}]
+  nl6: {kind: nl6, version: "0.37.1", size: c2-m4, networks: [sim]}
+external: {}
+post_deploy: []
