@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -44,15 +45,18 @@ def test_play_order():
     assert "olab_base" in _roles(_plays()[0])
 
 
-def test_core_play_waits_for_the_web_ui_after_the_role_handlers():
-    # post_tasks run after the handlers of the roles section have flushed (#71).
+def test_core_play_has_no_readiness_wait():
+    # The pinned opennms_core role flushes its restart handler before its own readiness
+    # wait (ansible-opennms 0.13.0, upstream #223), so olab carries no wait of its own (#87).
     core = next(p for p in _plays() if p["hosts"] == "core")
-    tasks = core.get("post_tasks", [])
-    assert [t["ansible.builtin.uri"]["url"] for t in tasks] == [
-        "http://localhost:8980/opennms/login.jsp"
-    ]
-    # Like the role, skip the wait when Core is not started.
-    assert "skip_startup" in tasks[0]["when"]
+    assert "post_tasks" not in core
+
+
+def test_opennms_collection_pin_carries_the_restart_fix():
+    text = (Path(__file__).parent.parent / "ansible" / "requirements.yml").read_text()
+    pin = re.search(r"ansible-opennms\.git\n.*\n\s+version: [0-9a-f]{40}  # v(\d+)\.(\d+)\.", text)
+    assert pin, "indigo423.opennms is not pinned to a release commit SHA with a # vX.Y.Z comment"
+    assert (int(pin.group(1)), int(pin.group(2))) >= (0, 13)
 
 
 def test_ansible_cfg_resolves_roles_path(tmp_path):
