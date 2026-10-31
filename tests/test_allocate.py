@@ -158,3 +158,14 @@ def test_other_provider_message(tmp_path):
     allocate(_spec(), cfg.provider("proxmox"), tmp_path)
     with pytest.raises(AllocationError, match="exists on provider proxmox"):
         allocate(_spec(), cfg.provider("kvm"), tmp_path)
+
+
+def test_vmware_vlans_disjoint_and_no_vm_ids(tmp_path):
+    vmw = load_config(EXAMPLE).provider("vmware")
+    first = allocate(_spec(), vmw, tmp_path)
+    assert [first.networks[n].vlan for n in ("db", "sim")] == [3000, 3001]
+    assert all(n.vm_id is None for n in first.nodes)
+    distributed = load_spec(FIXTURE.parent / "core-minion-kafka.yml")
+    second = allocate(distributed, vmw, tmp_path)
+    assert [second.networks[n].vlan for n in ("db", "msgbus", "sim")] == [3002, 3003, 3004]
+    assert first.provider == second.provider == "vmware"

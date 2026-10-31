@@ -50,13 +50,13 @@ def test_missing_token_env_errors(monkeypatch):
     monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
     pve = load_config(EXAMPLE).provider("proxmox")
     with pytest.raises(ConfigError, match="PROXMOX_VE_API_TOKEN"):
-        pve.api_token()
+        pve.secret()
 
 
 def test_token_read_at_call_time_and_not_exposed(monkeypatch):
     monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "s3cret-value")
     pve = load_config(EXAMPLE).provider("proxmox")
-    assert pve.api_token() == "s3cret-value"
+    assert pve.secret() == "s3cret-value"
     assert "s3cret-value" not in repr(pve)
     assert "s3cret-value" not in str(pve)
     assert "s3cret-value" not in repr(pve.__dict__)
@@ -186,3 +186,57 @@ def test_key_paths_expand_against_olab_host_home(monkeypatch):
     cfg = load_config(EXAMPLE)
     assert cfg.ssh_public_key == Path("/host/home/.ssh/id_ed25519.pub")
     assert cfg.ssh_private_key == Path("/host/home/.ssh/id_ed25519")
+
+
+def test_loads_vmware_example():
+    vmw = load_config(EXAMPLE).provider("vmware")
+    assert vmw.server == "vcenter.example.net"
+    assert vmw.password_env == "VSPHERE_PASSWORD"
+    assert vmw.switch == "DSwitch-Lab"
+    assert vmw.vlan_range == (3000, 3099)
+    assert vmw.vm_id_range is None
+    assert vmw.mgmt.portgroup == "PG-LAB-MGMT"
+    assert vmw.mgmt.bridge is None
+    assert vmw.host is None
+    assert vmw.template == "olab-ubuntu-26.04-20260927"
+    assert vmw.jump_host == "olab@jump.example.net"
+
+
+def test_vmware_mgmt_rejects_bridge(tmp_path):
+    def mutate(d):
+        d["providers"]["vmware"]["mgmt"]["bridge"] = "vmbr0"
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.mgmt"
+
+
+def test_vmware_mgmt_requires_portgroup(tmp_path):
+    def mutate(d):
+        del d["providers"]["vmware"]["mgmt"]["portgroup"]
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.mgmt"
+
+
+def test_portgroup_is_vmware_only(tmp_path):
+    def mutate(d):
+        d["providers"]["kvm"]["mgmt"]["portgroup"] = "PG"
+
+    assert _error(tmp_path, mutate).path == "providers.kvm.mgmt"
+
+
+def test_vmware_requires_switch(tmp_path):
+    def mutate(d):
+        del d["providers"]["vmware"]["internal"]["switch"]
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.internal.switch"
+
+
+def test_vmware_password_from_env(monkeypatch):
+    vmw = load_config(EXAMPLE).provider("vmware")
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    with pytest.raises(ConfigError) as ei:
+        vmw.secret()
+    assert ei.value.path == "providers.vmware.password_env"
+    assert "VSPHERE_PASSWORD" in str(ei.value)
+    monkeypatch.setenv("VSPHERE_PASSWORD", "s3cret-value")
+    assert vmw.secret() == "s3cret-value"
+    assert "s3cret-value" not in repr(vmw)

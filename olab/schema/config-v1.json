@@ -3,60 +3,167 @@
   "title": "olab user config, version 1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ssh_public_key", "ssh_private_key", "providers"],
+  "required": [
+    "ssh_public_key",
+    "ssh_private_key",
+    "providers"
+  ],
   "properties": {
-    "ssh_public_key": {"type": "string", "minLength": 1},
-    "ssh_private_key": {"type": "string", "minLength": 1},
-    "default_provider": {"enum": ["proxmox", "kvm"]},
+    "ssh_public_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ssh_private_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "default_provider": {
+      "enum": [
+        "proxmox",
+        "kvm",
+        "vmware"
+      ]
+    },
     "providers": {
       "type": "object",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
-        "proxmox": {"$ref": "#/$defs/proxmox"},
-        "kvm": {"$ref": "#/$defs/kvm"}
+        "proxmox": {
+          "$ref": "#/$defs/proxmox"
+        },
+        "kvm": {
+          "$ref": "#/$defs/kvm"
+        },
+        "vmware": {
+          "$ref": "#/$defs/vmware"
+        }
       }
     }
   },
   "$defs": {
-    "range": {"type": "string", "pattern": "^[0-9]+-[0-9]+$"},
+    "range": {
+      "type": "string",
+      "pattern": "^[0-9]+-[0-9]+$"
+    },
     "mgmt": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["cidr", "gateway", "dns", "range"],
+      "required": [
+        "cidr",
+        "gateway",
+        "dns",
+        "range"
+      ],
       "properties": {
-        "bridge": {"type": "string", "minLength": 1},
-        "vlan": {"type": ["integer", "null"], "minimum": 1, "maximum": 4094},
-        "network": {"type": "string", "minLength": 1},
-        "cidr": {"type": "string"},
-        "gateway": {"type": "string"},
-        "dns": {"type": "array", "items": {"type": "string"}},
-        "range": {"type": "string", "pattern": "^[0-9.]+-[0-9.]+$"}
+        "bridge": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vlan": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4094
+        },
+        "network": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cidr": {
+          "type": "string"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "dns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "range": {
+          "type": "string",
+          "pattern": "^[0-9.]+-[0-9.]+$"
+        },
+        "portgroup": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "proxmox": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["endpoint", "api_token_env", "node", "jump_host", "storage", "snippets_datastore",
-                   "vm_id_range", "mgmt", "internal"],
+      "required": [
+        "endpoint",
+        "api_token_env",
+        "node",
+        "jump_host",
+        "storage",
+        "snippets_datastore",
+        "vm_id_range",
+        "mgmt",
+        "internal"
+      ],
       "properties": {
-        "endpoint": {"type": "string", "minLength": 1},
-        "api_token_env": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
-        "insecure": {"type": "boolean"},
-        "node": {"type": "string", "minLength": 1},
-        "jump_host": {"type": "string", "minLength": 1},
-        "storage": {"type": "string", "minLength": 1},
-        "snippets_datastore": {"type": "string", "minLength": 1},
-        "template_vm_id": {"type": ["integer", "null"], "minimum": 1},
-        "vm_id_range": {"$ref": "#/$defs/range"},
-        "mgmt": {"$ref": "#/$defs/mgmt"},
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_token_env": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "insecure": {
+          "type": "boolean"
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "jump_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "snippets_datastore": {
+          "type": "string",
+          "minLength": 1
+        },
+        "template_vm_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "vm_id_range": {
+          "$ref": "#/$defs/range"
+        },
+        "mgmt": {
+          "$ref": "#/$defs/mgmt"
+        },
         "internal": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["bridge", "vlan_range"],
+          "required": [
+            "bridge",
+            "vlan_range"
+          ],
           "properties": {
-            "bridge": {"type": "string", "minLength": 1},
-            "vlan_range": {"$ref": "#/$defs/range"}
+            "bridge": {
+              "type": "string",
+              "minLength": 1
+            },
+            "vlan_range": {
+              "$ref": "#/$defs/range"
+            }
           }
         }
       }
@@ -64,12 +171,115 @@
     "kvm": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["uri", "jump_host", "storage_pool", "mgmt"],
+      "required": [
+        "uri",
+        "jump_host",
+        "storage_pool",
+        "mgmt"
+      ],
       "properties": {
-        "uri": {"type": "string", "minLength": 1},
-        "jump_host": {"type": "string", "minLength": 1},
-        "storage_pool": {"type": "string", "minLength": 1},
-        "mgmt": {"$ref": "#/$defs/mgmt"}
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "jump_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage_pool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mgmt": {
+          "$ref": "#/$defs/mgmt"
+        }
+      }
+    },
+    "vmware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server",
+        "user",
+        "password_env",
+        "datacenter",
+        "cluster",
+        "datastore",
+        "folder",
+        "jump_host",
+        "mgmt",
+        "internal"
+      ],
+      "properties": {
+        "server": {
+          "type": "string",
+          "minLength": 1
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "insecure": {
+          "type": "boolean"
+        },
+        "datacenter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cluster": {
+          "type": "string",
+          "minLength": 1
+        },
+        "datastore": {
+          "type": "string",
+          "minLength": 1
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "template": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "jump_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mgmt": {
+          "$ref": "#/$defs/mgmt"
+        },
+        "internal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "switch",
+            "vlan_range"
+          ],
+          "properties": {
+            "switch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "vlan_range": {
+              "$ref": "#/$defs/range"
+            }
+          }
+        }
       }
     }
   }

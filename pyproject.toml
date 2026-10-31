@@ -14,7 +14,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 # ansible-core is a runtime dependency: olab runs ansible-playbook and ansible-galaxy.
 # ansible-core stays inside the intersection of the pinned collections' requires_ansible ranges.
-dependencies = ["PyYAML>=6.0", "jsonschema>=4.26", "ansible-core>=2.21,<2.22"]
+dependencies = ["PyYAML>=6.0", "jsonschema>=4.26", "ansible-core>=2.21,<2.22", "pyvmomi>=9.1"]
 
 [dependency-groups]
 dev = ["pytest>=9.1", "ruff>=0.16", "yamllint>=1.38", "ansible-lint>=26.9"]

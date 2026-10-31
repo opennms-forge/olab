@@ -319,3 +319,22 @@ def test_up_proxmox_makes_no_pool_call(lab):
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
     assert not any("pool-dumpxml" in a for a, _, _ in r.calls)
+
+
+def test_up_vmware_without_template_tells_to_prepare(lab, monkeypatch, capsys):
+    monkeypatch.setenv("VSPHERE_PASSWORD", "vcenter-not-a-real-password")
+    lab["cfg"]["providers"]["vmware"]["template"] = None
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
+    assert r.calls == []
+    err = capsys.readouterr().err
+    assert "olab prepare" in err and "providers.vmware.template" in err
+
+
+def test_up_vmware_needs_password_before_tofu(lab, monkeypatch, capsys):
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
+    assert r.calls == []
+    assert "VSPHERE_PASSWORD" in capsys.readouterr().err

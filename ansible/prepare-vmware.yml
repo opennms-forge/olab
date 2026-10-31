@@ -1,0 +1,138 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Build the olab template in vCenter. Runs on the controller against localhost: vCenter is
+# an API, not a shell host. The connection comes from the extra vars `olab prepare` writes
+# and the password from the environment variable the config names in password_env.
+---
+- name: Prepare a vCenter for olab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    olab_vsphere_password: "{{ lookup('ansible.builtin.env', olab_vsphere_password_env) }}"
+    olab_vcenter: &vcenter
+      hostname: "{{ olab_vsphere_server }}"
+      username: "{{ olab_vsphere_user }}"
+      password: "{{ olab_vsphere_password }}"
+      validate_certs: "{{ not olab_vsphere_insecure }}"
+  tasks:
+    - name: Fail without the vCenter password
+      ansible.builtin.fail:
+        msg: "environment variable {{ olab_vsphere_password_env }} is not set"
+      when: olab_vsphere_password | length == 0
+
+    - name: Create the VM folder
+      vmware.vmware.folder:
+        <<: *vcenter
+        datacenter: "{{ olab_datacenter }}"
+        folder_type: vm
+        relative_path: "{{ olab_folder }}"
+        state: present
+
+    - name: Find an existing VM or template of that name
+      community.vmware.vmware_guest_info:
+        <<: *vcenter
+        datacenter: "{{ olab_datacenter }}"
+        folder: "{{ olab_folder }}"
+        name: "{{ olab_image_name }}"
+      register: olab_existing
+      failed_when: false
+
+    - name: Remember what exists
+      ansible.builtin.set_fact:
+        olab_vm_exists: "{{ olab_existing.instance is defined }}"
+        olab_is_template: "{{ olab_existing.instance is defined and (olab_existing.instance.hw_is_template | default(false)) }}"
+
+    - name: Show the existing template
+      ansible.builtin.debug:
+        msg: >-
+          Template {{ olab_image_name }} exists in folder {{ olab_folder }}.
+          Set providers.vmware.template: {{ olab_image_name }} in the config.
+      when: olab_is_template
+
+    - name: Stop here
+      ansible.builtin.meta: end_play
+      when: olab_is_template
+
+    # A VM of that name that is not a template is a previous run that stopped after the
+    # deploy. The deploy is skipped and the strip and the template mark run again.
+    - name: Report a half-finished template
+      ansible.builtin.debug:
+        msg: "{{ olab_image_name }} exists but is not a template yet; finishing it."
+      when: olab_vm_exists
+
+    - name: Create the template
+      block:
+        - name: Create a temporary download directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: olab-
+          register: olab_tmp
+          when: not olab_vm_exists
+
+        - name: Download the base image OVA
+          ansible.builtin.get_url:
+            url: "{{ olab_ova_url }}"
+            dest: "{{ olab_tmp.path }}/{{ olab_image_name }}.ova"
+            checksum: "sha256:{{ olab_ova_sha256 }}"
+            mode: "0644"
+          when: not olab_vm_exists
+
+        # The OVA's one network, "VM Network", lands on the management port group; cloud-init
+        # rewires every NIC from the netplan document when a clone boots.
+        - name: Deploy the OVA as a powered-off VM
+          community.vmware.vmware_deploy_ovf:
+            <<: *vcenter
+            datacenter: "{{ olab_datacenter }}"
+            cluster: "{{ olab_cluster if olab_host is none else omit }}"
+            esxi_hostname: "{{ olab_host if olab_host is not none else omit }}"
+            datastore: "{{ olab_datastore }}"
+            # vmware_deploy_ovf looks the folder up by inventory path and, unlike
+            # vmware_guest, does not expand a bare name.
+            folder: "/{{ olab_datacenter }}/vm/{{ olab_folder }}"
+            name: "{{ olab_image_name }}"
+            ovf: "{{ olab_tmp.path }}/{{ olab_image_name }}.ova"
+            networks:
+              VM Network: "{{ olab_mgmt_portgroup }}"
+            disk_provisioning: thin
+            allow_duplicates: false
+            power_on: false
+            wait: false
+          when: not olab_vm_exists
+
+        # The OVA ships vApp properties with the ISO transport, which would make every clone
+        # boot with cloud-init's OVF datasource and ignore the guestinfo keys olab sets.
+        # No pinned module removes a vApp configuration, so olab's own helper does it.
+        - name: Strip the OVF environment from the VM
+          ansible.builtin.command:
+            # An empty argv element would be a stray argument; the flag is appended only when set.
+            argv: >-
+              {{
+                [ansible_playbook_python, '-m', 'olab.vsphere', 'strip-ovf-env',
+                 '--server', olab_vsphere_server, '--user', olab_vsphere_user,
+                 '--password-env', olab_vsphere_password_env, '--name', olab_image_name]
+                + (['--insecure'] if olab_vsphere_insecure else [])
+              }}
+          changed_when: true
+
+        - name: Mark the VM as a template
+          community.vmware.vmware_guest:
+            <<: *vcenter
+            datacenter: "{{ olab_datacenter }}"
+            folder: "{{ olab_folder }}"
+            name: "{{ olab_image_name }}"
+            is_template: true
+
+        - name: Show the template name
+          ansible.builtin.debug:
+            msg: >-
+              Template {{ olab_image_name }} created in folder {{ olab_folder }}.
+              Set providers.vmware.template: {{ olab_image_name }} in the config.
+              First clone to confirm: `cloud-id` on a guest must report vmware, not ovf.
+      always:
+        - name: Remove the download directory
+          ansible.builtin.file:
+            path: "{{ olab_tmp.path }}"
+            state: absent
+          when: olab_tmp.path is defined and not olab_vm_exists

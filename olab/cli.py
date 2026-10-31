@@ -74,14 +74,16 @@ def _provider(cfg: Config, name: str | None) -> ProviderConfig:
 
 def _base_env(cfg: Config) -> dict[str, str]:
     """The inherited environment without any provider token variable."""
-    names = {p.api_token_env for p in cfg.providers.values() if p.api_token_env}
+    names = {p.secret_env for p in cfg.providers.values() if p.secret_env}
     return {k: v for k, v in os.environ.items() if k not in names}
 
 
 def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
     env = _base_env(cfg)
     if pcfg.name == "proxmox":
-        env["TF_VAR_proxmox_api_token"] = pcfg.api_token()
+        env["TF_VAR_proxmox_api_token"] = pcfg.secret()
+    elif pcfg.name == "vmware":
+        env["TF_VAR_vsphere_password"] = pcfg.secret()
     return env
 
 
@@ -279,6 +281,11 @@ def cmd_up(args, runner: Runner) -> int:
             "template_vm_id is not set, run `olab prepare` and set it in the config",
             "providers.proxmox.template_vm_id",
         )
+    if pcfg.name == "vmware" and pcfg.template is None:
+        raise ConfigError(
+            "template is not set, run `olab prepare` and set it in the config",
+            "providers.vmware.template",
+        )
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
@@ -371,6 +378,22 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
 
 def _prepare_vars(pcfg: ProviderConfig) -> dict:
     mgmt = pcfg.mgmt
+    if pcfg.name == "vmware":
+        return {
+            "olab_image_name": BASE_IMAGE.name,
+            "olab_ova_url": BASE_IMAGE.ova_url,
+            "olab_ova_sha256": BASE_IMAGE.ova_sha256,
+            "olab_vsphere_server": pcfg.server,
+            "olab_vsphere_user": pcfg.user,
+            "olab_vsphere_password_env": pcfg.password_env,
+            "olab_vsphere_insecure": pcfg.insecure,
+            "olab_datacenter": pcfg.datacenter,
+            "olab_cluster": pcfg.cluster,
+            "olab_datastore": pcfg.datastore,
+            "olab_folder": pcfg.folder,
+            "olab_host": pcfg.host,
+            "olab_mgmt_portgroup": mgmt.portgroup,
+        }
     common = {
         "olab_image_url": BASE_IMAGE.url,
         "olab_image_sha256": BASE_IMAGE.sha256,
@@ -400,21 +423,29 @@ def cmd_prepare(args, runner: Runner) -> int:
     if not playbook.is_file():
         raise ConfigError(f"no playbook at {playbook}, check OLAB_HOME")
 
-    # The jump host is the hypervisor itself, so connect to it directly.
-    user, _, hostport = pcfg.jump_host.rpartition("@")
-    host, port = split_port(hostport)
-    argv = ["ansible-playbook", "-i", f"{host}:{port}," if port else f"{host},"]
-    if user:
-        argv += ["-u", user]
-    common = ssh_direct_args(cfg.ssh_private_key, _known_hosts())
+    env = _ansible_env(cfg)
+    if pcfg.name == "vmware":
+        # vCenter is an API, not a shell host: the playbook runs here and reads the
+        # password from the environment variable the config names.
+        argv = ["ansible-playbook", "-i", "localhost,", "-c", "local"]
+        env[pcfg.password_env] = pcfg.secret()
+    else:
+        # The jump host is the hypervisor itself, so connect to it directly.
+        user, _, hostport = pcfg.jump_host.rpartition("@")
+        host, port = split_port(hostport)
+        argv = ["ansible-playbook", "-i", f"{host}:{port}," if port else f"{host},"]
+        if user:
+            argv += ["-u", user]
+        common = ssh_direct_args(cfg.ssh_private_key, _known_hosts())
+        argv += ["--ssh-common-args", shlex.join(common)]
 
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=root, prefix="prepare-", suffix=".json") as f:
         json.dump(_prepare_vars(pcfg), f)
         f.flush()
-        argv += ["--ssh-common-args", shlex.join(common), "-e", f"@{f.name}", str(playbook)]
-        runner.run(argv, env=_ansible_env(cfg))
+        argv += ["-e", f"@{f.name}", str(playbook)]
+        runner.run(argv, env=env)
     return 0
 
 

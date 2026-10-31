@@ -11,7 +11,11 @@ from olab import cli
 from olab.image import BASE_IMAGE
 from tests.helpers import ROOT, TOKEN, FakeRunner
 
-PLAYBOOKS = [ROOT / "ansible" / "prepare-kvm.yml", ROOT / "ansible" / "prepare-proxmox.yml"]
+PLAYBOOKS = [
+    ROOT / "ansible" / "prepare-kvm.yml",
+    ROOT / "ansible" / "prepare-proxmox.yml",
+    ROOT / "ansible" / "prepare-vmware.yml",
+]
 NETWORK_CHANGES = ("ifreload", "ifup", "ifdown", "/etc/network", "bridge-vlan-aware")
 
 
@@ -165,3 +169,38 @@ def test_prepare_failed_playbook_exit_1(lab):
     r = FakeRunner(fail_on="ansible-playbook")
     assert cli.main(["prepare"], runner=r) == 1
     assert not [p for p in lab["state"].rglob("*") if p.is_file()]
+
+
+def test_prepare_vmware_runs_locally_with_password_in_env(lab, monkeypatch):
+    monkeypatch.setenv("VSPHERE_PASSWORD", "vcenter-not-a-real-password")
+    r = CapturingRunner()
+    assert cli.main(["prepare", "--provider", "vmware"], runner=r) == 0
+    argv, env, _ = r.calls[0]
+    assert argv[:5] == ["ansible-playbook", "-i", "localhost,", "-c", "local"]
+    assert argv[-1] == str(ROOT / "ansible" / "prepare-vmware.yml")
+    assert "--ssh-common-args" not in argv and "-u" not in argv
+    assert env["VSPHERE_PASSWORD"] == "vcenter-not-a-real-password"
+    assert "vcenter-not-a-real-password" not in " ".join(argv)
+    ev = r.extra_vars
+    assert "vcenter-not-a-real-password" not in json.dumps(ev)
+    assert ev["olab_vsphere_server"] == "vcenter.example.net"
+    assert ev["olab_vsphere_password_env"] == "VSPHERE_PASSWORD"
+    assert ev["olab_ova_url"] == BASE_IMAGE.ova_url
+    assert ev["olab_ova_sha256"] == BASE_IMAGE.ova_sha256
+    assert ev["olab_image_name"] == BASE_IMAGE.name
+    assert (ev["olab_cluster"], ev["olab_host"], ev["olab_folder"]) == ("cluster1", None, "olab")
+    assert ev["olab_mgmt_portgroup"] == "PG-LAB-MGMT"
+    assert "olab_mgmt_bridge" not in ev and "olab_image_url" not in ev
+
+
+def test_prepare_vmware_needs_the_password(lab, monkeypatch, capsys):
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    r = FakeRunner()
+    assert cli.main(["prepare", "--provider", "vmware"], runner=r) == 2
+    assert r.calls == []
+    assert "VSPHERE_PASSWORD" in capsys.readouterr().err
+
+
+def test_ova_matches_the_base_image_release():
+    assert BASE_IMAGE.ova_url.rsplit("/", 1)[0] == BASE_IMAGE.url.rsplit("/", 1)[0]
+    assert BASE_IMAGE.ova_url.endswith(".ova") and len(BASE_IMAGE.ova_sha256) == 64

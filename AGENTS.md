@@ -46,4 +46,5 @@
 - Every new source file starts with the SPDX header `Apache-2.0` and `Copyright <year> Ronny Trommer <ronny@no42.org>`.
 - `docs/plans/` records the original plans.
   Do not update it to match the code.
-- `openspec/` is local-only and ignored by git.
+- `openspec/` and `docs/superpowers/` are local-only and ignored by git.
+  Design documents stay on the machine that wrote them; the repo records decisions in code, docs and PRs.

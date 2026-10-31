@@ -1,0 +1,173 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# vSphere root. One distributed port group per internal network, one VM per node cloned
+# from the template `olab prepare` built. cloud-init reaches the guest through guestinfo
+# properties, which the VMware datasource reads via open-vm-tools; the template carries no
+# vApp configuration, so the OVF datasource does not claim the clone.
+
+provider "vsphere" {
+  vsphere_server       = var.vsphere_server
+  user                 = var.vsphere_user
+  password             = var.vsphere_password
+  allow_unverified_ssl = var.vsphere_insecure
+}
+
+data "vsphere_datacenter" "dc" {
+  name = var.datacenter
+}
+
+data "vsphere_compute_cluster" "cluster" {
+  name          = var.cluster
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_datastore" "ds" {
+  name          = var.datastore
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_distributed_virtual_switch" "dvs" {
+  name          = var.switch
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_network" "mgmt" {
+  name          = local.mgmt_portgroup
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_virtual_machine" "template" {
+  name          = var.template
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_host" "host" {
+  count         = var.host == null ? 0 : 1
+  name          = var.host
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+locals {
+  # Every node's NIC 0 sits on the same, pre-existing management port group.
+  mgmt_portgroup = one(distinct([for n in var.nodes : n.nics[0].portgroup]))
+
+  # The allocation puts the same VLAN on every NIC of one network.
+  network_vlans = {
+    for name in keys(var.networks) : name => one(distinct(flatten([
+      for n in var.nodes : [for nic in n.nics : nic.vlan if nic.network == name]
+    ])))
+  }
+
+  user_data = {
+    for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode({
+      hostname         = n.hostname
+      manage_etc_hosts = true
+      users = [{
+        name                = var.admin_user
+        shell               = "/bin/bash"
+        sudo                = "ALL=(ALL) NOPASSWD:ALL"
+        lock_passwd         = true
+        ssh_authorized_keys = [var.ssh_public_key]
+      }]
+      package_update = true
+      packages       = ["open-vm-tools"]
+      write_files = [{
+        path    = "/etc/apt/apt.conf.d/99olab-no-periodic"
+        content = "APT::Periodic::Update-Package-Lists \"0\";\nAPT::Periodic::Unattended-Upgrade \"0\";\n"
+      }]
+    })])
+  }
+
+  nic_routes = {
+    for key, n in var.nodes : key => {
+      for nic in n.nics : nic.name => concat(
+        nic.gateway == null ? [] : [{ to = "default", via = nic.gateway }],
+        [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
+      )
+    }
+  }
+
+  # No rename: netplan matches each NIC by the MAC the VM was created with.
+  network_config = {
+    for key, n in var.nodes : key => yamlencode({
+      version = 2
+      ethernets = {
+        for nic in n.nics : nic.name => merge(
+          {
+            match     = { macaddress = nic.mac }
+            addresses = ["${nic.address}/${nic.prefix}"]
+            dhcp4     = false
+          },
+          nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
+          length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },
+        )
+      }
+    })
+  }
+
+  # The VMware datasource takes the netplan document from the metadata `network` key.
+  metadata = {
+    for key, n in var.nodes : key => yamlencode({
+      "instance-id"      = n.hostname
+      "local-hostname"   = n.hostname
+      "network"          = base64encode(local.network_config[key])
+      "network.encoding" = "base64"
+    })
+  }
+}
+
+resource "vsphere_distributed_port_group" "internal" {
+  for_each = var.networks
+
+  name                            = "olab-${var.deployment}-${each.key}"
+  distributed_virtual_switch_uuid = data.vsphere_distributed_virtual_switch.dvs.id
+  vlan_id                         = local.network_vlans[each.key]
+}
+
+resource "vsphere_virtual_machine" "vm" {
+  for_each = var.nodes
+
+  name             = each.value.hostname
+  folder           = var.folder
+  resource_pool_id = data.vsphere_compute_cluster.cluster.resource_pool_id
+  datastore_id     = data.vsphere_datastore.ds.id
+  host_system_id   = var.host == null ? null : data.vsphere_host.host[0].id
+
+  num_cpus  = each.value.vcpu
+  memory    = each.value.memory_mib
+  guest_id  = data.vsphere_virtual_machine.template.guest_id
+  firmware  = data.vsphere_virtual_machine.template.firmware
+  scsi_type = data.vsphere_virtual_machine.template.scsi_type
+
+  # Readiness is Ansible's job, as on the other providers.
+  wait_for_guest_net_timeout = 0
+  wait_for_guest_ip_timeout  = 0
+
+  dynamic "network_interface" {
+    for_each = each.value.nics
+    content {
+      network_id     = network_interface.value.network == "mgmt" ? data.vsphere_network.mgmt.id : vsphere_distributed_port_group.internal[network_interface.value.network].id
+      adapter_type   = "vmxnet3"
+      use_static_mac = true
+      mac_address    = network_interface.value.mac
+    }
+  }
+
+  disk {
+    label            = "disk0"
+    size             = each.value.disk_gb
+    thin_provisioned = true
+  }
+
+  clone {
+    template_uuid = data.vsphere_virtual_machine.template.id
+  }
+
+  extra_config = {
+    "guestinfo.userdata"          = base64encode(local.user_data[each.key])
+    "guestinfo.userdata.encoding" = "base64"
+    "guestinfo.metadata"          = base64encode(local.metadata[each.key])
+    "guestinfo.metadata.encoding" = "base64"
+  }
+}

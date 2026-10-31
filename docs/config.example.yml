@@ -20,3 +20,17 @@ providers:
     storage_pool: default
     mgmt: {bridge: br0, cidr: 198.51.100.0/24, gateway: 198.51.100.1, dns: [198.51.100.1], range: "198.51.100.100-198.51.100.199"}
     # or, for a host without a lab bridge: mgmt: {network: olab-mgmt, ...} and `olab prepare` creates it as NAT
+  vmware:
+    server: vcenter.example.net
+    user: olab@vsphere.local
+    password_env: VSPHERE_PASSWORD        # name of env var, never the password
+    insecure: false
+    datacenter: dc1
+    cluster: cluster1
+    datastore: datastore1
+    folder: olab                          # VM folder; `olab prepare` creates it
+    host: null                            # ESXi host name; leave unset on a DRS cluster
+    template: olab-ubuntu-26.04-20260927  # printed by `olab prepare`; set it here
+    jump_host: olab@jump.example.net      # a host of yours on the mgmt network
+    mgmt: {portgroup: PG-LAB-MGMT, cidr: 203.0.113.0/24, gateway: 203.0.113.1, dns: [203.0.113.1], range: "203.0.113.100-203.0.113.199"}
+    internal: {switch: DSwitch-Lab, vlan_range: "3000-3099"}

@@ -36,6 +36,9 @@ def test_flags_private_address(tmp_path):
     assert r.returncode == 1
     assert bad in r.stdout
     assert "sample.txt:1:" in r.stdout
+    # A dash or a range before the address is not a version context.
+    for text in (f"host-{bad}\n", f"range: 203.0.113.1-{bad}\n"):
+        assert run(tmp_path, text).returncode == 1, text
 
 
 def test_denylist_pattern(tmp_path):
@@ -48,3 +51,12 @@ def test_denylist_pattern(tmp_path):
 def test_missing_denylist_is_ignored(tmp_path):
     r = run(tmp_path, "ssh host.example.net\n")
     assert r.returncode == 0
+
+
+def test_allows_four_part_package_versions(tmp_path):
+    bad = ".".join(["9", "1", "1", "0"])
+    lock = f'version = "{bad}"\npyvmomi=={bad}\nurl = "https://x/pyvmomi-{bad}-py3-none-any.whl"\n'
+    r = run(tmp_path, lock)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for text in (f"host {bad} here\n", f"host-{bad}\n", f"range: 203.0.113.1-{bad}\n"):
+        assert run(tmp_path, text).returncode == 1, text

@@ -2,7 +2,7 @@
 
 Run this by hand before every release.
 It creates VMs on real hosts, so it is not part of CI.
-Run the whole list once on a Proxmox host and once on a KVM host.
+Run the whole list once per provider: a Proxmox host, a KVM host and, once access exists, a vCenter.
 Record each run in the History table at the end.
 
 ## Before you start
@@ -15,9 +15,10 @@ Record each run in the History table at the end.
 
 ## Per provider
 
-Set `P` to `proxmox` or `kvm`.
+Set `P` to `proxmox`, `kvm` or `vmware`.
 Deployment names are global across providers.
-When a lab from the other provider still exists, copy the catalog spec to a scratch file with a different `name:` first.
+When a lab from another provider still exists, copy the catalog spec to a scratch file with a different `name:` first.
+On vSphere, step 2 also confirms the clone boots with the VMware datasource: `cloud-id` on a guest reports `vmware`, and `ip link` shows `ens160`, `ens192` and `ens224`.
 Run every step with `--provider $P` if it is not your default.
 
 1. [ ] Prepare the host.

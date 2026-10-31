@@ -174,3 +174,48 @@ def test_kvm_tofu_fixture_matches_render(tmp_path):
 def test_kvm_netplan_does_not_rename_nics():
     main_tf = (Path(__file__).parent.parent / "providers" / "kvm" / "main.tf").read_text()
     assert "set-name" not in main_tf.replace("No rename", "")
+
+
+def test_render_vmware(tmp_path):
+    v = _render(tmp_path, "vmware")
+    core = v["nodes"]["core"]
+    assert core["vm_id"] is None
+    assert [n["name"] for n in core["nics"]] == ["ens160", "ens192", "ens224"]
+    assert [n["portgroup"] for n in core["nics"]] == [
+        "PG-LAB-MGMT",
+        "olab-core-single-db",
+        "olab-core-single-sim",
+    ]
+    assert [n["vlan"] for n in core["nics"]] == [None, 3000, 3001]
+    assert all(n["bridge"] is None and n["libvirt_network"] is None for n in core["nics"])
+    for mac in _macs(v):
+        assert mac.startswith("00:50:56:") and len(mac) == 17
+        assert int(mac.split(":")[3], 16) <= 0x3F
+    assert len(set(_macs(v))) == 7
+    assert v["vsphere_server"] == "vcenter.example.net"
+    assert v["vsphere_user"] == "olab@vsphere.local"
+    assert v["vsphere_insecure"] is False
+    assert (v["datacenter"], v["cluster"], v["datastore"]) == ("dc1", "cluster1", "datastore1")
+    assert (v["folder"], v["host"], v["switch"]) == ("olab", None, "DSwitch-Lab")
+    assert v["template"] == "olab-ubuntu-26.04-20260927"
+    assert "proxmox_ssh_private_key" not in v and "libvirt_uri" not in v
+
+
+def test_other_providers_have_no_portgroup(tmp_path):
+    for provider in ("proxmox", "kvm"):
+        v = _render(tmp_path / provider, provider)
+        assert all("portgroup" not in nic for n in v["nodes"].values() for nic in n["nics"])
+
+
+def test_no_password_in_vmware_vars(tmp_path, monkeypatch):
+    monkeypatch.setenv("VSPHERE_PASSWORD", "vcenter-not-a-real-password")
+    assert "vcenter-not-a-real-password" not in json.dumps(_render(tmp_path, "vmware"))
+
+
+def test_vmware_tofu_fixtures_match_render(tmp_path):
+    root = ROOT / "providers" / "vmware" / "tests"
+    single = json.loads((root / "core-single.tfvars.json").read_text())
+    assert single == _render(tmp_path / "a", "vmware")
+    distributed = json.loads((root / "core-minion-kafka.tfvars.json").read_text())
+    spec_file = Path(__file__).parent / "fixtures" / "core-minion-kafka.yml"
+    assert distributed == _render(tmp_path / "b", "vmware", spec_file=spec_file)

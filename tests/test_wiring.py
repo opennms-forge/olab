@@ -236,3 +236,12 @@ def test_kafka_properties_match_the_pinned_role_defaults():
         pytest.skip("run `make setup` to install the pinned collection")
     role = yaml.safe_load(defaults.read_text())["kafka_server_properties"]
     assert KAFKA_SERVER_PROPERTIES == role
+
+
+def test_nic_name_vmware():
+    assert [nic_name("vmware", i) for i in range(4)] == ["ens160", "ens192", "ens224", "ens256"]
+
+
+def test_nl6_interface_vmware(tmp_path):
+    v = host_vars(*_setup(tmp_path, "vmware")[:2])["core-single-nl6"]
+    assert v["nl6_net_interface"] == "ens192"

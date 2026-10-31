@@ -45,6 +45,7 @@ class MgmtNet:
     bridge: str | None = None
     vlan: int | None = None
     network: str | None = None
+    portgroup: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,21 +67,37 @@ class ProviderConfig:
     # kvm
     uri: str | None = None
     storage_pool: str | None = None
+    # vmware
+    server: str | None = None
+    user: str | None = None
+    password_env: str | None = None
+    datacenter: str | None = None
+    cluster: str | None = None
+    datastore: str | None = None
+    folder: str | None = None
+    host: str | None = None
+    template: str | None = None
+    switch: str | None = None
 
-    def api_token(self) -> str:
-        """Read the token from the environment now. It is never stored on the object."""
-        if not self.api_token_env:
+    @property
+    def secret_env(self) -> str | None:
+        """Name of the environment variable that holds the provider credential, if any."""
+        return self.api_token_env or self.password_env
+
+    def secret(self) -> str:
+        """Read the credential from the environment now. It is never stored on the object."""
+        key = "api_token_env" if self.api_token_env else "password_env"
+        if not self.secret_env:
+            raise ConfigError(f"provider {self.name} has no {key}", f"providers.{self.name}")
+        value = os.environ.get(self.secret_env)
+        if not value:
+            what = "API token" if self.api_token_env else "password"
             raise ConfigError(
-                f"provider {self.name} has no api_token_env", f"providers.{self.name}"
+                f"environment variable {self.secret_env} is not set, "
+                f"export it with the {self.name} {what}",
+                f"providers.{self.name}.{key}",
             )
-        token = os.environ.get(self.api_token_env)
-        if not token:
-            raise ConfigError(
-                f"environment variable {self.api_token_env} is not set, "
-                f"export it with the {self.name} API token",
-                f"providers.{self.name}.api_token_env",
-            )
-        return token
+        return value
 
 
 @dataclass(frozen=True)
@@ -177,17 +194,36 @@ def _mgmt(raw: dict, provider: str) -> MgmtNet:
         raise ConfigError(f"range start {start} is greater than end {end}", f"{base}.range")
 
     bridge, network, vlan = raw.get("bridge"), raw.get("network"), raw.get("vlan")
+    portgroup = raw.get("portgroup")
+    if provider != "vmware" and portgroup is not None:
+        raise ConfigError("portgroup is a vmware key", base)
     if provider == "proxmox":
         if network is not None:
             raise ConfigError("network is a kvm key, use bridge", base)
         if bridge is None:
             raise ConfigError("bridge is required", base)
+    elif provider == "vmware":
+        for key, value in (("bridge", bridge), ("network", network), ("vlan", vlan)):
+            if value is not None:
+                raise ConfigError(f"{key} is not a vmware key, use portgroup", base)
+        if portgroup is None:
+            raise ConfigError("portgroup is required", base)
     else:
         if (bridge is None) == (network is None):
             raise ConfigError("set exactly one of bridge or network", base)
         if vlan is not None:
             raise ConfigError("vlan is not supported on kvm", base)
-    return MgmtNet(cidr, gateway, dns, start, end, bridge=bridge, vlan=vlan, network=network)
+    return MgmtNet(
+        cidr,
+        gateway,
+        dns,
+        start,
+        end,
+        bridge=bridge,
+        vlan=vlan,
+        network=network,
+        portgroup=portgroup,
+    )
 
 
 def _provider(name: str, raw: dict) -> ProviderConfig:
@@ -207,6 +243,24 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
             template_vm_id=raw.get("template_vm_id"),
             vm_id_range=_int_range(raw["vm_id_range"], f"{base}.vm_id_range"),
             internal_bridge=raw["internal"]["bridge"],
+            vlan_range=_int_range(raw["internal"]["vlan_range"], f"{base}.internal.vlan_range"),
+        )
+    if name == "vmware":
+        return ProviderConfig(
+            name=name,
+            jump_host=raw["jump_host"],
+            mgmt=mgmt,
+            server=raw["server"],
+            user=raw["user"],
+            password_env=raw["password_env"],
+            insecure=raw.get("insecure", False),
+            datacenter=raw["datacenter"],
+            cluster=raw["cluster"],
+            datastore=raw["datastore"],
+            folder=raw["folder"],
+            host=raw.get("host"),
+            template=raw.get("template"),
+            switch=raw["internal"]["switch"],
             vlan_range=_int_range(raw["internal"]["vlan_range"], f"{base}.internal.vlan_range"),
         )
     return ProviderConfig(

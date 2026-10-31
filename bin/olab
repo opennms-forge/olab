@@ -75,10 +75,11 @@ if [ -f "$config" ]; then
       set -- -v "$real:$real:ro" "$@"
     fi
   done
-  # Pass every token variable the config names. Only the name is on the
-  # command line. Docker reads the value from this environment.
+  # Pass every credential variable the config names (api_token_env, password_env).
+  # Only the name is on the command line. Docker reads the value from this environment.
   # shellcheck disable=SC2013 # the names are identifiers, never contain spaces
-  for name in $(sed -n 's/^[[:space:]]*api_token_env:[[:space:]]*["'\'']\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$config"); do
+  for name in $(sed -n -e 's/^[[:space:]]*api_token_env:[[:space:]]*["'\'']\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' \
+                     -e 's/^[[:space:]]*password_env:[[:space:]]*["'\'']\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$config"); do
     set -- -e "$name" "$@"
   done
 fi

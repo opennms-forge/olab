@@ -129,6 +129,9 @@ Internal network *k* in order of first appearance in the spec, counting from 0, 
 Node *i* in spec order, counting `count` expansions from 0, gets host address `.10+i` on every internal network it joins.
 On Proxmox an internal network is a VLAN on the configured internal bridge.
 On KVM it is an isolated libvirt network.
+On VMware vSphere it is a port group on the configured distributed switch, tagged with a VLAN from `internal.vlan_range`.
+
+Guests name NIC *n* (0 is `mgmt`) `ens{18+n}` on Proxmox, `enp{n+1}s0` on KVM and `ens{160+32n}` on vSphere (`ens160`, `ens192`, `ens224`).
 
 ### Routes
 

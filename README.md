@@ -79,6 +79,12 @@ Put that id into the config as `providers.proxmox.template_vm_id`.
 On KVM it creates the `mgmt.network` libvirt network as NAT when you set one and it does not exist yet.
 `olab prepare` never changes host networking on Proxmox, so the bridges in the config must already exist.
 
+On VMware vSphere, `olab prepare --provider vmware` runs from your machine against vCenter.
+It creates the VM folder, deploys the same Ubuntu release as an OVA, removes the OVA's vApp configuration so clones read cloud-init from guestinfo, marks the VM as a template and prints its name.
+Put that name into the config as `providers.vmware.template`.
+vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, a jump host of yours on the management network, and a vCenter user allowed to create port groups, folders and VMs and to reconfigure the template.
+The password comes from the environment variable named in `password_env`.
+
 ## Bring up the first lab
 
 `catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.5 and the nl6 network simulator:
@@ -181,6 +187,8 @@ echo 0.1.0 > .olab-version
 
 ## Known limitations
 
+- The VMware vSphere provider has had no run against a real vCenter yet.
+  Its config, allocation, OpenTofu root and `prepare` are tested without one; the release checklist on vSphere is pending (#120).
 - On KVM, olab does not verify the hypervisor's SSH host key for the libvirt connection.
   The libvirt provider only supports `known_hosts_verify=ignore`.
 - Passphrase-protected SSH keys do not work, because the container has no ssh-agent.

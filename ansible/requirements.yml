@@ -10,6 +10,11 @@ collections:
 
   - name: community.postgresql
     version: "5.1.0"
+  # `olab prepare --provider vmware`: folder, OVA deploy, template.
+  - name: community.vmware
+    version: "7.0.0"
+  - name: vmware.vmware
+    version: "2.12.0"
   - name: community.general
     version: "13.5.0"
   - name: ansible.posix

@@ -11,6 +11,7 @@ __pycache__/
 _bmad-output/
 _bmad/
 openspec/
+docs/superpowers/
 .claude/settings.local.json
 .agent/
 # OpenSpec writes these next to openspec/.

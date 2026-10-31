@@ -22,9 +22,15 @@ from olab.wiring import nic_name, routes
 ADMIN_USER = "olab"
 
 
-def _mac(deployment: str, node_key: str, index: int) -> str:
-    """Stable QEMU-range MAC for a KVM NIC. The guest names NICs by matching it."""
+def _mac(deployment: str, node_key: str, index: int, provider: str = "kvm") -> str:
+    """Stable MAC for a NIC. The guest's netplan matches NICs by it.
+
+    KVM uses the QEMU range 52:54:00. vSphere only accepts manually assigned MACs in
+    00:50:56:00:00:00 to 00:50:56:3f:ff:ff, so the first hashed byte is masked to 6 bits.
+    """
     digest = hashlib.sha256(f"{deployment}/{node_key}/{index}".encode()).digest()
+    if provider == "vmware":
+        return "00:50:56:" + ":".join(f"{b:02x}" for b in (digest[0] & 0x3F, *digest[1:3]))
     return "52:54:00:" + ":".join(f"{b:02x}" for b in digest[:3])
 
 
@@ -43,6 +49,8 @@ def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict
             "libvirt_network": mgmt.network,
         }
     ]
+    if cfg.name == "vmware":
+        nics[0]["portgroup"] = mgmt.portgroup
     for i, name in enumerate(spec.components[node.component].networks, start=1):
         net = alloc.networks[name]
         nics.append(
@@ -57,11 +65,14 @@ def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict
                 "libvirt_network": f"olab-{alloc.deployment}-{name}" if cfg.name == "kvm" else None,
             }
         )
-    if cfg.name == "kvm":
+        if cfg.name == "vmware":
+            nics[-1]["portgroup"] = f"olab-{alloc.deployment}-{name}"
+    if cfg.name in ("kvm", "vmware"):
         # dmacvicar/libvirt 0.9.x drops PCI addresses, so the guest NIC name cannot be
-        # pinned by slot. The KVM root renames each NIC by MAC instead.
+        # pinned by slot, and a vSphere clone gets fresh MACs unless they are set. Both
+        # roots match each NIC by MAC in netplan instead.
         for i, nic in enumerate(nics):
-            nic["mac"] = _mac(alloc.deployment, node.key, i)
+            nic["mac"] = _mac(alloc.deployment, node.key, i, cfg.name)
     return nics
 
 
@@ -79,6 +90,19 @@ def _provider_keys(
             "storage": cfg.storage,
             "snippets_datastore": cfg.snippets_datastore,
             "template_vm_id": cfg.template_vm_id,
+        }
+    if cfg.name == "vmware":
+        return {
+            "vsphere_server": cfg.server,
+            "vsphere_user": cfg.user,
+            "vsphere_insecure": cfg.insecure,
+            "datacenter": cfg.datacenter,
+            "cluster": cfg.cluster,
+            "datastore": cfg.datastore,
+            "folder": cfg.folder,
+            "host": cfg.host,
+            "template": cfg.template,
+            "switch": cfg.switch,
         }
     if not pool_dir:
         raise ValueError("pool_dir is required for kvm")

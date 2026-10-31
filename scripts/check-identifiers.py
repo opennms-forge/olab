@@ -27,6 +27,10 @@ ALLOWED = [
     )
 ]
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
+# A four-part package version, such as pyvmomi's in uv.lock, is not an address: it follows
+# `version = "` or `==`, or sits in a wheel or sdist file name.
+VERSION_BEFORE = re.compile(r'(?:version\s*=\s*"|==)$')
+VERSION_AFTER = re.compile(r"(?:-py\d|-cp\d|\.tar\.|\.whl|\.zip)")
 
 
 def load_denylist() -> list[re.Pattern]:
@@ -56,6 +60,8 @@ def scan(path: str, denylist: list[re.Pattern]) -> list[str]:
     findings = []
     for no, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
         for m in IPV4.finditer(line):
+            if VERSION_BEFORE.search(line[: m.start()]) or VERSION_AFTER.match(line[m.end() :]):
+                continue
             try:
                 addr = ipaddress.ip_address(m.group())
             except ValueError:
