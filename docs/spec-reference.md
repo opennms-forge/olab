@@ -16,7 +16,7 @@ components:
     size: c4-m16
     networks: [db, sim]
     routes: [{via: nl6}]
-  nl6: {kind: nl6, version: "0.37.1", size: c2-m4, networks: [sim]}
+  nl6: {kind: nl6, version: "0.38.1", size: c2-m4, networks: [sim]}
 external: {}
 post_deploy: []
 ```

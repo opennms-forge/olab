@@ -6,7 +6,7 @@ collections:
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
-    version: 9e3b5e248c2b007d254a4608deb834c2077e3452  # v0.37.1
+    version: 59754f7aab69a7dd0a40e68414fb750e1eced9de  # v0.38.1
 
   - name: community.postgresql
     version: "5.1.0"
