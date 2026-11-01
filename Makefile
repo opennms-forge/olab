@@ -121,3 +121,8 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core-single.yml
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 -e OLAB_HOST_USER=smoke --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) sh -c 'ssh -G localhost >/dev/null && test "$$USER" = smoke && test "$$(id -un)" = smoke'
+
+# `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline
+# runs `make checksums` again after the SBOM steps, so the sums never list it.
+release-build::
+	@rm -f dist/.gitignore
