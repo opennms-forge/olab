@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import ssl
 import sys
 from typing import Any
 
@@ -71,8 +70,13 @@ def main(argv: list[str] | None = None) -> int:
     from pyVim.task import WaitForTask
     from pyVmomi import vim
 
-    context = ssl._create_unverified_context() if args.insecure else None  # noqa: S323
-    si = SmartConnect(host=args.server, user=args.user, pwd=password, sslContext=context)
+    # --insecure mirrors the config's `insecure` flag; pyvmomi then skips certificate validation.
+    si = SmartConnect(
+        host=args.server,
+        user=args.user,
+        pwd=password,
+        disableSslCertValidation=args.insecure,
+    )
     try:
         vm = _find_vm(si.RetrieveContent(), vim, args.name)
         removed = strip_ovf_env(vm, vim, WaitForTask)
