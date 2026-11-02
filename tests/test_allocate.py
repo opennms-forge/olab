@@ -1,7 +1,7 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
 import pytest
@@ -169,3 +169,52 @@ def test_vmware_vlans_disjoint_and_no_vm_ids(tmp_path):
     second = allocate(distributed, vmw, tmp_path)
     assert [second.networks[n].vlan for n in ("db", "msgbus", "sim")] == [3002, 3003, 3004]
     assert first.provider == second.provider == "vmware"
+
+
+def _with_block(cidr):
+    return replace(_pve(), internal_cidr=IPv4Network(cidr))
+
+
+def test_internal_block_from_config(tmp_path):
+    a = allocate(_spec(), _with_block("198.19.0.0/16"), tmp_path)
+    assert a.networks["db"].cidr.compressed == "198.19.0.0/24"
+    assert a.networks["sim"].cidr.compressed == "198.19.1.0/24"
+    by = {n.key: n for n in a.nodes}
+    assert by["core"].internal == {
+        "db": IPv4Address("198.19.0.11"),
+        "sim": IPv4Address("198.19.1.11"),
+    }
+
+
+def test_internal_block_too_small(tmp_path):
+    with pytest.raises(AllocationError, match=r"providers\.proxmox\.internal\.cidr: need 2"):
+        allocate(_spec(), _with_block("198.18.0.0/24"), tmp_path)
+    assert not (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
+
+
+def _with_mgmt(**changes):
+    pve = _pve()
+    return replace(pve, mgmt=replace(pve.mgmt, **changes))
+
+
+def test_default_block_overlapping_mgmt(tmp_path):
+    cfg = _with_mgmt(cidr=IPv4Network("198.18.1.0/24"))
+    with pytest.raises(AllocationError, match=r"internal\.cidr: 198\.18\.1\.0/24 overlaps mgmt"):
+        allocate(_spec(), cfg, tmp_path)
+    assert not (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
+
+
+def test_unused_part_of_block_may_hold_mgmt(tmp_path):
+    a = allocate(_spec(), _with_mgmt(cidr=IPv4Network("198.18.200.0/24")), tmp_path)
+    assert a.networks["sim"].cidr.compressed == "198.18.1.0/24"
+
+
+def test_block_holding_mgmt_dns(tmp_path):
+    cfg = _with_mgmt(dns=[IPv4Address("198.18.1.53")])
+    with pytest.raises(AllocationError, match=r"internal\.cidr: 198\.18\.1\.0/24 holds mgmt DNS"):
+        allocate(_spec(), cfg, tmp_path)
+
+
+def test_existing_allocation_keeps_block(tmp_path):
+    first = allocate(_spec(), _pve(), tmp_path)
+    assert allocate(_spec(), _with_block("198.19.0.0/16"), tmp_path) == first

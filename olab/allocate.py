@@ -9,6 +9,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
+from itertools import islice
 from pathlib import Path
 
 from olab.config import ProviderConfig
@@ -172,6 +173,26 @@ def _matches(existing: Allocation, spec: Spec, planned) -> bool:
     return all(list(n.internal) == spec.components[n.component].networks for n in existing.nodes)
 
 
+def _internal_subnets(cfg: ProviderConfig, need: int) -> list[IPv4Network]:
+    """Return the first `need` /24s of the internal block, refusing any that clash with mgmt."""
+    path = f"providers.{cfg.name}.internal.cidr"
+    block = cfg.internal_cidr
+    subnets = list(islice(block.subnets(new_prefix=24), need))
+    if len(subnets) < need:
+        raise AllocationError(
+            f"{path}: need {need} /24 networks, {block} has {len(subnets)}, widen it in the config"
+        )
+    for net in subnets:
+        if net.overlaps(cfg.mgmt.cidr):
+            raise AllocationError(
+                f"{path}: {net} overlaps mgmt {cfg.mgmt.cidr}, pick another block"
+            )
+        for dns in cfg.mgmt.dns:
+            if dns in net:
+                raise AllocationError(f"{path}: {net} holds mgmt DNS {dns}, pick another block")
+    return subnets
+
+
 def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allocation:
     path = _path(state_root, spec.name)
     planned = _expand(spec)
@@ -193,6 +214,7 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
         raise AllocationError(f"{len(planned)} nodes do not fit a /24 internal network")
 
     pname = provider_cfg.name
+    subnets = _internal_subnets(provider_cfg, len(spec.networks))
     taken = used(state_root, spec.name)
     # Mgmt ranges may overlap across providers on one physical VLAN, so block all providers.
     mgmt_taken = {v for _, k, v in taken if k == "mgmt"}
@@ -226,10 +248,7 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
             "VLAN ids",
         )
 
-    networks = {
-        name: Network(name, IPv4Network(f"198.18.{k}.0/24"), vlans[k])
-        for k, name in enumerate(spec.networks)
-    }
+    networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(spec.networks)}
     nodes = []
     for i, (key, comp_name, index) in enumerate(planned):
         comp = spec.components[comp_name]

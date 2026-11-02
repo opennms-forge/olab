@@ -65,6 +65,14 @@ It never holds the Proxmox token itself.
 export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 ```
 
+Internal lab networks get their addresses from `internal.cidr`, which defaults to `198.18.0.0/16`.
+Each lab network takes the next `/24` of that block, so the first one is `198.18.0.0/24`.
+Set a different block when `198.18.0.0/16` already exists on your network.
+It must be a `/24` or shorter.
+`olab up` refuses a lab network that overlaps `mgmt.cidr` or holds a mgmt DNS server.
+A changed block applies to new labs only.
+Run `olab down` and `olab up` to move a lab that already exists.
+
 ## Prepare the host
 
 Run this once per hypervisor:

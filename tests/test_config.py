@@ -240,3 +240,41 @@ def test_vmware_password_from_env(monkeypatch):
     monkeypatch.setenv("VSPHERE_PASSWORD", "s3cret-value")
     assert vmw.secret() == "s3cret-value"
     assert "s3cret-value" not in repr(vmw)
+
+
+def test_internal_cidr_defaults_to_198_18(tmp_path):
+    def mutate(d):
+        for name in ("proxmox", "vmware"):
+            del d["providers"][name]["internal"]["cidr"]
+        del d["providers"]["kvm"]["internal"]
+
+    cfg = _load_modified(tmp_path, mutate)
+    for name in ("proxmox", "kvm", "vmware"):
+        assert cfg.provider(name).internal_cidr == IPv4Network("198.18.0.0/16")
+
+
+@pytest.mark.parametrize("name", ["proxmox", "kvm", "vmware"])
+def test_internal_cidr_custom(tmp_path, name):
+    def mutate(d):
+        d["providers"][name].setdefault("internal", {})["cidr"] = "198.19.0.0/16"
+
+    cfg = _load_modified(tmp_path, mutate)
+    assert cfg.provider(name).internal_cidr == IPv4Network("198.19.0.0/16")
+
+
+@pytest.mark.parametrize("name", ["proxmox", "kvm", "vmware"])
+@pytest.mark.parametrize(
+    ("cidr", "message"),
+    [
+        ("198.18.0.0/25", "/24 or shorter"),
+        ("198.18.1.0/16", "host bits"),
+        ("198.18.0.0", "needs a prefix length"),
+    ],
+)
+def test_internal_cidr_rejected(tmp_path, name, cidr, message):
+    def mutate(d):
+        d["providers"][name].setdefault("internal", {})["cidr"] = cidr
+
+    err = _error(tmp_path, mutate)
+    assert err.path == f"providers.{name}.internal.cidr"
+    assert message in err.message

@@ -163,6 +163,10 @@
             },
             "vlan_range": {
               "$ref": "#/$defs/range"
+            },
+            "cidr": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }
@@ -192,6 +196,16 @@
         },
         "mgmt": {
           "$ref": "#/$defs/mgmt"
+        },
+        "internal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },
@@ -277,6 +291,10 @@
             },
             "vlan_range": {
               "$ref": "#/$defs/range"
+            },
+            "cidr": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }

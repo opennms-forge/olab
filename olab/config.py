@@ -21,6 +21,7 @@ from jsonschema import Draft202012Validator
 from olab.spec import _fmt_path
 
 DEFAULT_CONFIG = Path("~/.config/olab/config.yml")
+DEFAULT_INTERNAL_CIDR = IPv4Network("198.18.0.0/16")
 
 
 class ConfigError(Exception):
@@ -53,6 +54,7 @@ class ProviderConfig:
     name: str
     jump_host: str
     mgmt: MgmtNet
+    internal_cidr: IPv4Network = DEFAULT_INTERNAL_CIDR
     # proxmox
     endpoint: str | None = None
     api_token_env: str | None = None
@@ -226,14 +228,32 @@ def _mgmt(raw: dict, provider: str) -> MgmtNet:
     )
 
 
+def _internal_cidr(raw: dict, base: str) -> IPv4Network:
+    value = raw.get("internal", {}).get("cidr")
+    if value is None:
+        return DEFAULT_INTERNAL_CIDR
+    path = f"{base}.internal.cidr"
+    if "/" not in value:
+        raise ConfigError(f"{value} needs a prefix length, for example {value}/16", path)
+    try:
+        cidr = IPv4Network(value)
+    except ValueError as e:
+        raise ConfigError(str(e), path) from None
+    if cidr.prefixlen > 24:
+        raise ConfigError(f"{cidr} must be a /24 or shorter", path)
+    return cidr
+
+
 def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
     mgmt = _mgmt(raw["mgmt"], name)
+    internal_cidr = _internal_cidr(raw, base)
     if name == "proxmox":
         return ProviderConfig(
             name=name,
             jump_host=raw["jump_host"],
             mgmt=mgmt,
+            internal_cidr=internal_cidr,
             endpoint=raw["endpoint"],
             api_token_env=raw["api_token_env"],
             insecure=raw.get("insecure", False),
@@ -250,6 +270,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
             name=name,
             jump_host=raw["jump_host"],
             mgmt=mgmt,
+            internal_cidr=internal_cidr,
             server=raw["server"],
             user=raw["user"],
             password_env=raw["password_env"],
@@ -267,6 +288,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
         name=name,
         jump_host=raw["jump_host"],
         mgmt=mgmt,
+        internal_cidr=internal_cidr,
         uri=raw["uri"],
         storage_pool=raw["storage_pool"],
     )
