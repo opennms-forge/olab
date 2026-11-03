@@ -17,7 +17,7 @@ def test_wrapper_default_matches_package_version():
     assert m.group(1) == olab.__version__
 
 
-def _run_wrapper(tmp_path, *, docker_info="", fake_uid=None):
+def _run_wrapper(tmp_path, *args, docker_info="", fake_uid=None):
     """Run bin/olab with a fake docker that prints its run arguments, one per line."""
     home = tmp_path / "home"
     (home / ".config" / "olab").mkdir(parents=True, exist_ok=True)
@@ -40,7 +40,11 @@ def _run_wrapper(tmp_path, *, docker_info="", fake_uid=None):
     env = {**os.environ, "HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}"}
     env.pop("OLAB_VERSION", None)
     out = subprocess.run(
-        ["sh", str(WRAPPER), "--version"], env=env, cwd=tmp_path, capture_output=True, text=True
+        ["sh", str(WRAPPER), *(args or ("--version",))],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
     )
     return home, out
 
@@ -67,3 +71,27 @@ def test_state_owned_by_another_user_stops_with_the_chown_hint(tmp_path):
     _, out = _run_wrapper(tmp_path, fake_uid=os.getuid() + 4242)
     assert out.returncode == 1
     assert "sudo chown -R" in out.stderr
+
+
+def _publish(out):
+    args = out.stdout.splitlines()
+    return [args[i + 1] for i, a in enumerate(args) if a == "-p"]
+
+
+def test_web_publishes_its_port_on_localhost(tmp_path):
+    _, out = _run_wrapper(tmp_path, "web")
+    assert _publish(out) == ["127.0.0.1:8480:8480"]
+    assert "OLAB_WEB_BIND=0.0.0.0" in out.stdout.splitlines()
+
+
+def test_web_port_flag(tmp_path):
+    _, out = _run_wrapper(tmp_path, "web", "lab", "--port", "9000")
+    assert _publish(out) == ["127.0.0.1:9000:9000"]
+    _, out = _run_wrapper(tmp_path, "web", "--port=9001")
+    assert _publish(out) == ["127.0.0.1:9001:9001"]
+
+
+def test_other_commands_publish_no_port(tmp_path):
+    _, out = _run_wrapper(tmp_path, "show")
+    assert _publish(out) == []
+    assert "OLAB_WEB_BIND=0.0.0.0" not in out.stdout.splitlines()

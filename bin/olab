@@ -29,9 +29,27 @@ version=${version:-$DEFAULT_VERSION}
 
 mkdir -p "$config_dir" "$state_dir"
 
+# `olab web` serves a page. Inside the container it listens on all interfaces;
+# on the host the port is published on 127.0.0.1 only.
+web_port=
+if [ "${1:-}" = web ]; then
+  web_port=8480
+  prev=
+  for arg in "$@"; do
+    case "$prev:$arg" in
+      --port:*) web_port=$arg ;;
+      *:--port=*) web_port=${arg#--port=} ;;
+    esac
+    prev=$arg
+  done
+fi
+
 # The olab arguments stay in "$@". Docker options are prepended in front of
 # the image name, so paths with spaces survive without word splitting.
 set -- "$IMAGE_REPO:$version" "$@"
+if [ -n "$web_port" ]; then
+  set -- -p "127.0.0.1:$web_port:$web_port" -e OLAB_WEB_BIND=0.0.0.0 "$@"
+fi
 set -- -v "$PWD:/work" -w /work "$@"
 set -- -v "$config_dir:$config_dir:ro" -v "$state_dir:$state_dir" "$@"
 # Run as the caller, so files olab writes belong to them (#44). Rootless Docker

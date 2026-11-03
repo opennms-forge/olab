@@ -29,6 +29,11 @@ def test_allows_documentation_ranges(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_allows_loopback_and_unspecified(tmp_path):
+    r = run(tmp_path, "-p 127.0.0.1:8480:8480\nOLAB_WEB_BIND=0.0.0.0\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_flags_private_address(tmp_path):
     # Built from parts so this file itself passes the guard.
     bad = ".".join(["172", "16", "8", "9"])

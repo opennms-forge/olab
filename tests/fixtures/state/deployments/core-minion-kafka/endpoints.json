@@ -1,0 +1,98 @@
+{
+  "olab": "0.5.0",
+  "deployment": "core-minion-kafka",
+  "provider": "proxmox",
+  "jump_host": "root@pve.example.net",
+  "components": {
+    "core": {
+      "kind": "opennms-core",
+      "version": "36.0.5",
+      "hosts": [
+        {
+          "name": "core-minion-kafka-core",
+          "mgmt": "192.0.2.100",
+          "networks": {
+            "db": "198.18.0.10",
+            "msgbus": "198.18.1.10"
+          }
+        }
+      ],
+      "ports": {
+        "web": 8980
+      }
+    },
+    "database": {
+      "kind": "postgresql",
+      "version": "18",
+      "hosts": [
+        {
+          "name": "core-minion-kafka-database",
+          "mgmt": "192.0.2.101",
+          "networks": {
+            "db": "198.18.0.11"
+          }
+        }
+      ],
+      "ports": {
+        "postgresql": 5432
+      }
+    },
+    "kafka": {
+      "kind": "kafka",
+      "version": "4.4.0",
+      "hosts": [
+        {
+          "name": "core-minion-kafka-kafka",
+          "mgmt": "192.0.2.102",
+          "networks": {
+            "msgbus": "198.18.1.12"
+          }
+        }
+      ],
+      "ports": {
+        "broker": 9092
+      }
+    },
+    "minion": {
+      "kind": "opennms-minion",
+      "version": "36.0.5",
+      "hosts": [
+        {
+          "name": "core-minion-kafka-minion",
+          "mgmt": "192.0.2.103",
+          "networks": {
+            "msgbus": "198.18.1.13",
+            "sim": "198.18.2.13"
+          }
+        }
+      ],
+      "ports": {}
+    },
+    "nl6": {
+      "kind": "nl6",
+      "version": "0.38.1",
+      "hosts": [
+        {
+          "name": "core-minion-kafka-nl6",
+          "mgmt": "192.0.2.104",
+          "networks": {
+            "sim": "198.18.2.14"
+          }
+        }
+      ],
+      "ports": {
+        "api": 8080
+      },
+      "sim_network": "10.42.0.0/16"
+    }
+  },
+  "external": {
+    "loadgen": {
+      "address": "192.0.2.50",
+      "user": "ubuntu",
+      "groups": [
+        "loadgen"
+      ]
+    }
+  }
+}

@@ -125,6 +125,29 @@ The VMs sit behind the hypervisor, so reach them through the `jump_host` from th
 The template is built where `prepare` connects, and clones use local storage.
 olab also keeps the file at `~/.local/share/olab/deployments/core-single/endpoints.json`.
 
+## See the lab in a browser
+
+```sh
+olab web                          # opens on the first deployment
+olab web core-single              # opens on core-single
+olab web --port 9000
+```
+
+`olab web` serves a page that draws a deployment as a wiring diagram.
+The management network is a bar on top and each lab network is a colored bar below.
+Each VM is a card with its kind, version, vCPU, memory and disk, joined to every network it is on with its address there.
+Click a card for its ports and a ready-to-copy `ssh -J` command.
+External hosts are dashed cards.
+A picker switches between deployments.
+
+Open the URL it prints, by default `http://127.0.0.1:8480/`.
+The wrapper publishes the port on `127.0.0.1` only.
+Press Ctrl-C to stop it.
+
+The page draws what olab recorded at `olab up`, from the files in the deployment's state directory.
+It does not ask the hypervisor, so a VM that was stopped or deleted by hand still shows.
+Reload the page after an `up` or `down`.
+
 ## Tear it down
 
 ```sh

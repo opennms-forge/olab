@@ -24,6 +24,9 @@ ALLOWED = [
         "203.0.113.0/24",
         "198.18.0.0/15",
         "10.42.0.0/16",
+        # Loopback and the unspecified address name no lab: `olab web` binds them.
+        "127.0.0.0/8",
+        "0.0.0.0/32",
     )
 ]
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")

@@ -26,7 +26,7 @@ olab = "olab.cli:main"
 include = ["olab*"]
 
 [tool.setuptools.package-data]
-olab = ["schema/*.json"]
+olab = ["schema/*.json", "static/*.html"]
 
 [tool.setuptools.dynamic]
 version = {attr = "olab.__version__"}

@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -30,6 +31,7 @@ from olab.spec import Spec, SpecError, load_spec
 from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
+from olab.web import DEFAULT_PORT, WebServer
 
 DEFAULT_HOME = Path("/opt/olab")
 TFVARS = "olab.auto.tfvars.json"
@@ -449,6 +451,27 @@ def cmd_prepare(args, runner: Runner) -> int:
     return 0
 
 
+def _stop(signum, frame):
+    raise KeyboardInterrupt
+
+
+def cmd_web(args, runner: Runner) -> int:
+    if args.name:
+        _existing_dir(args.name)
+    server = WebServer(args.bind, args.port, state_root())
+    anchor = f"#{args.name}" if args.name else ""
+    print(f"olab web: http://127.0.0.1:{server.server_address[1]}/{anchor}", flush=True)
+    # olab is PID 1 in the container, where SIGTERM has no default action.
+    signal.signal(signal.SIGTERM, _stop)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="olab", description=olab.__doc__)
     p.add_argument("--version", action="version", version=f"olab {olab.__version__}")
@@ -479,6 +502,16 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("name")
     e.add_argument("--format", choices=["json", "yaml"], default="json")
     e.set_defaults(func=cmd_endpoints)
+
+    w = sub.add_parser("web", help="serve a page that draws a deployment")
+    w.add_argument("name", nargs="?")
+    w.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"(default: {DEFAULT_PORT})")
+    w.add_argument(
+        "--bind",
+        default=os.environ.get("OLAB_WEB_BIND") or "127.0.0.1",
+        help="address to listen on (default: $OLAB_WEB_BIND or 127.0.0.1)",
+    )
+    w.set_defaults(func=cmd_web)
     return p
 
 

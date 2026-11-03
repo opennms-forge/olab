@@ -1,0 +1,422 @@
+<!doctype html>
+<!-- Copyright 2026 Ronny Trommer <ronny@no42.org> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>olab web</title>
+<style>
+:root {
+  --ground: #f6f8f9;
+  --surface: #ffffff;
+  --ink: #1e2a36;
+  --muted: #5b6875;
+  --line: #9aa5b1;
+  --mgmt: #8a96a3;
+  --focus: #0072b2;
+  --notice: #fff4d6;
+  --notice-ink: #6b4a00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141b22;
+    --surface: #1d2731;
+    --ink: #e4eaf0;
+    --muted: #9aa7b4;
+    --line: #5e6b78;
+    --mgmt: #77838f;
+    --focus: #56b4e9;
+    --notice: #3a2f12;
+    --notice-ink: #f3d68a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px clamp(16px, 4vw, 40px);
+  background: var(--ground);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 24px;
+  margin-bottom: 20px;
+}
+h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.meta { color: var(--muted); }
+.meta b { color: var(--ink); font-weight: 600; }
+.picker { margin-left: auto; }
+select {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.notice {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--notice);
+  color: var(--notice-ink);
+}
+.notice:empty { display: none; }
+main { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.diagram { flex: 1 1 560px; min-width: 0; overflow-x: auto; }
+.diagram svg { display: block; }
+aside {
+  flex: 0 1 300px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+aside h2 { margin: 0 0 2px; font-size: 18px; }
+aside .sub { color: var(--muted); margin-bottom: 12px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ssh { display: flex; gap: 8px; align-items: center; }
+.ssh code {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.empty { color: var(--muted); max-width: 60ch; }
+.empty code { color: var(--ink); }
+
+/* Diagram */
+.rail { stroke-width: 7; stroke-linecap: round; }
+.rail-label { font-size: 13px; font-weight: 600; }
+.rail-label .cidr { font-weight: 400; fill: var(--muted); }
+.drop { stroke: var(--line); stroke-width: 1.5; }
+.tap { stroke: var(--ground); stroke-width: 2.5; }
+.addr { font-size: 12px; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.rail-label, .addr { paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
+.card rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+.card.external rect { stroke-dasharray: 5 4; }
+.card { cursor: pointer; outline: none; }
+.net { cursor: pointer; outline: none; }
+.net .hit { stroke: transparent; stroke-width: 22; }
+.net:focus-visible .rail { stroke-width: 11; }
+.net.selected .rail { stroke-width: 11; }
+.dim { opacity: 0.2; }
+.tap.faded { fill: color-mix(in srgb, var(--c) 20%, var(--ground)); stroke: var(--ground); }
+.card:focus-visible rect { stroke: var(--focus); stroke-width: 2.5; }
+.card.selected rect { stroke: var(--ink); stroke-width: 2.5; }
+.card .name { font-size: 14px; font-weight: 700; fill: var(--ink); }
+.card .kind { font-size: 12px; fill: var(--muted); }
+.card .size { font-size: 12px; fill: var(--ink); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">olab</h1>
+  <span class="meta" id="meta"></span>
+  <label class="picker">Deployment <select id="picker"></select></label>
+</header>
+<p class="notice" id="notice"></p>
+<main>
+  <div class="diagram" id="diagram"></div>
+  <aside id="details" hidden></aside>
+</main>
+<script>
+"use strict";
+const SVG = "http://www.w3.org/2000/svg";
+// Okabe-Ito: distinguishable with the common colour-vision deficiencies.
+const COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#F0E442"];
+const CARD_W = 172, CARD_H = 96, GAP = 28, PAD = 24;
+const MGMT_Y = 44, CARD_Y = 92, RAIL_GAP = 60, TAP_R = 9;
+const $ = id => document.getElementById(id);
+let model = null;
+// null, {kind: "vm", name} or {kind: "net", name}; "mgmt" names the mgmt rail.
+let focus = null;
+
+function el(name, attrs = {}, text) {
+  const e = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function html(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+const dash = v => (v === null || v === undefined ? "–" : String(v));
+
+// Show the host part when the rail already prints the network, e.g. ".10" on a /24.
+function shortAddr(addr, cidr) {
+  if (!addr || !cidr) return addr || "–";
+  const [net, len] = cidr.split("/");
+  const octets = Number(len) / 8;
+  if (!Number.isInteger(octets) || octets < 1 || octets > 3) return addr;
+  const a = addr.split("."), n = net.split(".");
+  for (let i = 0; i < octets; i++) if (a[i] !== n[i]) return addr;
+  return "." + a.slice(octets).join(".");
+}
+
+function sizeLines(vm) {
+  if (vm.vcpu === null && vm.memory_gib === null && vm.disk_gb === null) return ["size unknown"];
+  return [`${dash(vm.vcpu)} vCPU, ${dash(vm.memory_gib)} GiB RAM`, `${dash(vm.disk_gb)} GB disk`];
+}
+
+function activate(node, fn) {
+  node.addEventListener("click", e => { e.stopPropagation(); fn(); });
+  node.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
+  });
+}
+
+// Select `next`, or clear when it is already selected. Keeps keyboard focus on the same element.
+function toggle(next) {
+  const same = next && focus && next.kind === focus.kind && next.name === focus.name;
+  focus = same ? null : next;
+  const label = document.activeElement && document.activeElement.getAttribute
+    ? document.activeElement.getAttribute("aria-label") : null;
+  draw();
+  if (focus && focus.kind === "vm") {
+    showDetails([...model.vms, ...model.external].find(h => h.name === focus.name));
+  } else {
+    $("details").hidden = true;
+  }
+  if (label) {
+    const again = [...$("diagram").querySelectorAll("[aria-label]")]
+      .find(e => e.getAttribute("aria-label") === label);
+    if (again) again.focus();
+  }
+}
+
+function draw() {
+  const box = $("diagram");
+  box.replaceChildren();
+  const hosts = [
+    ...model.vms.map(v => ({ ...v, external: false })),
+    ...model.external.map(e => ({ ...e, mgmt: e.address, networks: {}, external: true })),
+  ];
+  const nets = model.networks;
+  const color = new Map(nets.map((n, i) => [n.name, COLORS[i % COLORS.length]]));
+  const railY = new Map(nets.map((n, i) => [n.name, CARD_Y + CARD_H + 48 + i * RAIL_GAP]));
+  const width = Math.max(PAD * 2 + hosts.length * (CARD_W + GAP) - GAP, 640);
+  const height = (nets.length ? railY.get(nets[nets.length - 1].name) : CARD_Y + CARD_H) + 40;
+  const svg = el("svg", {
+    width, height, viewBox: `0 0 ${width} ${height}`, role: "group",
+    "aria-label": `Wiring of ${model.deployment}`,
+  });
+
+  // What the current focus leaves undimmed: a node keeps its networks, a network its nodes.
+  const onNet = (h, net) => (net === "mgmt" ? Boolean(h.mgmt) : Boolean(h.networks[net]));
+  const focusHost = focus && focus.kind === "vm" ? hosts.find(h => h.name === focus.name) : null;
+  const hostDim = h => Boolean(focus) && focus.kind === "net" && !onNet(h, focus.name);
+  // With a rail selected, a rail stays lit when one of the lit hosts is on it.
+  const netDim = net => {
+    if (focusHost) return !onNet(focusHost, net);
+    if (!focus || focus.kind !== "net" || net === focus.name) return false;
+    return !hosts.some(h => !hostDim(h) && onNet(h, net));
+  };
+
+  // Rails first, so drops and cards sit on top.
+  const mgmtCidr = model.mgmt.cidr;
+  const rail = (net, y, stroke, label, labelY) => {
+    const selected = focus && focus.kind === "net" && focus.name === net;
+    const g = el("g", {
+      class: "net" + (netDim(net) ? " dim" : "") + (selected ? " selected" : ""),
+      tabindex: 0, role: "button", "aria-pressed": String(Boolean(selected)),
+      "aria-label": `Highlight the hosts on ${net}`,
+    });
+    g.append(el("line", { class: "hit", x1: PAD, y1: y, x2: width - PAD, y2: y }));
+    g.append(el("line", { class: "rail", x1: PAD, y1: y, x2: width - PAD, y2: y, stroke }));
+    label.setAttribute("y", labelY);
+    g.append(label);
+    activate(g, () => toggle({ kind: "net", name: net }));
+    svg.append(g);
+  };
+  const ml = el("text", { class: "rail-label", x: PAD, fill: "var(--ink)" }, "mgmt ");
+  if (mgmtCidr) ml.append(el("tspan", { class: "cidr" }, mgmtCidr));
+  rail("mgmt", MGMT_Y, "var(--mgmt)", ml, MGMT_Y - 14);
+  for (const n of nets) {
+    const y = railY.get(n.name);
+    const t = el("text", { class: "rail-label", x: PAD, fill: color.get(n.name) }, n.name + " ");
+    t.append(el("tspan", { class: "cidr" }, n.cidr + (n.vlan !== null && n.vlan !== undefined ? ` · VLAN ${n.vlan}` : "")));
+    rail(n.name, y, color.get(n.name), t, y + 24);
+  }
+
+  hosts.forEach((h, i) => {
+    const x = PAD + i * (CARD_W + GAP);
+    const cx = x + CARD_W / 2;
+    // Dimming goes on each part rather than the whole host, so a dot can stay opaque and
+    // fade its colour instead: otherwise the rail and line behind it show through.
+    const dimmed = hostDim(h);
+    const host = el("g", { class: "host" });
+    const fade = net => dimmed || netDim(net);
+    const tapCls = (cls, net) => cls + (fade(net) ? (cls === "tap" ? " faded" : " dim") : "");
+    const dropCls = "drop" + (dimmed ? " dim" : "");
+    const g = el("g");
+    // Up to mgmt.
+    g.append(el("line", { class: dropCls, x1: cx, y1: MGMT_Y, x2: cx, y2: CARD_Y }));
+    if (h.mgmt) {
+      g.append(el("circle", { class: tapCls("tap", "mgmt"), cx, cy: MGMT_Y, r: TAP_R, fill: "var(--mgmt)", style: "--c: var(--mgmt)" }));
+      const label = h.external ? h.mgmt : shortAddr(h.mgmt, mgmtCidr);
+      g.append(el("text", { class: tapCls("addr", "mgmt"), x: cx + TAP_R + 4, y: MGMT_Y + 22 }, label));
+    }
+    // Down to the lowest network this host is on; taps only where it is attached.
+    const joined = nets.filter(n => h.networks[n.name]);
+    if (joined.length) {
+      const bottom = Math.max(...joined.map(n => railY.get(n.name)));
+      g.append(el("line", { class: dropCls, x1: cx, y1: CARD_Y + CARD_H, x2: cx, y2: bottom }));
+      for (const n of joined) {
+        const y = railY.get(n.name);
+        g.append(el("circle", { class: tapCls("tap", n.name), cx, cy: y, r: TAP_R, fill: color.get(n.name), style: `--c: ${color.get(n.name)}` }));
+        g.append(el("text", { class: tapCls("addr", n.name), x: cx + TAP_R + 4, y: y - 11 }, shortAddr(h.networks[n.name], n.cidr)));
+      }
+    }
+    host.append(g);
+
+    const selected = focusHost === h;
+    const card = el("g", {
+      class: "card" + (h.external ? " external" : "") + (selected ? " selected" : "") + (dimmed ? " dim" : ""),
+      tabindex: 0, role: "button", "aria-pressed": String(selected),
+      "aria-label": `Show details of ${h.name}`,
+    });
+    card.append(el("rect", { x, y: CARD_Y, width: CARD_W, height: CARD_H, rx: 8 }));
+    card.append(el("text", { class: "name", x: x + 12, y: CARD_Y + 24 }, h.name));
+    if (h.external) {
+      card.append(el("text", { class: "kind", x: x + 12, y: CARD_Y + 42 }, "external host"));
+      card.append(el("text", { class: "size", x: x + 12, y: CARD_Y + 66 }, `user ${dash(h.user)}`));
+    } else {
+      const kind = h.kind ? `${h.kind} ${dash(h.version)}` : "kind unknown";
+      card.append(el("text", { class: "kind", x: x + 12, y: CARD_Y + 42 }, kind));
+      sizeLines(h).forEach((line, j) =>
+        card.append(el("text", { class: "size", x: x + 12, y: CARD_Y + 66 + j * 17 }, line)));
+    }
+    activate(card, () => toggle({ kind: "vm", name: h.name }));
+    host.append(card);
+    svg.append(host);
+  });
+  // A click on empty space clears the highlight.
+  svg.addEventListener("click", () => toggle(null));
+  box.append(svg);
+}
+
+function showDetails(h) {
+  const aside = $("details");
+  aside.replaceChildren();
+  aside.hidden = false;
+  aside.append(html("h2", h.name));
+  aside.append(html("div", h.external ? "External host, not managed by olab" :
+    (h.kind ? `${h.kind} ${dash(h.version)}` : "kind unknown"), "sub"));
+  const dl = html("dl");
+  const row = (k, v) => { dl.append(html("dt", k), html("dd", dash(v))); };
+  if (h.external) {
+    row("Address", h.address);
+    row("User", h.user);
+  } else {
+    row("Hostname", h.hostname);
+    row("vCPU", h.vcpu);
+    row("Memory", h.memory_gib === null ? null : `${h.memory_gib} GiB`);
+    row("Disk", h.disk_gb === null ? null : `${h.disk_gb} GB`);
+    row("mgmt", h.mgmt);
+    for (const n of model.networks) if (h.networks[n.name]) row(n.name, h.networks[n.name]);
+    for (const [name, port] of Object.entries(h.ports || {})) row(`Port ${name}`, port);
+    if (h.sim_network) row("Sim network", h.sim_network);
+  }
+  aside.append(dl);
+  if (h.ssh) {
+    const wrap = html("div", undefined, "ssh");
+    const code = html("code", h.ssh);
+    const btn = html("button", "Copy");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(h.ssh);
+        btn.textContent = "Copied";
+      } catch {
+        getSelection().selectAllChildren(code);
+        btn.textContent = "Press Ctrl+C";
+      }
+      setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+    });
+    wrap.append(code, btn);
+    aside.append(wrap);
+  }
+}
+
+function showEmpty(message) {
+  model = null;
+  $("details").hidden = true;
+  $("meta").textContent = "";
+  const p = html("p", undefined, "empty");
+  p.append(...message);
+  $("diagram").replaceChildren(p);
+}
+
+async function load() {
+  const res = await fetch("/api/deployments");
+  const list = await res.json();
+  const picker = $("picker");
+  picker.replaceChildren(...list.map(d => {
+    const o = html("option", d.readable ? d.name : `${d.name} (unreadable)`);
+    o.value = d.name;
+    return o;
+  }));
+  if (!list.length) {
+    $("title").textContent = "olab";
+    $("notice").textContent = "";
+    picker.parentElement.hidden = true;
+    const c = html("code", "olab up -f <spec>");
+    showEmpty(["There are no deployments yet. Run ", c, ", then reload this page."]);
+    return;
+  }
+  picker.parentElement.hidden = false;
+  let name = decodeURIComponent(location.hash.slice(1));
+  if (!list.some(d => d.name === name)) name = list[0].name;
+  picker.value = name;
+  $("title").textContent = name;
+  focus = null;
+  const r = await fetch(`/api/deployments/${encodeURIComponent(name)}`);
+  if (!r.ok) {
+    $("notice").textContent = "";
+    const c = html("code", `olab down ${name}`);
+    showEmpty([`${name} has no readable allocation.json, so there is nothing to draw. Run `, c, " to remove it."]);
+    return;
+  }
+  model = await r.json();
+  const meta = $("meta");
+  meta.replaceChildren("on ", html("b", model.provider), ", jump host ", html("b", dash(model.jump_host)));
+  $("notice").textContent = model.missing.length
+    ? `Some values are missing because ${model.missing.join(" and ")} could not be read. The last olab up may have failed.`
+    : "";
+  $("details").hidden = true;
+  draw();
+}
+
+document.addEventListener("keydown", e => { if (e.key === "Escape" && focus) toggle(null); });
+$("picker").addEventListener("change", e => { location.hash = encodeURIComponent(e.target.value); });
+window.addEventListener("hashchange", load);
+load().catch(err => showEmpty([`Cannot reach the olab web server: ${err.message}`]));
+</script>
+</body>
+</html>

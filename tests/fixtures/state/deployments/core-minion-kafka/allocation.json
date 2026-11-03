@@ -1,0 +1,77 @@
+{
+  "provider": "proxmox",
+  "deployment": "core-minion-kafka",
+  "networks": {
+    "db": {
+      "cidr": "198.18.0.0/24",
+      "vlan": 3000
+    },
+    "msgbus": {
+      "cidr": "198.18.1.0/24",
+      "vlan": 3001
+    },
+    "sim": {
+      "cidr": "198.18.2.0/24",
+      "vlan": 3002
+    }
+  },
+  "nodes": [
+    {
+      "key": "core",
+      "hostname": "core-minion-kafka-core",
+      "component": "core",
+      "index": 0,
+      "mgmt": "192.0.2.100",
+      "internal": {
+        "db": "198.18.0.10",
+        "msgbus": "198.18.1.10"
+      },
+      "vm_id": 7000
+    },
+    {
+      "key": "database",
+      "hostname": "core-minion-kafka-database",
+      "component": "database",
+      "index": 0,
+      "mgmt": "192.0.2.101",
+      "internal": {
+        "db": "198.18.0.11"
+      },
+      "vm_id": 7001
+    },
+    {
+      "key": "kafka",
+      "hostname": "core-minion-kafka-kafka",
+      "component": "kafka",
+      "index": 0,
+      "mgmt": "192.0.2.102",
+      "internal": {
+        "msgbus": "198.18.1.12"
+      },
+      "vm_id": 7002
+    },
+    {
+      "key": "minion",
+      "hostname": "core-minion-kafka-minion",
+      "component": "minion",
+      "index": 0,
+      "mgmt": "192.0.2.103",
+      "internal": {
+        "msgbus": "198.18.1.13",
+        "sim": "198.18.2.13"
+      },
+      "vm_id": 7003
+    },
+    {
+      "key": "nl6",
+      "hostname": "core-minion-kafka-nl6",
+      "component": "nl6",
+      "index": 0,
+      "mgmt": "192.0.2.104",
+      "internal": {
+        "sim": "198.18.2.14"
+      },
+      "vm_id": 7004
+    }
+  ]
+}
