@@ -62,15 +62,52 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 | `mimir` | `mimir` | `indigo423.opennms.stub_mimir` | `mimir_version` | 50 GiB | `http` 8080 |
 | `victoriametrics` | `victoriametrics` | `indigo423.opennms.stub_victoriametrics` | `victoriametrics_version` | 50 GiB | `http` 8428 |
 | `nl6` | `net_sim` | `labmonkeys.nl6.nl6` | `nl6_version` | 20 GiB | `api` 8080 |
+| `monitoring` | `monitoring` | `olab_monitoring` | `olab_monitoring_version`, a free label, use `"1"` | 30 GiB | `https` 443, see `urls` below |
 
 `kafka`, `elasticsearch`, `mimir` and `victoriametrics` run as one VM; a `count` above 1 is an error.
+`monitoring` runs as one VM and a spec has at most one.
 `opennms-minion` may have a `count`; all its VMs share one location.
+
+### Monitoring fields
+
+Two more fields exist on a `monitoring` component.
+
+| Field | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `outside` | yes, on `monitoring` only | mapping | How the monitor reaches the outside network. |
+| `profiling` | no | boolean | Default `true`. Installs Pyroscope agents on Core and Minion. |
+
+`outside` has these keys:
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `address` | yes | `dhcp`, or a CIDR such as `192.0.2.50/24`. |
+| `gateway` | with a CIDR | Default gateway. It must lie in the address's subnet. |
+| `dns` | with a CIDR | DNS servers for a fixed address. |
+
+```yaml
+monitor:
+  kind: monitoring
+  version: "1"
+  size: c2-m4
+  networks: [db, msgbus]
+  outside: {address: 198.19.0.50/24, gateway: 198.19.0.1, dns: [198.19.0.1]}
+```
+
+`gateway` and `dns` are ignored with `dhcp`.
+`olab up` refuses a fixed address whose subnet overlaps the mgmt network or the internal block, naming `components.<monitor>.outside.address`.
+The monitor joins only the networks it lists.
+List the ones it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.
+
+The monitor needs a provider `outside` network, see the config example.
+`olab up` refuses the spec when the provider has none.
+The outside network must give the monitor internet access, for apt, the guest agent, image pulls and the Grafana plugin.
 
 ### Wiring
 
 olab wires components over the networks they share.
 A component finds its peer as the one component of the right kind on a network both join, and uses the peer's address on that network.
-`mgmt` is never used.
+`mgmt` is never used, with one exception for the monitor below.
 `olab validate` reports a missing, ambiguous or unreachable peer with the component's location in the spec.
 
 olab sets these role variables, unless `vars` sets them:
@@ -94,7 +131,17 @@ olab sets these role variables, unless `vars` sets them:
 - `mimir` gets `mimir_instance_addr`, its address on the network it shares with the core.
   Several cores must reach one `mimir` over the same network; otherwise it is an error.
 - `postgresql` gets `postgres_listen_addresses: "*"` and `postgres_hba_permissions_v4` set to the CIDR of the network it shares with the core.
+- `monitoring` joins `db` and `msgbus` like any client.
+  It finds the one `postgresql` and the one `kafka` it shares a network with, when the lab has them.
+  A lab with a `kafka` or `postgresql` the monitor shares no network with is an error.
+  Its database network must be the one Core uses.
 - `nl6` gets `nl6_net_interface`, its NIC on the network a routing component shares with it.
+
+The monitor is the one exception to "mgmt is never used".
+Prometheus scrapes the lab VMs and the agents push profiles to Pyroscope over `mgmt`.
+With a monitoring VM, Core and Minion get `opennms_core_jmx_exporter_port` and `opennms_minion_jmx_exporter_port` set to 9299, independent of `profiling`.
+Prometheus scrapes them over `mgmt` as the `jmx` job, labelled `app=core` or `app=minion`.
+Spec `vars` still win.
 
 Database passwords are generated once per deployment and passed to every play.
 
@@ -131,6 +178,10 @@ On Proxmox an internal network is a VLAN on the configured internal bridge.
 On KVM it is an isolated libvirt network.
 On VMware vSphere it is a port group on the configured distributed switch, tagged with a VLAN from `internal.vlan_range`.
 
+The NIC order is `mgmt`, then the internal networks in the order listed, then `outside` last on a monitor.
+The monitor's default route goes out the `outside` NIC and its `mgmt` NIC has no gateway.
+Its DNS servers come from DHCP or from the spec's `dns`.
+
 Guests name NIC *n* (0 is `mgmt`) `ens{18+n}` on Proxmox, `enp{n+1}s0` on KVM and `ens{160+32n}` on vSphere (`ens160`, `ens192`, `ens224`).
 
 ### Routes
@@ -161,6 +212,18 @@ The key of each entry is the inventory host name.
 | `user` | yes | string | SSH user. |
 | `groups` | no | list of strings | Inventory groups the host joins. Default none. |
 | `vars` | no | mapping | Host variables. Default none. |
+
+In a monitoring lab, olab connects to the monitor directly on its outside address and to every other lab VM through it.
+The endpoints file then has `jump_host: olab@<outside>`, an `outside` key on the monitor host and `urls` and `logins` maps on the monitor component.
+`urls` always has `grafana`, `prometheus` and `pyroscope`, and `opennms`, `nl6`, `kafka` and `pgadmin` when the lab has them.
+`logins` gives the Grafana user `admin` and, when the lab has PostgreSQL, the pgAdmin user `admin@olab.lab`.
+Their passwords `grafana_admin_password` and `pgadmin_admin_password` are in `secrets.json`.
+Prometheus, Pyroscope and Kafbat have no login.
+Prometheus has its remote-write receiver on, and Kafbat is read-write.
+OpenNMS uses `admin`/`admin`.
+The outside network must be one you trust.
+Only tcp 22, 80 and 443 reach the monitor from the outside network, plus established traffic, ICMP and DHCP.
+Every web tool is behind Traefik with a self-signed certificate.
 
 olab reaches an external host through the same jump host and SSH key as its own VMs.
 

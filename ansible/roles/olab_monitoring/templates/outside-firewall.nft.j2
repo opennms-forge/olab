@@ -1,0 +1,21 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+# Only SSH and Traefik answer on the outside NIC. Every back end also listens there,
+# so drop the rest before Docker's DNAT (priority dstnat, -100) sees it.
+# This replaces only its own table and leaves Docker's tables alone.
+table inet olab_outside
+delete table inet olab_outside
+
+table inet olab_outside {
+  chain prerouting {
+    type filter hook prerouting priority -150; policy accept;
+    iifname != "{{ olab_monitoring_outside_nic }}" accept
+    ct state established,related accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp sport 67 udp dport 68 accept
+    udp sport 547 udp dport 546 accept
+    tcp dport { 22, 80, 443 } accept
+    drop
+  }
+}

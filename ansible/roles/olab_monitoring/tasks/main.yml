@@ -1,0 +1,25 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Prepare the host
+  ansible.builtin.import_tasks: host.yml
+
+- name: Deploy Prometheus
+  ansible.builtin.import_tasks: prometheus.yml
+
+- name: Deploy Pyroscope
+  ansible.builtin.import_tasks: pyroscope.yml
+
+- name: Deploy Grafana
+  ansible.builtin.import_tasks: grafana.yml
+
+- name: Deploy pgAdmin
+  ansible.builtin.import_tasks: pgadmin.yml
+  when: olab_monitoring_postgres is not none
+
+- name: Deploy Kafbat
+  ansible.builtin.import_tasks: kafbat.yml
+  when: olab_monitoring_kafka is not none
+
+- name: Deploy Traefik
+  ansible.builtin.import_tasks: traefik.yml

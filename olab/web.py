@@ -105,7 +105,10 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
             "name": name,
             "address": e.get("address"),
             "user": e.get("user"),
-            "ssh": _ssh(jump_host, e.get("user") or "olab", e.get("address") or ""),
+            # A lab with a monitoring VM records the config jump host for external hosts.
+            "ssh": _ssh(
+                e.get("jump_host") or jump_host, e.get("user") or "olab", e.get("address") or ""
+            ),
         }
         for name, e in (endpoints.get("external") or {}).items()
     ]

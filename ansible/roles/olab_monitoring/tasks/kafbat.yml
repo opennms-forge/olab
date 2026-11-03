@@ -1,0 +1,28 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Deploy the Kafbat unit
+  ansible.builtin.template:
+    src: kafbat.service.j2
+    dest: /etc/systemd/system/kafbat.service
+    mode: "0644"
+  notify: Restart kafbat
+
+- name: Apply pending Kafbat changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Kafbat
+  ansible.builtin.systemd_service:
+    name: kafbat.service
+    state: started
+    enabled: true
+
+# Kafbat answers only under its context path.
+- name: Wait for Kafbat to answer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/kafka/actuator/health
+  register: olab_monitoring_kafbat_ready
+  until: olab_monitoring_kafbat_ready.status | default(0) == 200
+  retries: 24
+  delay: 5
+  changed_when: false

@@ -1,0 +1,27 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=Grafana
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker stop grafana
+ExecStartPre=-/usr/bin/docker rm grafana
+# Host network: the datasources reach Prometheus and Pyroscope on localhost.
+# The env file holds the admin password, so it stays out of this world-readable unit.
+ExecStart=/usr/bin/docker run --rm --name grafana \
+  --add-host host.docker.internal:host-gateway \
+  --network host \
+  --env-file {{ olab_monitoring_config_dir }}/grafana/grafana.env \
+  -v grafana-data:/var/lib/grafana \
+  -v {{ olab_monitoring_config_dir }}/grafana/provisioning:/etc/grafana/provisioning:ro \
+  -v {{ olab_monitoring_config_dir }}/grafana/dashboards:/etc/grafana/dashboards:ro \
+  {{ olab_monitoring_grafana_image }}
+ExecStop=/usr/bin/docker stop grafana
+
+[Install]
+WantedBy=multi-user.target

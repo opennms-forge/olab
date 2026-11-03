@@ -4,8 +4,11 @@ import dataclasses
 import json
 from pathlib import Path
 
+import pytest
+import yaml
+
 from olab.allocate import allocate
-from olab.config import load_config
+from olab.config import OutsideNet, load_config
 from olab.image import BASE_IMAGE
 from olab.spec import load_spec
 from olab.tofu import render_vars
@@ -219,3 +222,92 @@ def test_vmware_tofu_fixtures_match_render(tmp_path):
     distributed = json.loads((root / "core-minion-kafka.tfvars.json").read_text())
     spec_file = Path(__file__).parent / "fixtures" / "core-minion-kafka.yml"
     assert distributed == _render(tmp_path / "b", "vmware", spec_file=spec_file)
+
+
+MON_FIXTURE = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
+OUTSIDE = {
+    "proxmox": OutsideNet(bridge="vmbr2", vlan=20),
+    "kvm": OutsideNet(bridge="br1"),
+    "vmware": OutsideNet(portgroup="PG-LAB-OUT"),
+}
+OUTSIDE_NIC = {"proxmox": "ens21", "kvm": "enp4s0", "vmware": "ens256"}
+PROVIDERS = pytest.mark.parametrize("provider", ["proxmox", "kvm", "vmware"])
+
+
+def _mon_cfg(provider):
+    cfg = load_config(EXAMPLE).provider(provider)
+    return dataclasses.replace(cfg, outside=OUTSIDE[provider])
+
+
+def _mon_render(tmp_path, provider, spec_file=MON_FIXTURE):
+    return _render(tmp_path, cfg=_mon_cfg(provider), spec_file=spec_file)
+
+
+def _fixed_spec(tmp_path):
+    data = yaml.safe_load(MON_FIXTURE.read_text())
+    data["components"]["monitor"]["outside"] = {
+        "address": "203.0.113.50/24",
+        "gateway": "203.0.113.1",
+        "dns": ["203.0.113.1"],
+    }
+    path = tmp_path / "monitor-fixed.yml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+@PROVIDERS
+def test_monitoring_outside_nic_last(tmp_path, provider):
+    v = _mon_render(tmp_path, provider)
+    nic = v["nodes"]["monitor"]["nics"][-1]
+    assert len(v["nodes"]["monitor"]["nics"]) == 4
+    assert nic["network"] == "outside"
+    assert nic["name"] == OUTSIDE_NIC[provider]
+    assert nic["dhcp"] is True
+    assert nic["address"] is None and nic["prefix"] is None and nic["gateway"] is None
+    out = OUTSIDE[provider]
+    assert (nic["bridge"], nic["vlan"], nic["libvirt_network"]) == (
+        out.bridge,
+        out.vlan,
+        out.network,
+    )
+    if provider == "vmware":
+        assert nic["portgroup"] == "PG-LAB-OUT"
+        assert v["outside_portgroup"] == "PG-LAB-OUT"
+    assert v["nodes"]["monitor"]["outside_dhcp"] is True
+    assert v["nodes"]["core"]["outside_dhcp"] is False
+    assert all(n["dhcp"] is False for n in v["nodes"]["core"]["nics"])
+
+
+@PROVIDERS
+def test_monitoring_mgmt_has_no_gateway(tmp_path, provider):
+    v = _mon_render(tmp_path, provider)
+    assert v["nodes"]["monitor"]["nics"][0]["gateway"] is None
+    mgmt = load_config(EXAMPLE).provider(provider).mgmt
+    assert v["nodes"]["core"]["nics"][0]["gateway"] == str(mgmt.gateway)
+    assert v["nodes"]["monitor"]["dns"] == [str(d) for d in mgmt.dns]
+
+
+@PROVIDERS
+def test_monitoring_fixed_outside(tmp_path, provider):
+    v = _mon_render(tmp_path, provider, spec_file=_fixed_spec(tmp_path))
+    mon = v["nodes"]["monitor"]
+    nic = mon["nics"][-1]
+    assert nic["dhcp"] is False
+    assert (nic["address"], nic["prefix"], nic["gateway"]) == ("203.0.113.50", 24, "203.0.113.1")
+    assert mon["dns"] == ["203.0.113.1"]
+    assert mon["outside_dhcp"] is False
+
+
+@PROVIDERS
+def test_no_monitoring_keys_without_monitoring(tmp_path, provider):
+    v = _render(tmp_path, cfg=_mon_cfg(provider))
+    assert "outside_portgroup" not in v
+    for node in v["nodes"].values():
+        assert "outside_dhcp" not in node
+        assert all("dhcp" not in nic for nic in node["nics"])
+
+
+@PROVIDERS
+def test_monitoring_tofu_fixture_matches_render(tmp_path, provider):
+    fixture = ROOT / "providers" / provider / "tests" / "monitoring.tfvars.json"
+    assert json.loads(fixture.read_text()) == _mon_render(tmp_path, provider)

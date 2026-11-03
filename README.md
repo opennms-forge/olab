@@ -110,6 +110,55 @@ Changing the components, their `count` or their networks needs `olab down` first
 `catalog/core-minion-kafka.yml` adds Kafka and a Minion: Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
 It comes up connected but empty; create a requisition in the `minion` location to start polling.
 
+`catalog/core-kafka-monitor.yml` adds a monitoring VM to that lab.
+It serves Grafana, Prometheus, Pyroscope and, for what the lab has, OpenNMS, nl6, Kafka and pgAdmin, all behind one HTTPS address.
+It needs an `outside` network in the provider config, see [Monitoring VM](#monitoring-vm).
+
+## Monitoring VM
+
+A spec may hold one component of kind `monitoring`.
+It is a VM with Grafana, Prometheus, Pyroscope and a Traefik reverse proxy.
+pgAdmin, Kafka and OpenNMS and nl6 links appear when the lab has those components.
+The monitor does not join networks on its own.
+List the networks it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.
+A lab with a Kafka or PostgreSQL that the monitor shares no network with fails validation.
+
+The monitor has one extra NIC, last in order, on a network of yours.
+Name it in the provider config:
+
+```yaml
+providers:
+  proxmox:
+    outside: {bridge: vmbr2, vlan: 20}   # KVM: {bridge: br1} or {network: name}; vSphere: {portgroup: PG-LAB-OUT}
+```
+
+`olab up` refuses a monitoring spec when the provider has no `outside`.
+The spec says how the monitor gets its address, with `address: dhcp` or a CIDR plus `gateway` and `dns`.
+`gateway` and `dns` are ignored with `dhcp`.
+`olab up` refuses a fixed address whose subnet overlaps the mgmt network or the internal block.
+The default route goes out that NIC.
+The outside network must give the monitor internet access.
+It needs it for apt, the guest agent, image pulls and the Grafana plugin.
+olab learns a DHCP address after `tofu apply` and looks it up again on every `olab up`.
+
+In a monitoring lab olab reaches the monitor directly on its outside address and every other lab VM through it.
+The `jump_host` in the endpoints is `olab@<outside address>`.
+External hosts keep the jump host from the config.
+Adding or removing a monitoring component on a running lab needs `olab down` first.
+
+The endpoints file gives the monitor host an `outside` address and the monitor component a `urls` map and a `logins` map.
+`olab up` prints the monitor's outside address and one URL per line.
+Log in to Grafana as `admin` and to pgAdmin as `admin@olab.lab`.
+Read their passwords from `grafana_admin_password` and `pgadmin_admin_password` in the deployment's `secrets.json`.
+Prometheus, Pyroscope and Kafbat have no login.
+Prometheus accepts remote writes, and Kafbat can change topics and messages.
+OpenNMS uses `admin`/`admin`.
+Use an outside network you trust.
+Only tcp 22, 80 and 443 reach the monitor from the outside network, plus established traffic, ICMP and DHCP.
+Every web tool sits behind Traefik on HTTPS with a self-signed certificate.
+Prometheus scrapes the JMX exporter on Core and Minion at port 9299, whenever the lab has a monitoring VM.
+The `jmx` job labels targets `app=core` or `app=minion`, as the Grafana dashboards expect.
+
 ## Read the endpoints
 
 ```sh

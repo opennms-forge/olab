@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from ipaddress import IPv4Address
 from pathlib import Path
 
 import yaml
@@ -23,11 +24,12 @@ from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.config import Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.image import BASE_IMAGE
-from olab.inventory import build_inventory
+from olab.inventory import build_inventory, lab_jump_host
+from olab.outside import OutsideAddressError, outside_address
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
-from olab.secrets import SecretsError, ensure_secrets
-from olab.spec import Spec, SpecError, load_spec
+from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
+from olab.spec import Spec, SpecError, load_spec, monitoring_component
 from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
@@ -125,30 +127,55 @@ def _sync_tofu_root(provider: str, dest: Path) -> None:
         shutil.copyfile(lock, dest / lock.name)
 
 
-def _ssh_argv(pcfg: ProviderConfig, private_key: Path, address: str) -> list[str]:
+def _ssh_argv(jump_host: str | None, private_key: Path, address: str) -> list[str]:
+    """Return the SSH probe for `address`, through `jump_host` or straight when it is None."""
+    if jump_host is None:
+        args = ssh_direct_args(private_key, _known_hosts())
+    else:
+        args = ssh_common_args(jump_host, private_key, _known_hosts())
     return [
         "ssh",
-        *ssh_common_args(pcfg.jump_host, private_key, _known_hosts()),
+        *args,
         "-o", "ConnectTimeout=5",
         f"{ADMIN_USER}@{address}",
         "true",
     ]  # fmt: skip
 
 
-def _forget_host_keys(runner: Runner, alloc: Allocation, env: dict[str, str]) -> None:
-    """Drop stale keys: a mgmt address may now belong to a new VM with a new key."""
+def _forget_host_keys(
+    runner: Runner, alloc: Allocation, env: dict[str, str], outside: IPv4Address | None = None
+) -> None:
+    """Drop stale keys: a mgmt or outside address may now belong to a new VM with a new key."""
     known = _known_hosts()
     if not known.exists():
         return
-    for node in alloc.nodes:
-        runner.run(["ssh-keygen", "-R", str(node.mgmt), "-f", str(known)], env=env, quiet=True)
+    addrs = [str(node.mgmt) for node in alloc.nodes]
+    if outside:
+        addrs.append(str(outside))
+    for addr in addrs:
+        runner.run(["ssh-keygen", "-R", addr, "-f", str(known)], env=env, quiet=True)
 
 
 def _wait_for_ssh(
-    runner: Runner, alloc: Allocation, pcfg: ProviderConfig, key: Path, env: dict[str, str]
+    runner: Runner,
+    spec: Spec,
+    alloc: Allocation,
+    pcfg: ProviderConfig,
+    key: Path,
+    env: dict[str, str],
+    outside: IPv4Address | None = None,
 ) -> None:
+    """Wait for SSH on every node. The monitoring VM goes first: the others sit behind it."""
+    monitor = monitoring_component(spec) if outside else None
+    jump = lab_jump_host(pcfg, outside)
+    probes = []
     for node in alloc.nodes:
-        argv = _ssh_argv(pcfg, key, str(node.mgmt))
+        if monitor is not None and node.component == monitor.name:
+            probes.insert(0, (node, str(outside), None))
+        else:
+            probes.append((node, str(node.mgmt), jump))
+    for node, address, via in probes:
+        argv = _ssh_argv(via, key, address)
         for attempt in range(1, SSH_ATTEMPTS + 1):
             try:
                 runner.run(argv, env=env, quiet=True)
@@ -157,15 +184,22 @@ def _wait_for_ssh(
                 if attempt == SSH_ATTEMPTS:
                     last = f": {e.output.splitlines()[-1]}" if e.output else ""
                     raise SshWaitError(
-                        f"{node.hostname} ({node.mgmt}) did not accept SSH "
+                        f"{node.hostname} ({address}) did not accept SSH "
                         f"after {SSH_ATTEMPTS} attempts{last}"
                     ) from None
                 _sleep(SSH_DELAY)
 
 
-def _write_inventory(spec: Spec, alloc: Allocation, pcfg: ProviderConfig, cfg: Config, d: Path):
+def _write_inventory(
+    spec: Spec,
+    alloc: Allocation,
+    pcfg: ProviderConfig,
+    cfg: Config,
+    d: Path,
+    outside: IPv4Address | None = None,
+):
     # The known_hosts file is shared with the SSH wait, so accepted keys are reused.
-    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, _known_hosts())
+    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, _known_hosts(), outside)
     path = d / "inventory.yml"
     _atomic(path, yaml.safe_dump(inv, sort_keys=False))
     return path
@@ -178,7 +212,11 @@ def _summary(data: dict) -> str:
     for name, comp in data["components"].items():
         ports = ", ".join(f"{k} {v}" for k, v in comp["ports"].items())
         for h in comp["hosts"]:
-            lines.append(f"  {name:<12} {h['name']:<28} {h['mgmt']:<16} {ports}")
+            # The monitoring VM is reached on its outside address, not on mgmt.
+            addr = h.get("outside", h["mgmt"])
+            lines.append(f"  {name:<12} {h['name']:<28} {addr:<16} {ports}")
+        for url in comp.get("urls", {}).values():
+            lines.append(f"    {url}")
     return "\n".join(lines)
 
 
@@ -278,6 +316,12 @@ def cmd_up(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
     tofu_env = _tofu_env(cfg, pcfg)
+    if monitoring_component(spec) and pcfg.outside is None:
+        raise ConfigError(
+            "the spec has a monitoring component but the provider has no outside network",
+            f"providers.{pcfg.name}.outside",
+        )
+    _check_outside_address(spec, pcfg)
     if pcfg.name == "proxmox" and pcfg.template_vm_id is None:
         raise ConfigError(
             "template_vm_id is not set, run `olab prepare` and set it in the config",
@@ -300,15 +344,29 @@ def cmd_up(args, runner: Runner) -> int:
 
     alloc = allocate(spec, pcfg, state_root())
     d = deployment_dir(spec.name)
-    ensure_secrets(d)
+    ensure_secrets(d, KEYS + MONITORING_KEYS if monitoring_component(spec) else KEYS)
     try:
         _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir)
-    except (RunError, SshWaitError) as e:
+    except (RunError, SshWaitError, OutsideAddressError) as e:
         raise PartialError(
             f"{e}; deployment {spec.name} is partially created; "
             f"re-run `olab up` or run `olab down {spec.name}`"
         ) from None
     return 0
+
+
+def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
+    """Refuse a fixed outside subnet that overlaps mgmt or the internal block."""
+    mon = monitoring_component(spec)
+    if mon is None or mon.outside is None or mon.outside.dhcp:
+        return
+    net = mon.outside.interface.network
+    for label, block in (("mgmt", pcfg.mgmt.cidr), ("internal", pcfg.internal_cidr)):
+        if net.overlaps(block):
+            raise ConfigError(
+                f"{mon.outside.interface} overlaps the {label} network {block}",
+                f"components.{mon.name}.outside.address",
+            )
 
 
 def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
@@ -351,14 +409,15 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
     chdir = f"-chdir={tofu_dir}"
     runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
     runner.run(["tofu", chdir, "apply", "-auto-approve", "-input=false"], env=tofu_env)
+    outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
 
-    inventory = _write_inventory(spec, alloc, pcfg, cfg, d)
-    endpoints = build_endpoints(spec, alloc, pcfg)
+    inventory = _write_inventory(spec, alloc, pcfg, cfg, d, outside_ip)
+    endpoints = build_endpoints(spec, alloc, pcfg, outside_ip)
     write_endpoints(endpoints, d)
 
     plain_env = _base_env(cfg)
-    _forget_host_keys(runner, alloc, plain_env)
-    _wait_for_ssh(runner, alloc, pcfg, cfg.ssh_private_key, plain_env)
+    _forget_host_keys(runner, alloc, plain_env, outside_ip)
+    _wait_for_ssh(runner, spec, alloc, pcfg, cfg.ssh_private_key, plain_env, outside_ip)
 
     secrets_arg = f"@{d / SECRETS_FILE}"
     play = ["ansible-playbook", "-i", str(inventory)]
@@ -524,7 +583,7 @@ def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
         print(f"olab: error: {getattr(args, 'file', '')}: {e}", file=sys.stderr)
     except (ConfigError, AllocationError, SecretsError) as e:
         print(f"olab: error: {e}", file=sys.stderr)
-    except (RunError, SshWaitError, PartialError) as e:
+    except (RunError, SshWaitError, OutsideAddressError, PartialError) as e:
         print(f"olab: error: {e}", file=sys.stderr)
         return 1
     return 2

@@ -1,0 +1,25 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=pgAdmin 4
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker stop pgadmin
+ExecStartPre=-/usr/bin/docker rm pgadmin
+# The env file holds the admin password, so it stays out of this world-readable unit.
+ExecStart=/usr/bin/docker run --rm --name pgadmin \
+  --add-host host.docker.internal:host-gateway \
+  -p 5050:80 \
+  --env-file {{ olab_monitoring_config_dir }}/pgadmin/pgadmin.env \
+  -v pgadmin-data:/var/lib/pgadmin \
+  -v {{ olab_monitoring_config_dir }}/pgadmin/servers.json:/pgadmin4/servers.json:ro \
+  {{ olab_monitoring_pgadmin_image }}
+ExecStop=/usr/bin/docker stop pgadmin
+
+[Install]
+WantedBy=multi-user.target

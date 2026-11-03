@@ -1,0 +1,32 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=Grafana Pyroscope
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+# Pyroscope flushes in-memory segments on shutdown, so give it a minute.
+TimeoutStopSec=90
+ExecStartPre=-/usr/bin/docker stop -t 60 pyroscope
+ExecStartPre=-/usr/bin/docker rm pyroscope
+# Arguments after the image replace its CMD, so the bundled config file is passed explicitly.
+# -api.base-url makes the UI resolve its assets under the /pyroscope prefix.
+ExecStart=/usr/bin/docker run --rm --name pyroscope \
+  --add-host host.docker.internal:host-gateway \
+  -p 4040:4040 \
+  -e TZ={{ olab_monitoring_tz }} \
+  -v {{ olab_monitoring_pyroscope_data_dir }}/data:/data \
+  -v {{ olab_monitoring_pyroscope_data_dir }}/data-compactor:/data-compactor \
+  -v {{ olab_monitoring_pyroscope_data_dir }}/data-metastore:/data-metastore \
+  {{ olab_monitoring_pyroscope_image }} \
+  -config.file=/etc/pyroscope/config.yaml \
+  -usage-stats.enabled=false \
+  -api.base-url=/pyroscope
+ExecStop=/usr/bin/docker stop -t 60 pyroscope
+
+[Install]
+WantedBy=multi-user.target

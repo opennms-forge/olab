@@ -1,0 +1,31 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=Prometheus
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker stop prometheus
+ExecStartPre=-/usr/bin/docker rm prometheus
+# Host network: the scrape config and the Grafana datasource reach Prometheus and Pyroscope on localhost.
+ExecStart=/usr/bin/docker run --rm --name prometheus \
+  --add-host host.docker.internal:host-gateway \
+  --network host \
+  -e TZ={{ olab_monitoring_tz }} \
+  -v prometheus-data:/prometheus \
+  -v {{ olab_monitoring_config_dir }}/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+  {{ olab_monitoring_prometheus_image }} \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/prometheus \
+  --web.enable-remote-write-receiver \
+  --storage.tsdb.retention.time={{ olab_monitoring_prometheus_retention_time }} \
+  --web.external-url=/prometheus \
+  --web.route-prefix=/prometheus
+ExecStop=/usr/bin/docker stop prometheus
+
+[Install]
+WantedBy=multi-user.target

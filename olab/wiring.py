@@ -12,6 +12,8 @@ from collections.abc import Callable
 from typing import Any
 
 from olab.allocate import Allocation, Node
+from olab.monitoring import agent_vars, monitoring_vars
+from olab.nics import nic_name
 from olab.spec import Component, Spec, SpecError, _shared
 
 # The pinned stub_kafka role applies this dict verbatim for a single broker, so the
@@ -43,17 +45,6 @@ KAFKA_SERVER_PROPERTIES: dict[str, Any] = {
     "log.retention.check.interval.ms": 300000,
     "log.dirs": "{{ kafka_log_dir }}",
 }
-
-
-def nic_name(provider: str, index: int) -> str:
-    """Guest NIC name for NIC `index` (0 is mgmt, then the component's networks in order)."""
-    if provider == "proxmox":
-        return f"ens{18 + index}"
-    if provider == "vmware":
-        # vmxnet3 adapters sit 32 PCI slots apart: ens160, ens192, ens224, ens256.
-        return f"ens{160 + 32 * index}"
-    # q35 + libvirt put NIC n on pcie root port n+1.
-    return f"enp{index + 1}s0"
 
 
 def _nodes(alloc: Allocation, comp: str) -> list[Node]:
@@ -168,6 +159,7 @@ _VARS: dict[str, Callable[[Spec, Allocation, Component, Node], dict[str, Any]]] 
     "mimir": _mimir_vars,
     "postgresql": _pg_vars,
     "nl6": _nl6_vars,
+    "monitoring": monitoring_vars,
 }
 
 
@@ -188,6 +180,7 @@ def host_vars(spec: Spec, alloc: Allocation) -> dict[str, dict[str, Any]]:
         derive = _VARS.get(comp.kind.name)
         if derive is not None:
             v.update(derive(spec, alloc, comp, node))
+        v.update(agent_vars(spec, alloc, comp))
         _merge_vars(v, comp.vars)
         out[node.hostname] = v
     return out

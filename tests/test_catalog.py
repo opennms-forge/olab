@@ -25,6 +25,15 @@ def test_catalog_specs_validate():
         ("opennms-minion", "36.0.5"),
         ("nl6", "0.38.1"),
     }
+    kinds = {(c.kind.name, c.version) for c in loaded["core-kafka-monitor"].components.values()}
+    assert kinds == {
+        ("postgresql", "18"),
+        ("kafka", "4.4.0"),
+        ("opennms-core", "36.0.5"),
+        ("opennms-minion", "36.0.5"),
+        ("nl6", "0.38.1"),
+        ("monitoring", "1"),
+    }
 
 
 def test_every_catalog_spec_has_an_identical_fixture():

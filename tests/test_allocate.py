@@ -218,3 +218,12 @@ def test_block_holding_mgmt_dns(tmp_path):
 def test_existing_allocation_keeps_block(tmp_path):
     first = allocate(_spec(), _pve(), tmp_path)
     assert allocate(_spec(), _with_block("198.19.0.0/16"), tmp_path) == first
+
+
+def test_adding_monitoring_to_existing_lab_refused(tmp_path):
+    fixtures = Path(__file__).parent / "fixtures"
+    base = load_spec(fixtures / "core-kafka-monitor.yml")
+    plain = replace(base, components={k: v for k, v in base.components.items() if k != "monitor"})
+    allocate(plain, _pve(), tmp_path)
+    with pytest.raises(AllocationError, match="run `olab down"):
+        allocate(base, _pve(), tmp_path)

@@ -12,6 +12,7 @@ from pathlib import Path
 
 FILE = "secrets.json"
 KEYS = ("postgres_password", "opennms_datasource_db_password")
+MONITORING_KEYS = ("grafana_admin_password", "pgadmin_admin_password")
 
 
 class SecretsError(Exception):
@@ -43,11 +44,11 @@ def _password() -> str:
             return value
 
 
-def ensure_secrets(dir: Path) -> dict[str, str]:
+def ensure_secrets(dir: Path, keys: tuple[str, ...] = KEYS) -> dict[str, str]:
     """Return the deployment's secrets, generating any that are missing."""
     path = Path(dir) / FILE
     data = _read(path)
-    missing = [k for k in KEYS if k not in data]
+    missing = [k for k in keys if k not in data]
     if not missing:
         return data
     for k in missing:

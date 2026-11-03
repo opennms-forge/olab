@@ -50,11 +50,20 @@ class MgmtNet:
 
 
 @dataclass(frozen=True)
+class OutsideNet:
+    bridge: str | None = None
+    vlan: int | None = None
+    network: str | None = None
+    portgroup: str | None = None
+
+
+@dataclass(frozen=True)
 class ProviderConfig:
     name: str
     jump_host: str
     mgmt: MgmtNet
     internal_cidr: IPv4Network = DEFAULT_INTERNAL_CIDR
+    outside: OutsideNet | None = None
     # proxmox
     endpoint: str | None = None
     api_token_env: str | None = None
@@ -177,24 +186,8 @@ def _addr(value: str, path: str) -> IPv4Address:
         raise ConfigError(str(e), path) from None
 
 
-def _mgmt(raw: dict, provider: str) -> MgmtNet:
-    base = f"providers.{provider}.mgmt"
-    try:
-        cidr = IPv4Network(raw["cidr"])
-    except ValueError as e:
-        raise ConfigError(str(e), f"{base}.cidr") from None
-    gateway = _addr(raw["gateway"], f"{base}.gateway")
-    dns = [_addr(d, f"{base}.dns[{i}]") for i, d in enumerate(raw["dns"])]
-    first, last = raw["range"].split("-")
-    start = _addr(first, f"{base}.range")
-    end = _addr(last, f"{base}.range")
-    if gateway not in cidr:
-        raise ConfigError(f"gateway {gateway} is outside {cidr}", f"{base}.gateway")
-    if start not in cidr or end not in cidr:
-        raise ConfigError(f"range {raw['range']} is outside {cidr}", f"{base}.range")
-    if start > end:
-        raise ConfigError(f"range start {start} is greater than end {end}", f"{base}.range")
-
+def _nic_keys(raw: dict, provider: str, base: str) -> tuple:
+    """Check the per-provider NIC placement keys. Returns (bridge, network, vlan, portgroup)."""
     bridge, network, vlan = raw.get("bridge"), raw.get("network"), raw.get("vlan")
     portgroup = raw.get("portgroup")
     if provider != "vmware" and portgroup is not None:
@@ -215,6 +208,28 @@ def _mgmt(raw: dict, provider: str) -> MgmtNet:
             raise ConfigError("set exactly one of bridge or network", base)
         if vlan is not None:
             raise ConfigError("vlan is not supported on kvm", base)
+    return bridge, network, vlan, portgroup
+
+
+def _mgmt(raw: dict, provider: str) -> MgmtNet:
+    base = f"providers.{provider}.mgmt"
+    try:
+        cidr = IPv4Network(raw["cidr"])
+    except ValueError as e:
+        raise ConfigError(str(e), f"{base}.cidr") from None
+    gateway = _addr(raw["gateway"], f"{base}.gateway")
+    dns = [_addr(d, f"{base}.dns[{i}]") for i, d in enumerate(raw["dns"])]
+    first, last = raw["range"].split("-")
+    start = _addr(first, f"{base}.range")
+    end = _addr(last, f"{base}.range")
+    if gateway not in cidr:
+        raise ConfigError(f"gateway {gateway} is outside {cidr}", f"{base}.gateway")
+    if start not in cidr or end not in cidr:
+        raise ConfigError(f"range {raw['range']} is outside {cidr}", f"{base}.range")
+    if start > end:
+        raise ConfigError(f"range start {start} is greater than end {end}", f"{base}.range")
+
+    bridge, network, vlan, portgroup = _nic_keys(raw, provider, base)
     return MgmtNet(
         cidr,
         gateway,
@@ -226,6 +241,11 @@ def _mgmt(raw: dict, provider: str) -> MgmtNet:
         network=network,
         portgroup=portgroup,
     )
+
+
+def _outside(raw: dict, provider: str) -> OutsideNet:
+    bridge, network, vlan, portgroup = _nic_keys(raw, provider, f"providers.{provider}.outside")
+    return OutsideNet(bridge=bridge, vlan=vlan, network=network, portgroup=portgroup)
 
 
 def _internal_cidr(raw: dict, base: str) -> IPv4Network:
@@ -248,12 +268,14 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
     mgmt = _mgmt(raw["mgmt"], name)
     internal_cidr = _internal_cidr(raw, base)
+    outside = _outside(raw["outside"], name) if "outside" in raw else None
     if name == "proxmox":
         return ProviderConfig(
             name=name,
             jump_host=raw["jump_host"],
             mgmt=mgmt,
             internal_cidr=internal_cidr,
+            outside=outside,
             endpoint=raw["endpoint"],
             api_token_env=raw["api_token_env"],
             insecure=raw.get("insecure", False),
@@ -271,6 +293,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
             jump_host=raw["jump_host"],
             mgmt=mgmt,
             internal_cidr=internal_cidr,
+            outside=outside,
             server=raw["server"],
             user=raw["user"],
             password_env=raw["password_env"],
@@ -289,6 +312,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
         jump_host=raw["jump_host"],
         mgmt=mgmt,
         internal_cidr=internal_cidr,
+        outside=outside,
         uri=raw["uri"],
         storage_pool=raw["storage_pool"],
     )

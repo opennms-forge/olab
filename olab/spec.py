@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 # olab requires Python >= 3.12, so the Python 3.7 compatibility rule does not apply.
 # nosemgrep: python.lang.compatibility.python37.python37-compatibility-importlib2
 from importlib import resources
-from ipaddress import ip_network
+from ipaddress import IPv4Address, IPv4Interface, ip_interface, ip_network
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,23 @@ class External:
     vars: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Outside:
+    """The monitoring VM's outside NIC: "dhcp" or a fixed address with its gateway."""
+
+    address: str
+    gateway: IPv4Address | None = None
+    dns: list[IPv4Address] = field(default_factory=list)
+
+    @property
+    def dhcp(self) -> bool:
+        return self.address == "dhcp"
+
+    @property
+    def interface(self) -> IPv4Interface | None:
+        return None if self.dhcp else IPv4Interface(self.address)
+
+
 @dataclass
 class Component:
     name: str
@@ -61,6 +78,8 @@ class Component:
     # Resolved peers by role (database, broker, flows, timeseries, core, clients):
     # the peer's instance name and the network this component reaches it on.
     peers: dict[str, tuple[str, str]] = field(default_factory=dict)
+    outside: Outside | None = None
+    profiling: bool = True
 
 
 @dataclass
@@ -71,6 +90,10 @@ class Spec:
     external: dict[str, External]
     post_deploy: list[Path]
     networks: list[str]
+
+
+def monitoring_component(spec: Spec) -> Component | None:
+    return next((c for c in spec.components.values() if c.kind.name == "monitoring"), None)
 
 
 def _fmt_path(parts) -> str:
@@ -154,6 +177,23 @@ def _resolve_peers(components: dict[str, Component]) -> None:
             peer = _one_peer(components, core, kinds, label, False)
             if peer is not None:
                 core.peers[role] = peer
+    for mon in (c for c in components.values() if c.kind.name == "monitoring"):
+        for role, kind, label in (
+            ("database", "postgresql", "postgresql component"),
+            ("broker", "kafka", "kafka"),
+        ):
+            if any(c.kind.name == kind for c in components.values()):
+                peer = _one_peer(components, mon, {kind}, label, True)
+                assert peer is not None
+                mon.peers[role] = peer
+        db = mon.peers.get("database")
+        for core in cores:
+            core_db = core.peers.get("database")
+            if db and core_db and db[1] != core_db[1]:
+                raise SpecError(
+                    f"components.{mon.name}",
+                    f"must reach {db[0]} on {core_db[1]} like the core {core.name}, not on {db[1]}",
+                )
     # Cores first: a minion's broker is checked against every core's.
     for minion in minions:
         peer = _one_peer(components, minion, {"kafka"}, "kafka", True)
@@ -210,6 +250,45 @@ def _resolve_broker_segment(components: dict[str, Component], broker: Component)
     broker.peers["clients"] = (broker.name, common[0])
 
 
+def _parse_outside(base: str, kind: Kind, raw: dict) -> Outside | None:
+    if "outside" not in raw:
+        if kind.name == "monitoring":
+            raise SpecError(f"{base}.outside", "is required")
+        return None
+    if kind.name != "monitoring":
+        raise SpecError(f"{base}.outside", "is only valid on a monitoring component")
+    o = raw["outside"]
+    where = f"{base}.outside"
+    address = o["address"]
+    if address == "dhcp":
+        return Outside("dhcp")
+    try:
+        iface = ip_interface(address)
+    except ValueError as e:
+        raise SpecError(
+            f"{where}.address", f"{e}; use dhcp or an address like 203.0.113.50/24"
+        ) from None
+    if not isinstance(iface, IPv4Interface) or "/" not in address:
+        raise SpecError(f"{where}.address", "must be dhcp or an IPv4 address with a prefix length")
+    if "gateway" not in o:
+        raise SpecError(f"{where}.gateway", "is required with a fixed address")
+    try:
+        gateway = IPv4Address(o["gateway"])
+    except ValueError as e:
+        raise SpecError(f"{where}.gateway", str(e)) from None
+    if gateway not in iface.network:
+        raise SpecError(f"{where}.gateway", f"{gateway} is not in {iface.network}")
+    if not o.get("dns"):
+        raise SpecError(f"{where}.dns", "is required with a fixed address")
+    dns = []
+    for i, d in enumerate(o["dns"]):
+        try:
+            dns.append(IPv4Address(d))
+        except ValueError as e:
+            raise SpecError(f"{where}.dns[{i}]", str(e)) from None
+    return Outside(address, gateway, dns)
+
+
 def load_spec(path: Path) -> Spec:
     path = Path(path)
     try:
@@ -255,6 +334,9 @@ def load_spec(path: Path) -> Spec:
                     ip_network(r.to)
                 except ValueError as e:
                     raise SpecError(f"{base}.routes[{i}].to", str(e)) from None
+        outside = _parse_outside(base, kind, raw)
+        if "profiling" in raw and kind.name != "monitoring":
+            raise SpecError(f"{base}.profiling", "is only valid on a monitoring component")
         components[name] = Component(
             name=name,
             kind=kind,
@@ -264,6 +346,8 @@ def load_spec(path: Path) -> Spec:
             networks=list(nets),
             routes=routes,
             vars=dict(raw.get("vars", {})),
+            outside=outside,
+            profiling=raw.get("profiling", True),
         )
 
     for name, comp in components.items():
@@ -274,6 +358,10 @@ def load_spec(path: Path) -> Spec:
                 raise SpecError(where, f"no component named {r.via!r}")
             if not set(comp.networks) & set(via.networks):
                 raise SpecError(where, f"{name} and {r.via} share no internal network")
+
+    monitors = [n for n, c in components.items() if c.kind.name == "monitoring"]
+    if len(monitors) > 1:
+        raise SpecError(f"components.{monitors[1]}", "only one monitoring component is allowed")
 
     _resolve_peers(components)
 

@@ -33,6 +33,7 @@ def test_every_kind_has_a_play(kind):
 def test_play_order():
     assert [p["hosts"] for p in _plays()] == [
         "olab_nodes",
+        "monitored",
         "database",
         "message_broker",
         "elasticsearch",
@@ -41,6 +42,7 @@ def test_play_order():
         "core",
         "minion",
         "net_sim",
+        "monitoring",
     ]
     assert "olab_base" in _roles(_plays()[0])
 

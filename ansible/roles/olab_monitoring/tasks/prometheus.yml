@@ -1,0 +1,35 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Write the Prometheus config
+  ansible.builtin.copy:
+    content: "{{ olab_monitoring_prometheus | to_nice_yaml(indent=2) }}"
+    dest: "{{ olab_monitoring_config_dir }}/prometheus/prometheus.yml"
+    mode: "0644"
+  notify: Restart prometheus
+
+- name: Deploy the Prometheus unit
+  ansible.builtin.template:
+    src: prometheus.service.j2
+    dest: /etc/systemd/system/prometheus.service
+    mode: "0644"
+  notify: Restart prometheus
+
+- name: Apply pending Prometheus changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Prometheus
+  ansible.builtin.systemd_service:
+    name: prometheus.service
+    state: started
+    enabled: true
+
+# systemd reports a docker run unit started before the container answers, so ask the service.
+- name: Wait for Prometheus to answer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9090/prometheus/-/ready
+  register: olab_monitoring_prometheus_ready
+  until: olab_monitoring_prometheus_ready.status | default(0) == 200
+  retries: 24
+  delay: 5
+  changed_when: false

@@ -15,7 +15,8 @@
 ## Architecture
 
 - `olab/cli.py` drives `up`: load spec and config, `allocate.py` reserves addresses, VM ids and VLANs, `tofu.py` renders inputs for the OpenTofu root in `providers/<provider>/`, then `inventory.py` and `wiring.py` build the Ansible inventory for `ansible/site.yml`, and `endpoints.py` writes the summary.
-- Components come only from the pinned collections in `ansible/requirements.yml`, never from roles copied into this repo.
+- The monitoring VM's roles live in `ansible/roles/`, by decision.
+  Every other component comes from the pinned collections in `ansible/requirements.yml`.
 - Users run olab through `bin/olab`, which runs the container image.
   Code changes reach `bin/olab` only after `make image`.
 
@@ -35,7 +36,7 @@
 
 ## Gotchas
 
-- `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15 and 10.42.0.0/16, and on hostnames from `$OLAB_DENYLIST`.
+- `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15, 10.42.0.0/16 and the link-local 169.254.0.0/16, and on hostnames from `$OLAB_DENYLIST`.
   Use documentation addresses in tests and docs.
 - Collections are pinned by commit SHA with the release tag as a trailing comment.
   The nl6 version in `catalog/core-single.yml` must match the `labmonkeys.nl6` pin, and a test checks it.

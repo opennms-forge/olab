@@ -1,0 +1,25 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=Kafbat UI for Apache Kafka
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker stop kafbat
+ExecStartPre=-/usr/bin/docker rm kafbat
+ExecStart=/usr/bin/docker run --rm --name kafbat \
+  --add-host host.docker.internal:host-gateway \
+  -p 8080:8080 \
+  -e TZ={{ olab_monitoring_tz }} \
+  -e KAFKA_CLUSTERS_0_NAME=olab \
+  -e KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS={{ olab_monitoring_kafka }} \
+  -e SERVER_SERVLET_CONTEXT_PATH=/kafka \
+  {{ olab_monitoring_kafbat_image }}
+ExecStop=/usr/bin/docker stop kafbat
+
+[Install]
+WantedBy=multi-user.target

@@ -278,3 +278,38 @@ def test_internal_cidr_rejected(tmp_path, name, cidr, message):
     err = _error(tmp_path, mutate)
     assert err.path == f"providers.{name}.internal.cidr"
     assert message in err.message
+
+
+def test_outside_optional():
+    for name in ("proxmox", "kvm", "vmware"):
+        assert load_config(EXAMPLE).provider(name).outside is None
+
+
+def test_outside_proxmox(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["outside"] = {"bridge": "vmbr0", "vlan": 20}
+
+    out = _load_modified(tmp_path, mutate).provider("proxmox").outside
+    assert out is not None
+    assert out.bridge == "vmbr0"
+    assert out.vlan == 20
+
+
+@pytest.mark.parametrize("keys", [{"bridge": "br0", "network": "olab-out"}, {}])
+def test_outside_kvm_needs_one_of(tmp_path, keys):
+    def mutate(d):
+        d["providers"]["kvm"]["outside"] = keys
+
+    assert _error(tmp_path, mutate).path == "providers.kvm.outside"
+
+
+def test_outside_vmware_portgroup_only(tmp_path):
+    def mutate(d):
+        d["providers"]["vmware"]["outside"] = {"bridge": "br0"}
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.outside"
+
+    def ok(d):
+        d["providers"]["vmware"]["outside"] = {"portgroup": "PG-LAB-OUT"}
+
+    assert _load_modified(tmp_path, ok).provider("vmware").outside.portgroup == "PG-LAB-OUT"

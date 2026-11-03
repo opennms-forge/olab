@@ -1,0 +1,79 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Install Docker from the Ubuntu archive
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+
+- name: Enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# The monitoring VM faces the outside network, so it gets the benchmark's sshd hardening.
+- name: Harden sshd
+  ansible.builtin.copy:
+    src: sshd-custom.conf
+    # 00- sorts before 50-cloud-init.conf, and sshd keeps the first value it reads.
+    dest: /etc/ssh/sshd_config.d/00-olab.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+- name: Create config directories
+  ansible.builtin.file:
+    path: "{{ olab_monitoring_config_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - ""
+    - prometheus
+    - grafana
+    - grafana/provisioning
+    - grafana/provisioning/datasources
+    - grafana/provisioning/dashboards
+    - grafana/provisioning/plugins
+    - grafana/dashboards
+    - traefik
+    - traefik/dynamic
+    - pgadmin
+
+# The key is written here, so the directory keeps it from ever being world-readable.
+- name: Create the certificate directory
+  ansible.builtin.file:
+    path: "{{ olab_monitoring_config_dir }}/traefik/certs"
+    state: directory
+    mode: "0700"
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Write the outside NIC filter
+  ansible.builtin.template:
+    src: outside-firewall.nft.j2
+    dest: "{{ olab_monitoring_config_dir }}/outside-firewall.nft"
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Restart olab-outside-firewall
+
+- name: Deploy the outside NIC filter unit
+  ansible.builtin.template:
+    src: olab-outside-firewall.service.j2
+    dest: /etc/systemd/system/olab-outside-firewall.service
+    mode: "0644"
+  notify: Restart olab-outside-firewall
+
+- name: Apply pending filter changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the outside NIC filter
+  ansible.builtin.systemd_service:
+    name: olab-outside-firewall.service
+    state: started
+    enabled: true

@@ -1,10 +1,12 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 
 import pytest
+import yaml
 
-from olab.spec import SpecError, load_spec
+from olab.spec import SpecError, load_spec, monitoring_component
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -380,3 +382,160 @@ def test_pg_hba_follows_core_database_peer(tmp_path):
     hv = host_vars(spec, allocate(spec, cfg, tmp_path))
     assert hv["core-minion-kafka-database"]["postgres_hba_permissions_v4"] == "198.18.0.0/24"
     assert hv["core-minion-kafka-core"]["opennms_datasource_db_host"] == "203.0.113.9"
+
+
+MON_FIXTURE = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
+
+
+def _mon_path_of(tmp_path, mutate):
+    data = yaml.safe_load(MON_FIXTURE.read_text())
+    mutate(data)
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(SpecError) as ei:
+        load_spec(path)
+    return ei.value
+
+
+def _mon_load(tmp_path, mutate):
+    data = yaml.safe_load(MON_FIXTURE.read_text())
+    mutate(data)
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    return load_spec(path)
+
+
+def test_monitoring_fixture_loads():
+    mon = load_spec(MON_FIXTURE).components["monitor"]
+    assert mon.kind.name == "monitoring"
+    assert mon.outside.dhcp is True
+    assert mon.profiling is True
+    assert mon.peers["database"] == ("database", "db")
+    assert mon.peers["broker"] == ("kafka", "msgbus")
+
+
+def test_outside_fixed_address(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {
+            "address": "203.0.113.50/24",
+            "gateway": "203.0.113.1",
+            "dns": ["203.0.113.1"],
+        }
+
+    out = _mon_load(tmp_path, m).components["monitor"].outside
+    assert out.dhcp is False
+    assert out.interface == IPv4Interface("203.0.113.50/24")
+    assert out.gateway == IPv4Address("203.0.113.1")
+    assert out.dns == [IPv4Address("203.0.113.1")]
+
+
+def test_outside_fixed_needs_gateway(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {"address": "203.0.113.50/24"}
+
+    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.gateway"
+
+
+def test_outside_fixed_needs_dns(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {
+            "address": "203.0.113.50/24",
+            "gateway": "203.0.113.1",
+        }
+
+    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.dns"
+
+
+def test_outside_dhcp_ignores_gateway_and_dns(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {
+            "address": "dhcp",
+            "gateway": "203.0.113.1",
+            "dns": ["203.0.113.1"],
+        }
+
+    out = _mon_load(tmp_path, m).components["monitor"].outside
+    assert out.dhcp is True and out.gateway is None and out.dns == []
+
+
+def test_outside_gateway_outside_subnet(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {
+            "address": "203.0.113.50/24",
+            "gateway": "198.51.100.1",
+        }
+
+    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.gateway"
+
+
+def test_outside_bad_address(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {"address": "nonsense"}
+
+    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.address"
+
+
+def test_outside_required_for_monitoring(tmp_path):
+    def m(d):
+        del d["components"]["monitor"]["outside"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.monitor.outside"
+    assert "is required" in err.message
+
+
+def test_outside_only_on_monitoring(tmp_path):
+    def m(d):
+        d["components"]["core"]["outside"] = {"address": "dhcp"}
+
+    assert _mon_path_of(tmp_path, m).path == "components.core.outside"
+
+
+def test_profiling_only_on_monitoring(tmp_path):
+    def m(d):
+        d["components"]["core"]["profiling"] = False
+
+    assert _mon_path_of(tmp_path, m).path == "components.core.profiling"
+
+
+def test_two_monitoring_components(tmp_path):
+    def m(d):
+        d["components"]["monitor2"] = dict(d["components"]["monitor"])
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.monitor2"
+    assert "only one monitoring component" in err.message
+
+
+def test_monitoring_needs_shared_kafka(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["networks"] = ["db"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.monitor"
+    assert "kafka" in err.message
+
+
+def test_monitoring_needs_shared_postgresql(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["networks"] = ["msgbus"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.monitor"
+    assert "postgresql" in err.message
+
+
+def test_monitoring_db_network_matches_core(tmp_path):
+    def m(d):
+        d["components"]["database"]["networks"] = ["db", "es"]
+        d["components"]["monitor"]["networks"] = ["es", "msgbus"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.monitor"
+    assert "must reach database on db like the core" in err.message
+
+
+def test_lab_without_monitoring_unchanged():
+    spec = load_spec(FIXTURE)
+    assert all(c.outside is None for c in spec.components.values())
+    assert monitoring_component(spec) is None

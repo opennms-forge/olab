@@ -18,17 +18,19 @@ variable "nodes" {
     nics = list(object({
       name            = string
       network         = string
-      address         = string
-      prefix          = number
+      address         = optional(string)
+      prefix          = optional(number)
+      dhcp            = optional(bool, false)
       gateway         = optional(string)
       bridge          = string
       vlan            = optional(number)
       libvirt_network = optional(string)
     }))
-    routes = list(object({ to = string, via = string }))
-    dns    = list(string)
+    routes       = list(object({ to = string, via = string }))
+    dns          = list(string)
+    outside_dhcp = optional(bool, false)
   }))
-  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order."
+  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order, then a monitoring node's outside NIC."
 }
 
 # Part of the render contract shared by every provider root. The KVM root

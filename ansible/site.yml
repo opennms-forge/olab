@@ -6,6 +6,13 @@
   roles:
     - olab_base
 
+- name: Install node_exporter on every node of a monitored lab
+  hosts: monitored
+  gather_facts: false
+  become: true
+  roles:
+    - olab_node_exporter
+
 - name: Deploy PostgreSQL
   hosts: database
   gather_facts: true
@@ -61,3 +68,10 @@
   become: true
   roles:
     - labmonkeys.nl6.nl6
+
+- name: Deploy the monitoring VM
+  hosts: monitoring
+  gather_facts: true
+  become: true
+  roles:
+    - olab_monitoring

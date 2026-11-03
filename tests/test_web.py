@@ -99,6 +99,17 @@ def test_external_host_uses_its_own_user(dep):
     ]
 
 
+def test_web_external_uses_own_jump_host(dep):
+    def lab_jump(d):
+        d["jump_host"] = "olab@203.0.113.77"
+        d["external"]["loadgen"]["jump_host"] = "root@pve.example.net"
+
+    _edit(dep / "endpoints.json", lab_jump)
+    model = build_model(dep, _proxmox())
+    assert model["external"][0]["ssh"] == "ssh -J root@pve.example.net ubuntu@192.0.2.50"
+    assert _vm(model, "core")["ssh"] == "ssh -J olab@203.0.113.77 olab@192.0.2.100"
+
+
 def test_mgmt_cidr_from_provider_config(dep):
     assert build_model(dep, _proxmox())["mgmt"] == {"cidr": "192.0.2.0/24"}
     assert build_model(dep, None)["mgmt"] == {"cidr": None}

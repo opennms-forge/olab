@@ -1,0 +1,40 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Create the Pyroscope data directories
+  ansible.builtin.file:
+    path: "{{ olab_monitoring_pyroscope_data_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ olab_monitoring_pyroscope_uid }}"
+    group: "{{ olab_monitoring_pyroscope_uid }}"
+    mode: "0750"
+  loop:
+    - data
+    - data-compactor
+    - data-metastore
+
+- name: Deploy the Pyroscope unit
+  ansible.builtin.template:
+    src: pyroscope.service.j2
+    dest: /etc/systemd/system/pyroscope.service
+    mode: "0644"
+  notify: Restart pyroscope
+
+- name: Apply pending Pyroscope changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Pyroscope
+  ansible.builtin.systemd_service:
+    name: pyroscope.service
+    state: started
+    enabled: true
+
+# Pyroscope holds /ready at 503 for about 90 s after it starts.
+- name: Wait for Pyroscope to answer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:4040/ready
+  register: olab_monitoring_pyroscope_ready
+  until: olab_monitoring_pyroscope_ready.status | default(0) == 200
+  retries: 36
+  delay: 5
+  changed_when: false

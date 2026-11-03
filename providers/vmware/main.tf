@@ -37,6 +37,13 @@ data "vsphere_network" "mgmt" {
   datacenter_id = data.vsphere_datacenter.dc.id
 }
 
+# The pre-existing port group a monitoring node's outside NIC sits on.
+data "vsphere_network" "outside" {
+  count         = var.outside_portgroup == null ? 0 : 1
+  name          = var.outside_portgroup
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
 data "vsphere_virtual_machine" "template" {
   name          = var.template
   datacenter_id = data.vsphere_datacenter.dc.id
@@ -59,6 +66,13 @@ locals {
     ])))
   }
 
+  # Network id per NIC network: mgmt, outside and the internal port groups.
+  network_ids = merge(
+    { mgmt = data.vsphere_network.mgmt.id },
+    var.outside_portgroup == null ? {} : { outside = data.vsphere_network.outside[0].id },
+    { for name, g in vsphere_distributed_port_group.internal : name => g.id },
+  )
+
   user_data = {
     for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode({
       hostname         = n.hostname
@@ -79,11 +93,14 @@ locals {
     })])
   }
 
+  # The default route and DNS go on the NIC with a gateway. That is mgmt, except on a
+  # monitoring node, where it is the outside NIC.
+  # Each extra route goes on the NIC whose network holds its next hop.
   nic_routes = {
     for key, n in var.nodes : key => {
       for nic in n.nics : nic.name => concat(
         nic.gateway == null ? [] : [{ to = "default", via = nic.gateway }],
-        [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
+        nic.dhcp ? [] : [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
       )
     }
   }
@@ -94,11 +111,9 @@ locals {
       version = 2
       ethernets = {
         for nic in n.nics : nic.name => merge(
-          {
-            match     = { macaddress = nic.mac }
-            addresses = ["${nic.address}/${nic.prefix}"]
-            dhcp4     = false
-          },
+          { match = { macaddress = nic.mac }, dhcp4 = nic.dhcp },
+          # A DHCP NIC (a monitoring node's outside NIC) takes its address from the network.
+          nic.dhcp ? {} : { addresses = ["${nic.address}/${nic.prefix}"] },
           nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
           length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },
         )
@@ -140,14 +155,15 @@ resource "vsphere_virtual_machine" "vm" {
   firmware  = data.vsphere_virtual_machine.template.firmware
   scsi_type = data.vsphere_virtual_machine.template.scsi_type
 
-  # Readiness is Ansible's job, as on the other providers.
-  wait_for_guest_net_timeout = 0
+  # Readiness is Ansible's job, as on the other providers. A DHCP outside NIC is the
+  # exception: olab reads its address from default_address, so tofu waits for it.
+  wait_for_guest_net_timeout = each.value.outside_dhcp ? 5 : 0
   wait_for_guest_ip_timeout  = 0
 
   dynamic "network_interface" {
     for_each = each.value.nics
     content {
-      network_id     = network_interface.value.network == "mgmt" ? data.vsphere_network.mgmt.id : vsphere_distributed_port_group.internal[network_interface.value.network].id
+      network_id     = local.network_ids[network_interface.value.network]
       adapter_type   = "vmxnet3"
       use_static_mac = true
       mac_address    = network_interface.value.mac

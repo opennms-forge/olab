@@ -1,0 +1,43 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Write the pgAdmin environment
+  ansible.builtin.template:
+    src: pgadmin.env.j2
+    dest: "{{ olab_monitoring_config_dir }}/pgadmin/pgadmin.env"
+    mode: "0600"
+  notify: Restart pgadmin
+
+# pgAdmin reads this file only on its first start, when it creates its database.
+- name: Register the lab's PostgreSQL in pgAdmin
+  ansible.builtin.template:
+    src: servers.json.j2
+    dest: "{{ olab_monitoring_config_dir }}/pgadmin/servers.json"
+    mode: "0644"
+  notify: Restart pgadmin
+
+- name: Deploy the pgAdmin unit
+  ansible.builtin.template:
+    src: pgadmin.service.j2
+    dest: /etc/systemd/system/pgadmin.service
+    mode: "0644"
+  notify: Restart pgadmin
+
+- name: Apply pending pgAdmin changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable pgAdmin
+  ansible.builtin.systemd_service:
+    name: pgadmin.service
+    state: started
+    enabled: true
+
+# pgAdmin answers only under its SCRIPT_NAME.
+- name: Wait for pgAdmin to answer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:5050/pgadmin/misc/ping
+  register: olab_monitoring_pgadmin_ready
+  until: olab_monitoring_pgadmin_ready.status | default(0) == 200
+  retries: 36
+  delay: 5
+  changed_when: false

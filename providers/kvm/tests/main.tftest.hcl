@@ -97,3 +97,47 @@ run "plan_mgmt_libvirt_network" {
     error_message = "with mgmt.network the mgmt interface has no bridge source"
   }
 }
+
+run "plan_monitoring" {
+  command = plan
+
+  variables {
+    # A monitoring lab with a DHCP outside NIC, kept in sync by tests/test_tofu.py.
+    deployment     = jsondecode(file("tests/monitoring.tfvars.json")).deployment
+    nodes          = jsondecode(file("tests/monitoring.tfvars.json")).nodes
+    networks       = jsondecode(file("tests/monitoring.tfvars.json")).networks
+    ssh_public_key = jsondecode(file("tests/monitoring.tfvars.json")).ssh_public_key
+    admin_user     = jsondecode(file("tests/monitoring.tfvars.json")).admin_user
+    libvirt_uri    = jsondecode(file("tests/monitoring.tfvars.json")).libvirt_uri
+    storage_pool   = jsondecode(file("tests/monitoring.tfvars.json")).storage_pool
+    base_volume    = jsondecode(file("tests/monitoring.tfvars.json")).base_volume
+  }
+
+  assert {
+    condition     = length(libvirt_domain.vm["monitor"].devices.interfaces) == 3 + 1
+    error_message = "the monitor domain has mgmt, db, msgbus and outside interfaces"
+  }
+
+  assert {
+    condition     = libvirt_domain.vm["monitor"].devices.interfaces[3].source.bridge.bridge == "br1"
+    error_message = "the outside interface attaches to the outside bridge"
+  }
+
+  assert {
+    condition = (
+      yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp4s0.dhcp4
+      && !can(yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp4s0.addresses)
+    )
+    error_message = "the outside NIC takes its address from DHCP"
+  }
+
+  assert {
+    condition     = !can(yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp1s0.routes)
+    error_message = "the monitor's mgmt NIC has no default route"
+  }
+
+  assert {
+    condition     = yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.enp1s0.routes[0].to == "default"
+    error_message = "other nodes keep the default route on mgmt"
+  }
+}

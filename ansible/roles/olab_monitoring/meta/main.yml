@@ -1,0 +1,13 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+galaxy_info:
+  author: Ronny Trommer
+  description: Prometheus, Pyroscope, Grafana, Traefik, pgAdmin and Kafbat on the olab monitoring VM
+  license: Apache-2.0
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

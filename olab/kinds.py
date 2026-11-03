@@ -94,4 +94,13 @@ KINDS: dict[str, Kind] = {
         routed_cidr_default="10.42.0.0/16",
         default_disk_gb=20,
     ),
+    "monitoring": Kind(
+        name="monitoring",
+        group="monitoring",
+        role="olab_monitoring",
+        version_var="olab_monitoring_version",
+        ports={"https": 443},
+        default_disk_gb=30,
+        max_count=1,
+    ),
 }

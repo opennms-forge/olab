@@ -1,0 +1,1285 @@
+{
+  "title": "OpenNMS Minion Kafka IPC",
+  "uid": "onms-minion-internal",
+  "description": "Is the Kafka IPC path between the OpenNMS core and its Minions saturated? RPC health is measured at the core (the Minion-side mirror needs the JMX exporter on the Minion, which the lab does not install yet); the sink direction is measured at the core consumer; the last row shows Minion JVM health once the exporter reports.",
+  "tags": [
+    "opennms",
+    "minion",
+    "kafka",
+    "entity-detail",
+    "audience:engineer"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 38,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Core internals (Prometheus)",
+      "icon": "dashboard",
+      "url": "/d/42118f3c-3c63-451a-9692-c3dd43b854c0",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    },
+    {
+      "type": "link",
+      "title": "JVM details (Prometheus)",
+      "icon": "dashboard",
+      "url": "/d/37118f3c-3c63-451a-9692-c3dd43b854c0",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "tooltip": "",
+      "asDropdown": false,
+      "tags": []
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 0,
+        "current": {}
+      },
+      {
+        "name": "location",
+        "label": "Minion location",
+        "description": "OpenNMS monitoring location, extracted from the core's RPC metric names (the JMX exporter flattens the location into the metric name). Multi-select to compare locations side by side.",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": "metrics(org_opennms_core_ipc_rpc_.+_requestsent_oneminuterate)",
+        "regex": "/org_opennms_core_ipc_rpc_(.+)_(?:collect|detect|dns|echo|poller|snmp)_requestsent_oneminuterate/",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "hide": 0
+      },
+      {
+        "name": "minion",
+        "label": "Minion",
+        "description": "Minion hosts known to Prometheus (the jmx scrape job, port stripped so the picker shows the hostname). Drives the JVM row and the exporter stat; RPC panels are per location, not per Minion, because the core only sees the location.",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": "label_values(up{job=\"jmx\", app=\"minion\"}, instance)",
+        "regex": "/([^:]+):\\d+/",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "hide": 0
+      },
+      {
+        "name": "filters",
+        "label": "Filters",
+        "description": "Ad-hoc label filters for pivots this dashboard did not anticipate.",
+        "type": "adhoc",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Is the Kafka IPC path to the Minions keeping up?",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "RPC requests failing",
+      "description": "Share of RPC requests from the core to the selected location(s) that failed or timed out, over the last minute (Dropwizard 1-minute rates). Normal is 0%. Anything above 1% means Minions answer too slowly or not at all. That is the first and most reliable symptom of a saturated Kafka RPC path. Above 5%, polling and collection results for that location can no longer be trusted.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_max(sum({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_.+_requestfailed_oneminuterate\"}) / clamp_min(sum({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_.+_requestsent_oneminuterate\"}), 1e-9), 1)",
+          "instant": false,
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 0.01,
+                "color": "yellow"
+              },
+              {
+                "value": 0.05,
+                "color": "red"
+              }
+            ]
+          },
+          "mappings": [],
+          "min": 0,
+          "max": 1,
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Slowest RPC round trip (p99, worst module)",
+      "description": "Worst 99th-percentile RPC round-trip time across all modules (collect, detect, dns, echo, poller, snmp) for the selected location(s), measured at the core: request published to Kafka until the response arrives. Normal is well under a second. A rising p99 with a flat request rate means the path is queueing, with saturation building before failures start. The default RPC time-to-live is 20 s; values approaching it will surface as failures.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_.+_duration_99thpercentile\"})",
+          "instant": false,
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1000,
+                "color": "yellow"
+              },
+              {
+                "value": 5000,
+                "color": "red"
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "RPC request rate",
+      "description": "RPC requests per second the core is sending to the selected location(s), all modules combined (1-minute rate). Context for the two panels to the left: a failure ratio only matters against real traffic. Compare against the benchmark's intended load to see whether the core is even offering the load you think it is.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_.+_requestsent_oneminuterate\"})",
+          "instant": false,
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Minion JMX exporter",
+      "description": "Whether Prometheus can scrape the Minion's JMX exporter on port 9299. The lab already scrapes minion:9299, but the opennms_minion role does not yet install the jmx_prometheus_javaagent (only opennms_core does), so this reads 'not reporting' until that gap is closed. While it is down, the whole 'Minion JVM' row below has no data and RPC health is visible only from the core side.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(up{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"})",
+          "instant": false,
+          "legendFormat": "__auto"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "red"
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "reporting",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "not reporting",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "no target",
+                  "color": "text",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "noValue": "no target"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Kafka RPC request path, measured at the core producer/consumer",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "RPC requests sent by module",
+      "description": "Requests per second the core publishes to the RPC request topic for each module (1-minute rate). This is the offered load on the Kafka RPC path. During a pm-snmp benchmark the snmp and collect modules dominate; the other modules should be near zero. A module flat-lining at a round number usually means a scheduler, not Kafka, is the bottleneck.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_(collect|detect|dns|echo|poller|snmp)_requestsent_oneminuterate\"}, \"module\", \"$2\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_requestsent_oneminuterate\"), \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_requestsent_oneminuterate\")",
+          "legendFormat": "{{location}} · {{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "RPC requests failed by module",
+      "description": "Requests per second that failed or hit the RPC time-to-live, per module (1-minute rate). Normal is a flat zero. Failures concentrated in one module point at that workload's payload or timeout; failures across all modules at once point at the shared Kafka path: producer buffer exhaustion, broker pressure, or a Minion consumer that cannot keep up.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_(collect|detect|dns|echo|poller|snmp)_requestfailed_oneminuterate\"}, \"module\", \"$2\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_requestfailed_oneminuterate\"), \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_requestfailed_oneminuterate\")",
+          "legendFormat": "{{location}} · {{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "RPC round-trip time p99 by module",
+      "description": "99th-percentile round-trip time per module, measured at the core from request publish to response receipt. This is the queueing signal: under saturation p99 climbs long before the failure panel moves. Read it against the request-rate panel above. A p99 rising while the rate is flat means the path, not the load, changed.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_(collect|detect|dns|echo|poller|snmp)_duration_99thpercentile\"}, \"module\", \"$2\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_duration_99thpercentile\"), \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_(collect|detect|dns|echo|poller|snmp)_duration_99thpercentile\")",
+          "legendFormat": "{{location}} · {{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "SNMP RPC round-trip distribution",
+      "description": "Round-trip percentiles (p50–p99.9) for the snmp module only, the workhorse of the pm-snmp benchmarks. A healthy path shows tight, parallel bands. The bands fanning apart (p99.9 running away from p50) is the classic saturation signature: most requests are fine, the tail is queueing.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(label_replace(label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_snmp_duration_(50|75|95|99|999)thpercentile\"}, \"percentile\", \"p$2\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_snmp_duration_(.+)thpercentile\"), \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_snmp_duration_(.+)thpercentile\"), \"percentile\", \"p99.9\", \"percentile\", \"p999\")",
+          "legendFormat": "{{location}} · {{percentile}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "SNMP RPC payload size, request vs response (p95)",
+      "description": "95th-percentile serialized message size for snmp RPC requests and responses. Kafka's default max message size is 1 MB (the OpenNMS Kafka RPC module chunks beyond it); responses growing toward that ceiling mean more chunking, more round trips per logical request, and earlier producer-buffer pressure. If response p95 jumps after a fleet change, the collection request grew, not Kafka.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_snmp_requestsize_95thpercentile\"}, \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_snmp_requestsize_95thpercentile\")",
+          "legendFormat": "{{location}} · request p95",
+          "refId": "A"
+        },
+        {
+          "expr": "label_replace({__name__=~\"org_opennms_core_ipc_rpc_(${location:pipe})_snmp_responsesize_95thpercentile\"}, \"location\", \"$1\", \"__name__\", \"org_opennms_core_ipc_rpc_(.+)_snmp_responsesize_95thpercentile\")",
+          "legendFormat": "{{location}} · response p95",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Sink path (Minion to core), measured on the core consumer. The location and Minion pickers do not filter this row.",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Sink consumer queue depth by module",
+      "description": "Messages waiting in the core's off-heap dispatch queue after being consumed from Kafka, per sink module. This is the core-side saturation gauge for the Minion-to-core direction: a sustained non-zero depth means the core consumes faster from Kafka than its handlers can process. The next stage is drops. Spikes that drain within a scrape or two are normal burst absorption.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace({__name__=~\"org_opennms_core_ipc_sink_consumer_.+_queue_size_value\"}, \"module\", \"$1\", \"__name__\", \"org_opennms_core_ipc_sink_consumer_(.+)_queue_size_value\")",
+          "legendFormat": "{{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Sink dispatch rate by module",
+      "description": "Messages per second the core dispatches to handlers after consuming them from the sink topics, per module (1-minute rate). This is the accepted load for the Minion-to-core direction; reconcile it against what the Minions send. Dispatch flat while queue depth grows means the handlers, not Kafka, are the bottleneck.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace({__name__=~\"org_opennms_core_ipc_sink_consumer_.+_dispatch_oneminuterate\"}, \"module\", \"$1\", \"__name__\", \"org_opennms_core_ipc_sink_consumer_(.+)_dispatch_oneminuterate\")",
+          "legendFormat": "{{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Sink messages dropped on the core by module",
+      "description": "Messages per second the core dropped because a sink module's dispatch queue was full. Normal is exactly zero. Any value here is data loss after successful Kafka delivery, and the benchmark's accepted-load numbers are wrong from this moment on. Use the queue-depth panel to see which module overflowed.",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (module) (rate(label_replace({__name__=~\"org_opennms_core_ipc_sink_consumer_.+_dropped_count\"}, \"module\", \"$1\", \"__name__\", \"org_opennms_core_ipc_sink_consumer_(.+)_dropped_count\")[$__rate_interval:]))",
+          "legendFormat": "{{module}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Minion JVM, empty until the Minion gets the JMX exporter (see the verdict row)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 45
+      },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "JVM heap used vs max",
+      "description": "Heap in use versus the configured ceiling on each selected Minion. Used sawtoothing well below max is healthy garbage-collection behaviour. Used hugging max is the Minion-side cause of RPC timeouts: full GCs stall the Kafka consumer/producer threads and round trips spike. No data here means the Minion is not exporting JMX metrics yet.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 46
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(java_lang_memory_heapmemoryusage_used{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · used",
+          "refId": "A"
+        },
+        {
+          "expr": "label_replace(java_lang_memory_heapmemoryusage_max{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · max",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*· max$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Process CPU load",
+      "description": "CPU used by the Minion JVM process as a share of all cores on the box. Sustained load above 90% means serialization and compression for the Kafka clients are compute-bound. Scale the Minion before blaming the broker.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 46
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(java_lang_operatingsystem_processcpuload{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": [],
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Open file descriptors, open vs limit",
+      "description": "File descriptors held by the Minion process against the OS limit. Every Kafka connection, listener socket, and flow stream costs one; a climb that never flattens is a leak, and hitting the limit kills the Kafka clients first.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 54
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(java_lang_operatingsystem_openfiledescriptorcount{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · open",
+          "refId": "A"
+        },
+        {
+          "expr": "label_replace(java_lang_operatingsystem_maxfiledescriptorcount{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · limit",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*· limit$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "JVM threads, live vs peak",
+      "description": "Live thread count and the peak since JVM start on each selected Minion. A steady climb without a matching workload change is a thread leak (historically: stuck RPC handlers). The gap between live and peak shows how close the Minion already came to its worst case.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 54
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "label_replace(java_lang_threading_threadcount{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · live",
+          "refId": "A"
+        },
+        {
+          "expr": "label_replace(java_lang_threading_peakthreadcount{job=\"jmx\", app=\"minion\", instance=~\"(${minion:pipe}):.*\"}, \"minion\", \"$1\", \"instance\", \"([^:]+):.*\")",
+          "legendFormat": "{{minion}} · peak",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

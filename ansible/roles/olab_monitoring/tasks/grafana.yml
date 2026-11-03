@@ -1,0 +1,72 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Write the Grafana environment
+  ansible.builtin.template:
+    src: grafana.env.j2
+    dest: "{{ olab_monitoring_config_dir }}/grafana/grafana.env"
+    mode: "0600"
+  notify: Restart grafana
+
+- name: Write the Grafana datasources
+  ansible.builtin.copy:
+    content: "{{ {'apiVersion': 1, 'datasources': olab_monitoring_datasources} | to_nice_yaml(indent=2) }}"
+    dest: "{{ olab_monitoring_config_dir }}/grafana/provisioning/datasources/olab.yml"
+    # The PostgreSQL datasource carries a password. Grafana runs as uid 472 and must read it.
+    owner: "472"
+    mode: "0600"
+  notify: Restart grafana
+
+- name: Write the Grafana dashboard provider
+  ansible.builtin.copy:
+    src: grafana-dashboards.yml
+    dest: "{{ olab_monitoring_config_dir }}/grafana/provisioning/dashboards/olab.yml"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Enable the OpenNMS app
+  ansible.builtin.copy:
+    src: grafana-plugins.yml
+    dest: "{{ olab_monitoring_config_dir }}/grafana/provisioning/plugins/opennms.yml"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Copy the dashboards
+  ansible.builtin.copy:
+    src: "dashboards/{{ item }}"
+    dest: "{{ olab_monitoring_config_dir }}/grafana/dashboards/{{ item }}"
+    mode: "0644"
+  loop:
+    - node-exporter.json
+    - prometheus-jvm_rev1.json
+    - pyroscope-profiles.json
+    - onms-minion-internal.json
+    - prometheus-core-internals_rev9.json
+    - victoriametrics-single-node_rev58.json
+  notify: Restart grafana
+
+- name: Deploy the Grafana unit
+  ansible.builtin.template:
+    src: grafana.service.j2
+    dest: /etc/systemd/system/grafana.service
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Apply pending Grafana changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Grafana
+  ansible.builtin.systemd_service:
+    name: grafana.service
+    state: started
+    enabled: true
+
+# The first start installs the OpenNMS app, which takes a while.
+- name: Wait for Grafana to answer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/grafana/api/health
+  register: olab_monitoring_grafana_ready
+  until: olab_monitoring_grafana_ready.status | default(0) == 200
+  retries: 36
+  delay: 5
+  changed_when: false

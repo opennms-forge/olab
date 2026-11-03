@@ -34,6 +34,11 @@ def test_allows_loopback_and_unspecified(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_allows_link_local(tmp_path):
+    r = run(tmp_path, "inet 169.254.1.1/16 scope link\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_flags_private_address(tmp_path):
     # Built from parts so this file itself passes the guard.
     bad = ".".join(["172", "16", "8", "9"])

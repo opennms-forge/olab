@@ -32,13 +32,14 @@ locals {
     })])
   }
 
-  # The default route and DNS go on mgmt only.
+  # The default route and DNS go on the NIC with a gateway. That is mgmt, except on a
+  # monitoring node, where it is the outside NIC.
   # Each extra route goes on the NIC whose network holds its next hop.
   nic_routes = {
     for key, n in var.nodes : key => {
       for nic in n.nics : nic.name => concat(
         nic.gateway == null ? [] : [{ to = "default", via = nic.gateway }],
-        [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
+        nic.dhcp ? [] : [for r in n.routes : r if cidrcontains("${nic.address}/${nic.prefix}", r.via)],
       )
     }
   }
@@ -52,11 +53,9 @@ locals {
       version = 2
       ethernets = {
         for nic in n.nics : nic.name => merge(
-          {
-            match     = { macaddress = nic.mac }
-            addresses = ["${nic.address}/${nic.prefix}"]
-            dhcp4     = false
-          },
+          { match = { macaddress = nic.mac }, dhcp4 = nic.dhcp },
+          # A DHCP NIC (a monitoring node's outside NIC) takes its address from the network.
+          nic.dhcp ? {} : { addresses = ["${nic.address}/${nic.prefix}"] },
           nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
           length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },
         )

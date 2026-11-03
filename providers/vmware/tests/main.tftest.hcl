@@ -136,3 +136,57 @@ run "apply_core_minion_kafka" {
     error_message = "the minion's netplan carries the route to the simulated network"
   }
 }
+
+run "apply_monitoring" {
+  command = apply
+  variables {
+    # A monitoring lab with a DHCP outside NIC, kept in sync by tests/test_tofu.py.
+    deployment        = jsondecode(file("tests/monitoring.tfvars.json")).deployment
+    nodes             = jsondecode(file("tests/monitoring.tfvars.json")).nodes
+    networks          = jsondecode(file("tests/monitoring.tfvars.json")).networks
+    ssh_public_key    = jsondecode(file("tests/monitoring.tfvars.json")).ssh_public_key
+    admin_user        = jsondecode(file("tests/monitoring.tfvars.json")).admin_user
+    vsphere_server    = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_server
+    vsphere_user      = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_user
+    vsphere_insecure  = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_insecure
+    datacenter        = jsondecode(file("tests/monitoring.tfvars.json")).datacenter
+    cluster           = jsondecode(file("tests/monitoring.tfvars.json")).cluster
+    datastore         = jsondecode(file("tests/monitoring.tfvars.json")).datastore
+    folder            = jsondecode(file("tests/monitoring.tfvars.json")).folder
+    host              = jsondecode(file("tests/monitoring.tfvars.json")).host
+    template          = jsondecode(file("tests/monitoring.tfvars.json")).template
+    switch            = jsondecode(file("tests/monitoring.tfvars.json")).switch
+    outside_portgroup = jsondecode(file("tests/monitoring.tfvars.json")).outside_portgroup
+  }
+  assert {
+    condition     = length(vsphere_virtual_machine.vm["monitor"].network_interface) == 3 + 1
+    error_message = "the monitor VM has mgmt, db, msgbus and outside NICs"
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm["monitor"].network_interface[3].network_id == data.vsphere_network.outside[0].id
+    error_message = "the outside NIC sits on the outside port group"
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm["monitor"].wait_for_guest_net_timeout == 5 && vsphere_virtual_machine.vm["core"].wait_for_guest_net_timeout == 0
+    error_message = "only the DHCP monitoring node waits for a guest address"
+  }
+  assert {
+    condition = (
+      yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens256.dhcp4
+      && !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens256.addresses)
+    )
+    error_message = "the outside NIC takes its address from DHCP"
+  }
+  assert {
+    condition     = !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes)
+    error_message = "the monitor's mgmt NIC has no default route"
+  }
+  assert {
+    condition     = yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes[0].to == "default"
+    error_message = "other nodes keep the default route on mgmt"
+  }
+  assert {
+    condition     = contains(keys(output.default_address), "monitor")
+    error_message = "default_address carries the monitor's default-route address"
+  }
+}

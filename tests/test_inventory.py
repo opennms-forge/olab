@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import shlex
+from ipaddress import IPv4Address
 from pathlib import Path
 
 import yaml
 
 from olab.allocate import allocate
 from olab.config import load_config
-from olab.endpoints import build_endpoints, write_endpoints
-from olab.inventory import build_inventory
+from olab.endpoints import PGADMIN_EMAIL, build_endpoints, write_endpoints
+from olab.inventory import build_inventory, lab_jump_host
 from olab.spec import External, load_spec
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -70,3 +71,117 @@ def test_write_endpoints(tmp_path):
     write_endpoints(e, out)
     assert json.loads((out / "endpoints.json").read_text()) == e
     assert yaml.safe_load((out / "endpoints.yml").read_text()) == e
+
+
+MONITORING = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
+GOLDEN = Path(__file__).parent / "fixtures"
+OUTSIDE = IPv4Address("203.0.113.77")
+
+
+def _monitoring(tmp_path, spec_path=MONITORING):
+    spec = load_spec(spec_path)
+    cfg = load_config(EXAMPLE).provider("proxmox")
+    return spec, allocate(spec, cfg, tmp_path), cfg
+
+
+def test_inventory_monitoring_is_jump_host(tmp_path):
+    spec, alloc, cfg = _monitoring(tmp_path)
+    hosts = build_inventory(spec, alloc, cfg, Path("/k"), KH, outside=OUTSIDE)["all"]["hosts"]
+    core = shlex.split(hosts["core-kafka-monitor-core"]["ansible_ssh_common_args"])
+    proxy = [a for a in core if a.startswith("ProxyCommand=")]
+    assert len(proxy) == 1 and proxy[0].endswith("-W %h:%p olab@203.0.113.77")
+    mon = hosts["core-kafka-monitor-monitor"]
+    assert mon["ansible_host"] == "203.0.113.77"
+    assert "ProxyCommand" not in mon["ansible_ssh_common_args"]
+    assert f"UserKnownHostsFile={KH}" in shlex.split(mon["ansible_ssh_common_args"])
+
+
+def test_inventory_external_keeps_config_jump_host(tmp_path):
+    spec, alloc, cfg = _monitoring(tmp_path)
+    spec.external["loadgen"] = External("loadgen", "203.0.113.20", "lab", ["net_sim"], {})
+    hosts = build_inventory(spec, alloc, cfg, Path("/k"), KH, outside=OUTSIDE)["all"]["hosts"]
+    args = hosts["loadgen"]["ansible_ssh_common_args"]
+    assert args.endswith("-W %h:%p root@pve.example.net'")
+    assert "olab@203.0.113.77" not in args
+
+
+def test_inventory_without_monitoring_unchanged(tmp_path):
+    # The golden file was rendered by the code before the monitoring VM became the jump host.
+    spec, alloc, cfg = _setup(tmp_path)
+    inv = build_inventory(spec, alloc, cfg, Path("/k"), KH)
+    want = (GOLDEN / "core-single.inventory.json").read_text()
+    assert json.dumps(inv, indent=2) + "\n" == want
+
+
+def test_endpoints_without_monitoring_unchanged(tmp_path):
+    spec, alloc, cfg = _setup(tmp_path)
+    e = build_endpoints(spec, alloc, cfg)
+    e["olab"] = "VERSION"
+    want = (GOLDEN / "core-single.endpoints.json").read_text()
+    assert json.dumps(e, indent=2) + "\n" == want
+
+
+def test_endpoints_monitoring_urls(tmp_path):
+    spec, alloc, cfg = _monitoring(tmp_path)
+    spec.external["loadgen"] = External("loadgen", "203.0.113.20", "lab", ["net_sim"], {})
+    e = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)
+    assert e["jump_host"] == "olab@203.0.113.77"
+    mon = e["components"]["monitor"]
+    assert mon["hosts"][0]["outside"] == "203.0.113.77"
+    assert "outside" not in e["components"]["core"]["hosts"][0]
+    assert mon["urls"] == {
+        p: f"https://203.0.113.77/{p}/"
+        for p in ("grafana", "prometheus", "pyroscope", "opennms", "nl6", "kafka", "pgadmin")
+    }
+    assert "urls" not in e["components"]["core"]
+    assert mon["logins"] == {"grafana": "admin", "pgadmin": "admin@olab.lab"}
+    assert "logins" not in e["components"]["core"]
+    assert e["external"]["loadgen"]["jump_host"] == "root@pve.example.net"
+
+
+def test_endpoints_monitoring_urls_follow_the_spec(tmp_path):
+    data = yaml.safe_load(MONITORING.read_text())
+    comps = data["components"]
+    for name in ("nl6", "kafka", "minion"):
+        del comps[name]
+    comps["core"]["networks"] = ["db"]
+    comps["monitor"]["networks"] = ["db"]
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    spec, alloc, cfg = _monitoring(tmp_path, path)
+    urls = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["monitor"]["urls"]
+    assert list(urls) == ["grafana", "prometheus", "pyroscope", "opennms", "pgadmin"]
+    assert "nl6" not in urls
+
+
+def test_endpoints_logins_without_pgadmin(tmp_path):
+    data = yaml.safe_load(MONITORING.read_text())
+    comps = data["components"]
+    for name in ("database", "core", "nl6", "minion"):
+        del comps[name]
+    comps["monitor"]["networks"] = ["msgbus"]
+    path = tmp_path / "spec.yml"
+    path.write_text(yaml.safe_dump(data))
+    spec, alloc, cfg = _monitoring(tmp_path, path)
+    mon = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["monitor"]
+    assert mon["logins"] == {"grafana": "admin"}
+
+
+def test_pgadmin_login_matches_the_role():
+    defaults = Path(__file__).parent.parent / "ansible/roles/olab_monitoring/defaults/main.yml"
+    role = yaml.safe_load(defaults.read_text())
+    assert role["olab_monitoring_pgadmin_email"] == PGADMIN_EMAIL
+
+
+def test_lab_jump_host():
+    cfg = load_config(EXAMPLE).provider("proxmox")
+    assert lab_jump_host(cfg, None) == "root@pve.example.net"
+    assert lab_jump_host(cfg, OUTSIDE) == "olab@203.0.113.77"
+
+
+def test_monitored_group_only_with_monitoring(tmp_path):
+    spec, alloc, cfg = _monitoring(tmp_path)
+    groups = build_inventory(spec, alloc, cfg, Path("/k"), KH, outside=OUTSIDE)["all"]["children"]
+    assert list(groups["monitored"]["hosts"]) == [n.hostname for n in alloc.nodes]
+    spec, alloc, cfg = _setup(tmp_path / "single")
+    assert "monitored" not in build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]["children"]

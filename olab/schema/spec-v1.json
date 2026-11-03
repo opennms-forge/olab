@@ -41,7 +41,18 @@
             "properties": {"via": {"type": "string"}, "to": {"type": "string"}}
           }
         },
-        "vars": {"type": "object"}
+        "vars": {"type": "object"},
+        "outside": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address"],
+          "properties": {
+            "address": {"type": "string"},
+            "gateway": {"type": "string"},
+            "dns": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "profiling": {"type": "boolean"}
       }
     },
     "external": {

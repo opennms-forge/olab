@@ -24,6 +24,8 @@ ALLOWED = [
         "203.0.113.0/24",
         "198.18.0.0/15",
         "10.42.0.0/16",
+        # Link-local addresses name no lab: a guest picks one when DHCP gives it nothing.
+        "169.254.0.0/16",
         # Loopback and the unspecified address name no lab: `olab web` binds them.
         "127.0.0.0/8",
         "0.0.0.0/32",

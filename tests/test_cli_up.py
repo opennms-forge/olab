@@ -12,6 +12,7 @@ import olab
 import olab.config
 from olab import cli
 from olab.run import RunError
+from olab.secrets import KEYS
 from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec
 
 
@@ -50,6 +51,12 @@ def test_missing_post_deploy_playbook_exit_2(lab, capsys):
     assert cli.main(["up", "-f", str(spec)], runner=r) == 2
     assert r.calls == []
     assert "post_deploy[0]" in capsys.readouterr().err
+
+
+def test_up_without_monitoring_writes_only_db_secrets(lab):
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    d = lab["state"] / "deployments" / "core-single"
+    assert set(json.loads((d / "secrets.json").read_text())) == set(KEYS)
 
 
 def test_token_not_written(lab):
@@ -338,3 +345,125 @@ def test_up_vmware_needs_password_before_tofu(lab, monkeypatch, capsys):
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
     assert r.calls == []
     assert "VSPHERE_PASSWORD" in capsys.readouterr().err
+
+
+def test_up_with_monitoring_adds_monitoring_secrets(lab):
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+    addrs = json.dumps({"monitor": {"ens21": ["203.0.113.77"]}})
+    assert cli.main(["up", "-f", str(spec)], runner=FakeRunner(stdout={"tofu": addrs})) == 0
+    d = lab["state"] / "deployments" / "core-kafka-monitor"
+    assert set(json.loads((d / "secrets.json").read_text())) == set(KEYS) | {
+        "grafana_admin_password",
+        "pgadmin_admin_password",
+    }
+
+
+def test_up_refuses_monitoring_without_outside(lab, capsys):
+    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 2
+    assert r.calls == []
+    assert not (lab["state"] / "deployments" / "core-kafka-monitor").exists()
+    err = capsys.readouterr().err
+    assert "no outside network" in err and "providers.proxmox.outside" in err
+
+
+def test_up_monitoring_without_outside_address_is_partial(lab, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "SSH_ATTEMPTS", 2)
+    monkeypatch.setattr("olab.outside._sleep", lambda s: None)
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+    r = FakeRunner(stdout={"tofu": "{}"})
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 1
+    err = capsys.readouterr().err
+    assert "core-kafka-monitor-monitor got no outside address on ens21 after 2 attempts" in err
+    assert "partially created" in err
+    assert "ansible-playbook" not in r.argv0s()
+
+
+def _monitoring_up(lab, runner_cls=FakeRunner):
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+    r = runner_cls(stdout={"tofu": json.dumps({"monitor": {"ens21": ["203.0.113.77"]}})})
+    return spec, r
+
+
+def test_up_waits_for_monitor_first(lab, capsys):
+    spec, r = _monitoring_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    waits = [a for a, _, _ in r.calls if a[0] == "ssh"]
+    first = waits[0]
+    assert "olab@203.0.113.77" in first
+    assert not any(a.startswith("ProxyCommand=") for a in first)
+    assert len(waits) == 6
+    for argv in waits[1:]:
+        proxy = [a for a in argv if a.startswith("ProxyCommand=")]
+        assert len(proxy) == 1 and proxy[0].endswith("-W %h:%p olab@203.0.113.77")
+    assert "jump host olab@203.0.113.77" in capsys.readouterr().out
+    d = lab["state"] / "deployments" / "core-kafka-monitor"
+    inv = yaml.safe_load((d / "inventory.yml").read_text())
+    assert inv["all"]["hosts"]["core-kafka-monitor-monitor"]["ansible_host"] == "203.0.113.77"
+    ep = json.loads((d / "endpoints.json").read_text())
+    assert ep["components"]["monitor"]["urls"]["grafana"] == "https://203.0.113.77/grafana/"
+
+
+def test_up_forgets_outside_host_key(lab):
+    known = lab["state"] / "known_hosts"
+    known.parent.mkdir(parents=True)
+    known.write_text("")
+    spec, r = _monitoring_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    removed = [a[2] for a, _, _ in r.calls if a[0] == "ssh-keygen"]
+    assert "203.0.113.77" in removed
+
+
+def test_up_summary_shows_monitor_outside_and_urls(lab, capsys):
+    spec, r = _monitoring_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    out = capsys.readouterr().out.splitlines()
+    mon = next(line for line in out if line.startswith("  monitor "))
+    assert "203.0.113.77" in mon and "192.0.2." not in mon
+    i = out.index(mon)
+    assert out[i + 1] == "    https://203.0.113.77/grafana/"
+    urls = [line.strip() for line in out[i + 1 :] if line.startswith("    https://")]
+    assert len(urls) == 7
+
+
+def test_up_refuses_fixed_outside_in_mgmt(lab, tmp_path, capsys):
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    data = yaml.safe_load((ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml").read_text())
+    data["components"]["monitor"]["outside"] = {
+        "address": "192.0.2.250/24",
+        "gateway": "192.0.2.1",
+        "dns": ["192.0.2.1"],
+    }
+    path = tmp_path / "fixed.yml"
+    path.write_text(yaml.safe_dump(data))
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(path)], runner=r) == 2
+    assert r.calls == []
+    err = capsys.readouterr().err
+    assert "components.monitor.outside.address" in err and "mgmt" in err
+
+
+def test_up_refuses_fixed_outside_in_internal_block(lab, tmp_path, capsys):
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    data = yaml.safe_load((ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml").read_text())
+    data["components"]["monitor"]["outside"] = {
+        "address": "198.18.200.5/24",
+        "gateway": "198.18.200.1",
+        "dns": ["198.18.200.1"],
+    }
+    path = tmp_path / "fixed.yml"
+    path.write_text(yaml.safe_dump(data))
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(path)], runner=r) == 2
+    assert r.calls == []
+    err = capsys.readouterr().err
+    assert "components.monitor.outside.address" in err and "internal" in err

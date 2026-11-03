@@ -1,5 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+import json
 from pathlib import Path
 
 import pytest
@@ -245,3 +246,13 @@ def test_nic_name_vmware():
 def test_nl6_interface_vmware(tmp_path):
     v = host_vars(*_setup(tmp_path, "vmware")[:2])["core-single-nl6"]
     assert v["nl6_net_interface"] == "ens192"
+
+
+def test_core_single_host_vars_unchanged(tmp_path):
+    # The golden inventory pins the host vars of a lab without a monitoring component.
+    golden = json.loads((FIXTURE.parent / "core-single.inventory.json").read_text())
+    want = {
+        h: {k: v for k, v in hv.items() if not k.startswith("ansible_")}
+        for h, hv in golden["all"]["hosts"].items()
+    }
+    assert host_vars(*_setup(tmp_path)[:2]) == want

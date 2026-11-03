@@ -1,0 +1,55 @@
+{
+  "all": {
+    "hosts": {
+      "core-single-database": {
+        "ansible_host": "192.0.2.100",
+        "ansible_user": "olab",
+        "ansible_ssh_private_key_file": "/k",
+        "ansible_ssh_common_args": "-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o 'UserKnownHostsFile=/state dir/known_hosts' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -o 'ProxyCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o '\"'\"'UserKnownHostsFile=/state dir/known_hosts'\"'\"' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -W %h:%p root@pve.example.net'",
+        "pg_version": "18",
+        "postgres_listen_addresses": "*",
+        "postgres_hba_permissions_v4": "198.18.0.0/24"
+      },
+      "core-single-core": {
+        "ansible_host": "192.0.2.101",
+        "ansible_user": "olab",
+        "ansible_ssh_private_key_file": "/k",
+        "ansible_ssh_common_args": "-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o 'UserKnownHostsFile=/state dir/known_hosts' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -o 'ProxyCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o '\"'\"'UserKnownHostsFile=/state dir/known_hosts'\"'\"' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -W %h:%p root@pve.example.net'",
+        "opennms_version": "36.0.5",
+        "opennms_datasource_db_host": "198.18.0.10"
+      },
+      "core-single-nl6": {
+        "ansible_host": "192.0.2.102",
+        "ansible_user": "olab",
+        "ansible_ssh_private_key_file": "/k",
+        "ansible_ssh_common_args": "-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o 'UserKnownHostsFile=/state dir/known_hosts' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -o 'ProxyCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o '\"'\"'UserKnownHostsFile=/state dir/known_hosts'\"'\"' -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i /k -W %h:%p root@pve.example.net'",
+        "nl6_version": "0.38.1",
+        "nl6_net_interface": "ens19"
+      }
+    },
+    "children": {
+      "olab_nodes": {
+        "hosts": {
+          "core-single-database": {},
+          "core-single-core": {},
+          "core-single-nl6": {}
+        }
+      },
+      "database": {
+        "hosts": {
+          "core-single-database": {}
+        }
+      },
+      "core": {
+        "hosts": {
+          "core-single-core": {}
+        }
+      },
+      "net_sim": {
+        "hosts": {
+          "core-single-nl6": {}
+        }
+      }
+    }
+  }
+}
