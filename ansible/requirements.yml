@@ -22,7 +22,7 @@ collections:
 
   # Transitive dependencies, pinned because the install runs with --no-deps.
   - name: indigo423.grafana
-    version: "7.4.1"
+    version: "7.5.0"
   - name: community.grafana
     version: "2.3.0"
   - name: community.library_inventory_filtering_v1
