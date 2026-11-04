@@ -34,6 +34,11 @@ def test_catalog_specs_validate():
         ("nl6", "0.39.0"),
         ("monitoring", "1"),
     }
+    gateway = loaded["core-kafka-gateway"]
+    kinds = [c.kind.name for c in gateway.components.values()]
+    assert kinds.count("gateway") == 1
+    assert kinds.count("monitoring") == 1
+    assert all(c.outside is None for c in loaded["core-kafka-monitor"].components.values())
 
 
 def test_every_catalog_spec_has_an_identical_fixture():

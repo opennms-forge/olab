@@ -1,0 +1,13 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+galaxy_info:
+  author: Ronny Trommer
+  description: Traefik, the outside NIC filter and sshd hardening on the olab gateway
+  license: Apache-2.0
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

@@ -2,7 +2,7 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 # {{ ansible_managed }}
 # A unit of its own, not nftables.service: /etc/nftables.conf flushes the whole ruleset,
-# which would drop Docker's tables.
+# which would drop the inet olab_gateway table.
 [Unit]
 Description=olab filter for the outside NIC
 Wants=network-pre.target
@@ -12,7 +12,7 @@ DefaultDependencies=no
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f {{ olab_monitoring_config_dir }}/outside-firewall.nft
+ExecStart=/usr/sbin/nft -f {{ olab_gateway_config_dir }}/outside-firewall.nft
 ExecStop=/usr/sbin/nft delete table inet olab_outside
 
 [Install]

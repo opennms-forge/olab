@@ -50,7 +50,7 @@ class External:
 
 @dataclass(frozen=True)
 class Outside:
-    """The monitoring VM's outside NIC: "dhcp" or a fixed address with its gateway."""
+    """The gateway VM's outside NIC: "dhcp" or a fixed address with its gateway."""
 
     address: str
     gateway: IPv4Address | None = None
@@ -94,6 +94,10 @@ class Spec:
 
 def monitoring_component(spec: Spec) -> Component | None:
     return next((c for c in spec.components.values() if c.kind.name == "monitoring"), None)
+
+
+def gateway_component(spec: Spec) -> Component | None:
+    return next((c for c in spec.components.values() if c.kind.name == "gateway"), None)
 
 
 def _fmt_path(parts) -> str:
@@ -252,11 +256,17 @@ def _resolve_broker_segment(components: dict[str, Component], broker: Component)
 
 def _parse_outside(base: str, kind: Kind, raw: dict) -> Outside | None:
     if "outside" not in raw:
-        if kind.name == "monitoring":
+        if kind.name == "gateway":
             raise SpecError(f"{base}.outside", "is required")
         return None
-    if kind.name != "monitoring":
-        raise SpecError(f"{base}.outside", "is only valid on a monitoring component")
+    if kind.name == "monitoring":
+        raise SpecError(
+            f"{base}.outside",
+            "moved to a gateway component in olab 0.7.0; "
+            "add a component of kind gateway and put outside there",
+        )
+    if kind.name != "gateway":
+        raise SpecError(f"{base}.outside", "is only valid on a gateway component")
     o = raw["outside"]
     where = f"{base}.outside"
     address = o["address"]
@@ -325,6 +335,8 @@ def load_spec(path: Path) -> Spec:
         for i, net in enumerate(nets):
             if net == "mgmt":
                 raise SpecError(f"{base}.networks[{i}]", "mgmt is always attached, do not list it")
+        if kind.name == "gateway" and nets:
+            raise SpecError(f"{base}.networks", "a gateway sits on mgmt only")
         if len(set(nets)) != len(nets):
             raise SpecError(f"{base}.networks", "lists a network twice")
         routes = [Route(r["via"], r.get("to")) for r in raw.get("routes", [])]
@@ -362,6 +374,10 @@ def load_spec(path: Path) -> Spec:
     monitors = [n for n, c in components.items() if c.kind.name == "monitoring"]
     if len(monitors) > 1:
         raise SpecError(f"components.{monitors[1]}", "only one monitoring component is allowed")
+
+    gateways = [n for n, c in components.items() if c.kind.name == "gateway"]
+    if len(gateways) > 1:
+        raise SpecError(f"components.{gateways[1]}", "only one gateway component is allowed")
 
     _resolve_peers(components)
 

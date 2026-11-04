@@ -17,4 +17,4 @@ The overrides match nothing in an olab lab either way.
 They pick their datasource through type-based template variables, so they need no uid changes.
 The `app="core"` and `app="minion"` label filters match the benchmark's `jmx` scrape job.
 
-`files/sshd-custom.conf` comes from `bootstrap/roles/common/files/etc/ssh/sshd_config.d/custom.conf` at the same commit.
+`ansible/roles/olab_gateway/files/sshd-custom.conf` comes from `bootstrap/roles/common/files/etc/ssh/sshd_config.d/custom.conf` at the same commit.

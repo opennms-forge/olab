@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from olab.config import ConfigError, ProviderConfig, load_config
+from olab.tofu import ADMIN_USER
 
 ALLOCATION = "allocation.json"
 ENDPOINTS = "endpoints.json"
@@ -59,6 +60,9 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
             {"name": n, "cidr": v["cidr"], "vlan": v.get("vlan")}
             for n, v in alloc["networks"].items()
         ]
+        # A gateway lab allocates its isolated mgmt network; draw it as the mgmt rail.
+        isolated = next((n for n in networks if n["name"] == "mgmt"), None)
+        networks = [n for n in networks if n is not isolated]
         nodes = list(alloc["nodes"])
         provider = alloc["provider"]
     except (TypeError, KeyError, AttributeError):
@@ -76,12 +80,22 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
 
     jump_host = endpoints.get("jump_host")
     components = endpoints.get("components") or {}
+    outside = {
+        h.get("name"): h["outside"]
+        for c in components.values()
+        for h in c.get("hosts") or []
+        if h.get("outside")
+    }
     sizes = tfvars.get("nodes") or {}
     vms = []
     for n in nodes:
         comp = components.get(n.get("component")) or {}
         size = sizes.get(n.get("key")) or {}
         mgmt = n.get("mgmt")
+        out = outside.get(n.get("hostname"))
+        ssh = _ssh(jump_host, ADMIN_USER, mgmt) if mgmt else None
+        if out:
+            ssh = f"ssh {ADMIN_USER}@{out}"
         vms.append(
             {
                 "key": n.get("key"),
@@ -94,10 +108,12 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
                 "memory_gib": _gib(size.get("memory_mib")),
                 "disk_gb": size.get("disk_gb"),
                 "mgmt": mgmt,
+                "outside": out,
                 "networks": dict(n.get("internal") or {}),
                 "ports": comp.get("ports") or {},
                 "sim_network": comp.get("sim_network"),
-                "ssh": _ssh(jump_host, "olab", mgmt) if mgmt else None,
+                # The gateway is reached directly on its outside address.
+                "ssh": ssh,
             }
         )
     external = [
@@ -112,11 +128,12 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
         }
         for name, e in (endpoints.get("external") or {}).items()
     ]
+    cidr = isolated["cidr"] if isolated else str(provider_cfg.mgmt.cidr) if provider_cfg else None
     return {
         "deployment": alloc.get("deployment", d.name),
         "provider": provider,
         "jump_host": jump_host,
-        "mgmt": {"cidr": str(provider_cfg.mgmt.cidr) if provider_cfg else None},
+        "mgmt": {"cidr": cidr},
         "networks": networks,
         "vms": vms,
         "external": external,

@@ -1,0 +1,64 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: Generate the self-signed certificate
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:4096 -days 3650 -nodes
+      -subj /CN={{ olab_gateway_cn }}
+      -keyout {{ olab_gateway_config_dir }}/traefik/certs/olab.key
+      -out {{ olab_gateway_config_dir }}/traefik/certs/olab.crt
+    creates: "{{ olab_gateway_config_dir }}/traefik/certs/olab.crt"
+
+- name: Restrict the certificate key
+  ansible.builtin.file:
+    path: "{{ olab_gateway_config_dir }}/traefik/certs/olab.key"
+    mode: "0600"
+
+- name: Write the Traefik static config
+  ansible.builtin.copy:
+    src: traefik.yml
+    dest: "{{ olab_gateway_config_dir }}/traefik/traefik.yml"
+    mode: "0644"
+  notify: Restart traefik
+
+# Traefik watches the dynamic directory, so route changes need no restart.
+- name: Write the Traefik TLS config
+  ansible.builtin.copy:
+    src: traefik-tls.yml
+    dest: "{{ olab_gateway_config_dir }}/traefik/dynamic/tls.yml"
+    mode: "0644"
+
+- name: Write the Traefik routes
+  ansible.builtin.copy:
+    content: "{{ olab_gateway_traefik | to_nice_yaml(indent=2) }}"
+    dest: "{{ olab_gateway_config_dir }}/traefik/dynamic/routes.yml"
+    mode: "0644"
+
+- name: Deploy the Traefik unit
+  ansible.builtin.template:
+    src: traefik.service.j2
+    dest: /etc/systemd/system/traefik.service
+    mode: "0644"
+  notify: Restart traefik
+
+- name: Apply pending Traefik changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Traefik
+  ansible.builtin.systemd_service:
+    name: traefik.service
+    state: started
+    enabled: true
+
+# Traefik serves no route at /, so its own 404 proves it answers.
+- name: Wait for Traefik to answer
+  ansible.builtin.uri:
+    url: https://127.0.0.1/
+    validate_certs: false
+    status_code: [404]
+  register: olab_gateway_traefik_ready
+  until: olab_gateway_traefik_ready.status | default(0) == 404
+  retries: 12
+  delay: 5
+  changed_when: false

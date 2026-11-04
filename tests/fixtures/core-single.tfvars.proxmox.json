@@ -1,0 +1,137 @@
+{
+  "admin_user": "olab",
+  "deployment": "core-single",
+  "networks": {
+    "db": {
+      "cidr": "198.18.0.0/24"
+    },
+    "sim": {
+      "cidr": "198.18.1.0/24"
+    }
+  },
+  "nodes": {
+    "core": {
+      "disk_gb": 40,
+      "dns": [
+        "192.0.2.1"
+      ],
+      "hostname": "core-single-core",
+      "memory_mib": 16384,
+      "nics": [
+        {
+          "address": "192.0.2.101",
+          "bridge": "vmbr0",
+          "gateway": "192.0.2.1",
+          "libvirt_network": null,
+          "name": "ens18",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.11",
+          "bridge": "vmbr1",
+          "gateway": null,
+          "libvirt_network": null,
+          "name": "ens19",
+          "network": "db",
+          "prefix": 24,
+          "vlan": 3000
+        },
+        {
+          "address": "198.18.1.11",
+          "bridge": "vmbr1",
+          "gateway": null,
+          "libvirt_network": null,
+          "name": "ens20",
+          "network": "sim",
+          "prefix": 24,
+          "vlan": 3001
+        }
+      ],
+      "routes": [
+        {
+          "to": "10.42.0.0/16",
+          "via": "198.18.1.12"
+        }
+      ],
+      "vcpu": 4,
+      "vm_id": 7001
+    },
+    "database": {
+      "disk_gb": 20,
+      "dns": [
+        "192.0.2.1"
+      ],
+      "hostname": "core-single-database",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "192.0.2.100",
+          "bridge": "vmbr0",
+          "gateway": "192.0.2.1",
+          "libvirt_network": null,
+          "name": "ens18",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.10",
+          "bridge": "vmbr1",
+          "gateway": null,
+          "libvirt_network": null,
+          "name": "ens19",
+          "network": "db",
+          "prefix": 24,
+          "vlan": 3000
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": 7000
+    },
+    "nl6": {
+      "disk_gb": 20,
+      "dns": [
+        "192.0.2.1"
+      ],
+      "hostname": "core-single-nl6",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "192.0.2.102",
+          "bridge": "vmbr0",
+          "gateway": "192.0.2.1",
+          "libvirt_network": null,
+          "name": "ens18",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.1.12",
+          "bridge": "vmbr1",
+          "gateway": null,
+          "libvirt_network": null,
+          "name": "ens19",
+          "network": "sim",
+          "prefix": 24,
+          "vlan": 3001
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": 7002
+    }
+  },
+  "proxmox_endpoint": "https://pve.example.net:8006/",
+  "proxmox_insecure": false,
+  "proxmox_node": "pve",
+  "proxmox_ssh_private_key": "/keys/id_ed25519",
+  "proxmox_ssh_username": "root",
+  "snippets_datastore": "local",
+  "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net",
+  "storage": "local-lvm",
+  "template_vm_id": 9100
+}

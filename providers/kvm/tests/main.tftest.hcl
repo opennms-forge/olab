@@ -98,46 +98,104 @@ run "plan_mgmt_libvirt_network" {
   }
 }
 
-run "plan_monitoring" {
+run "plan_gateway" {
   command = plan
 
   variables {
-    # A monitoring lab with a DHCP outside NIC, kept in sync by tests/test_tofu.py.
-    deployment     = jsondecode(file("tests/monitoring.tfvars.json")).deployment
-    nodes          = jsondecode(file("tests/monitoring.tfvars.json")).nodes
-    networks       = jsondecode(file("tests/monitoring.tfvars.json")).networks
-    ssh_public_key = jsondecode(file("tests/monitoring.tfvars.json")).ssh_public_key
-    admin_user     = jsondecode(file("tests/monitoring.tfvars.json")).admin_user
-    libvirt_uri    = jsondecode(file("tests/monitoring.tfvars.json")).libvirt_uri
-    storage_pool   = jsondecode(file("tests/monitoring.tfvars.json")).storage_pool
-    base_volume    = jsondecode(file("tests/monitoring.tfvars.json")).base_volume
+    # A gateway lab with an isolated mgmt network and a DHCP outside NIC, kept in sync by tests/test_tofu.py.
+    deployment     = jsondecode(file("tests/gateway.tfvars.json")).deployment
+    nodes          = jsondecode(file("tests/gateway.tfvars.json")).nodes
+    networks       = jsondecode(file("tests/gateway.tfvars.json")).networks
+    ssh_public_key = jsondecode(file("tests/gateway.tfvars.json")).ssh_public_key
+    admin_user     = jsondecode(file("tests/gateway.tfvars.json")).admin_user
+    libvirt_uri    = jsondecode(file("tests/gateway.tfvars.json")).libvirt_uri
+    storage_pool   = jsondecode(file("tests/gateway.tfvars.json")).storage_pool
+    base_volume    = jsondecode(file("tests/gateway.tfvars.json")).base_volume
   }
 
   assert {
-    condition     = length(libvirt_domain.vm["monitor"].devices.interfaces) == 3 + 1
-    error_message = "the monitor domain has mgmt, db, msgbus and outside interfaces"
+    condition     = contains([for n in libvirt_network.internal : n.name], "olab-core-kafka-monitor-mgmt") && libvirt_network.internal["mgmt"].forward == null
+    error_message = "a gateway lab creates its mgmt network, isolated like the other internal networks"
   }
 
   assert {
-    condition     = libvirt_domain.vm["monitor"].devices.interfaces[3].source.bridge.bridge == "br1"
+    condition = alltrue([
+      for d in libvirt_domain.vm : d.devices.interfaces[0].source.network.network == "olab-core-kafka-monitor-mgmt" && d.devices.interfaces[0].source.bridge == null
+    ])
+    error_message = "every mgmt interface attaches to the created mgmt network, not a host bridge"
+  }
+
+  assert {
+    condition     = length(libvirt_domain.vm["gw"].devices.interfaces) == 2
+    error_message = "the gateway domain has mgmt and outside interfaces"
+  }
+
+  assert {
+    condition     = libvirt_domain.vm["gw"].devices.interfaces[1].source.bridge.bridge == "br1"
     error_message = "the outside interface attaches to the outside bridge"
   }
 
   assert {
     condition = (
-      yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp4s0.dhcp4
-      && !can(yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp4s0.addresses)
+      yamldecode(libvirt_cloudinit_disk.ci["gw"].network_config).ethernets.enp2s0.dhcp4
+      && !can(yamldecode(libvirt_cloudinit_disk.ci["gw"].network_config).ethernets.enp2s0.addresses)
     )
     error_message = "the outside NIC takes its address from DHCP"
   }
 
   assert {
-    condition     = !can(yamldecode(libvirt_cloudinit_disk.ci["monitor"].network_config).ethernets.enp1s0.routes)
-    error_message = "the monitor's mgmt NIC has no default route"
+    condition     = !can(yamldecode(libvirt_cloudinit_disk.ci["gw"].network_config).ethernets.enp1s0.routes)
+    error_message = "the gateway's mgmt NIC has no default route"
   }
 
   assert {
-    condition     = yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.enp1s0.routes[0].to == "default"
-    error_message = "other nodes keep the default route on mgmt"
+    condition     = yamldecode(libvirt_cloudinit_disk.ci["core"].network_config).ethernets.enp1s0.routes[0].via == "198.18.0.1"
+    error_message = "lab VMs route through the gateway's mgmt address"
+  }
+
+  assert {
+    condition = (
+      { for f in yamldecode(libvirt_cloudinit_disk.ci["gw"].user_data).write_files : f.path => f.content if f.path != "/etc/apt/apt.conf.d/99olab-no-periodic" }
+      == {
+        "/etc/olab/gateway.nft"                          = var.nodes["gw"].gateway_boot.nft
+        "/etc/systemd/resolved.conf.d/olab-gateway.conf" = var.nodes["gw"].gateway_boot.resolved
+        "/etc/sysctl.d/90-olab-forward.conf"             = var.nodes["gw"].gateway_boot.sysctl
+        "/etc/systemd/system/olab-gateway.service"       = local.gateway_unit
+      }
+    )
+    error_message = "the gateway writes its nft, resolved and sysctl config and the unit that loads the nft table"
+  }
+
+  assert {
+    condition     = strcontains(local.gateway_unit, "ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft") && !strcontains(local.gateway_unit, "flush ruleset")
+    error_message = "the unit loads only olab's table, never flushing the ruleset"
+  }
+
+  assert {
+    condition     = contains(yamldecode(libvirt_cloudinit_disk.ci["gw"].user_data).packages, "nftables")
+    error_message = "the gateway installs nftables"
+  }
+
+  assert {
+    condition = (
+      [for c in yamldecode(libvirt_cloudinit_disk.ci["gw"].user_data).runcmd : join(" ", c)]
+      == [
+        "sysctl --system",
+        "systemctl daemon-reload",
+        "systemctl enable --now olab-gateway.service",
+        "systemctl restart systemd-resolved",
+        "systemctl enable --now qemu-guest-agent",
+      ]
+    )
+    error_message = "the gateway applies forwarding, NAT and DNS before it starts the guest agent"
+  }
+
+  assert {
+    condition = (
+      yamldecode(libvirt_cloudinit_disk.ci["core"].user_data).packages == ["qemu-guest-agent"]
+      && length(yamldecode(libvirt_cloudinit_disk.ci["core"].user_data).runcmd) == 1
+      && length(yamldecode(libvirt_cloudinit_disk.ci["core"].user_data).write_files) == 1
+    )
+    error_message = "a node without gateway_boot keeps its plain user data"
   }
 }

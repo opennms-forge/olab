@@ -259,3 +259,43 @@ def test_page_loads_nothing_from_outside(server):
     assert not re.search(r"""(src|href|action)\s*=\s*["']?(https?:)?//""", page, re.I)
     assert not re.search(r"""(url\(|@import)\s*["']?(https?:)?//""", page, re.I)
     assert not re.search(r"""fetch\(\s*["'`](https?:)?//""", page, re.I)
+
+
+def _gateway_lab(dep):
+    def alloc(d):
+        d["networks"] = {
+            "mgmt": {"cidr": "198.51.100.0/24", "vlan": 3100},
+            **d["networks"],
+        }
+        for n in d["nodes"]:
+            n["mgmt"] = "198.51.100.10" if n["key"] == "core" else "198.51.100.1"
+
+    def endpoints(d):
+        d["jump_host"] = "olab@203.0.113.9"
+        d["components"]["core"]["hosts"][0]["outside"] = "203.0.113.9"
+
+    _edit(dep / "allocation.json", alloc)
+    _edit(dep / "endpoints.json", endpoints)
+
+
+def test_gateway_lab_draws_isolated_mgmt_rail(dep):
+    _gateway_lab(dep)
+    model = build_model(dep, _proxmox())
+    assert model["mgmt"] == {"cidr": "198.51.100.0/24"}
+    assert "mgmt" not in [n["name"] for n in model["networks"]]
+    assert [n["name"] for n in model["networks"]] == ["db", "msgbus", "sim"]
+
+
+def test_gateway_card_has_outside_and_direct_ssh(dep):
+    _gateway_lab(dep)
+    model = build_model(dep, _proxmox())
+    gw = _vm(model, "core")
+    assert gw["outside"] == "203.0.113.9"
+    assert gw["ssh"] == "ssh olab@203.0.113.9"
+    nl6 = _vm(model, "nl6")
+    assert nl6["outside"] is None
+    assert nl6["ssh"] == "ssh -J olab@203.0.113.9 olab@198.51.100.1"
+
+
+def test_routed_lab_has_no_outside(dep):
+    assert all(v["outside"] is None for v in build_model(dep, _proxmox())["vms"])

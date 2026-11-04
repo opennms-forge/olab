@@ -1,0 +1,153 @@
+{
+  "admin_user": "olab",
+  "cluster": "cluster1",
+  "datacenter": "dc1",
+  "datastore": "datastore1",
+  "deployment": "core-single",
+  "folder": "olab",
+  "host": null,
+  "networks": {
+    "db": {
+      "cidr": "198.18.0.0/24"
+    },
+    "sim": {
+      "cidr": "198.18.1.0/24"
+    }
+  },
+  "nodes": {
+    "core": {
+      "disk_gb": 40,
+      "dns": [
+        "203.0.113.1"
+      ],
+      "hostname": "core-single-core",
+      "memory_mib": 16384,
+      "nics": [
+        {
+          "address": "203.0.113.101",
+          "bridge": null,
+          "gateway": "203.0.113.1",
+          "libvirt_network": null,
+          "mac": "00:50:56:38:6b:2c",
+          "name": "ens160",
+          "network": "mgmt",
+          "portgroup": "PG-LAB-MGMT",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.11",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": null,
+          "mac": "00:50:56:1f:ce:8a",
+          "name": "ens192",
+          "network": "db",
+          "portgroup": "olab-core-single-db",
+          "prefix": 24,
+          "vlan": 3000
+        },
+        {
+          "address": "198.18.1.11",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": null,
+          "mac": "00:50:56:0f:d1:81",
+          "name": "ens224",
+          "network": "sim",
+          "portgroup": "olab-core-single-sim",
+          "prefix": 24,
+          "vlan": 3001
+        }
+      ],
+      "routes": [
+        {
+          "to": "10.42.0.0/16",
+          "via": "198.18.1.12"
+        }
+      ],
+      "vcpu": 4,
+      "vm_id": null
+    },
+    "database": {
+      "disk_gb": 20,
+      "dns": [
+        "203.0.113.1"
+      ],
+      "hostname": "core-single-database",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "203.0.113.100",
+          "bridge": null,
+          "gateway": "203.0.113.1",
+          "libvirt_network": null,
+          "mac": "00:50:56:2b:46:50",
+          "name": "ens160",
+          "network": "mgmt",
+          "portgroup": "PG-LAB-MGMT",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.10",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": null,
+          "mac": "00:50:56:3b:57:5b",
+          "name": "ens192",
+          "network": "db",
+          "portgroup": "olab-core-single-db",
+          "prefix": 24,
+          "vlan": 3000
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": null
+    },
+    "nl6": {
+      "disk_gb": 20,
+      "dns": [
+        "203.0.113.1"
+      ],
+      "hostname": "core-single-nl6",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "203.0.113.102",
+          "bridge": null,
+          "gateway": "203.0.113.1",
+          "libvirt_network": null,
+          "mac": "00:50:56:28:67:f2",
+          "name": "ens160",
+          "network": "mgmt",
+          "portgroup": "PG-LAB-MGMT",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.1.12",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": null,
+          "mac": "00:50:56:1c:7c:63",
+          "name": "ens192",
+          "network": "sim",
+          "portgroup": "olab-core-single-sim",
+          "prefix": 24,
+          "vlan": 3001
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": null
+    }
+  },
+  "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net",
+  "switch": "DSwitch-Lab",
+  "template": "olab-ubuntu-26.04-20260927",
+  "vsphere_insecure": false,
+  "vsphere_server": "vcenter.example.net",
+  "vsphere_user": "olab@vsphere.local"
+}

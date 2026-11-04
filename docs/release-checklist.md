@@ -71,6 +71,44 @@ Run every step with `--provider $P` if it is not your default.
    ```
    No VMs, volumes, networks or VLANs from either deployment remain on the host.
 
+## Gateway lab
+
+Run this once per provider, after the steps above.
+Run it from a controller on the provider's mgmt subnet.
+That is the case that broke 0.6.0, where the controller reached the outside address through the router and the replies came back directly over mgmt.
+Set `P` as above and set the provider's `outside` in your config.
+Use a copy of the spec with a different `name:` when `core-kafka-gateway` already exists.
+
+1. [ ] Bring up the gateway variant of `core-kafka-monitor`.
+   ```
+   olab up -f catalog/core-kafka-gateway.yml --provider $P
+   ```
+   `olab up` applies the gateway first and prints its outside address and one URL per line.
+2. [ ] Leave the lab idle for more than 100 s, then run `olab up` again.
+   The second run must finish.
+   This catches a router that drops idle connections.
+3. [ ] Every lab VM reaches the internet through the gateway.
+   Take the addresses from `olab endpoints core-kafka-gateway` and run this on each VM through the gateway.
+   ```
+   ssh -J olab@<gateway outside address> <user>@<mgmt address> "curl -fsS -o /dev/null -w '%{http_code}\n' https://example.com"
+   ```
+4. [ ] Every URL printed by `olab up` answers through the gateway, including the Grafana, Prometheus, Pyroscope, Kafka and pgAdmin paths that go on to the monitor.
+   ```
+   curl -fsSk -o /dev/null -w '%{http_code}\n' <url>
+   ```
+5. [ ] Nothing on the LAN reaches a lab VM's mgmt address.
+   Run this from the controller and from another host on the LAN.
+   Both must time out.
+   ```
+   ping -c 3 -W 2 <mgmt address>
+   ```
+6. [ ] `olab web core-kafka-gateway` draws the isolated mgmt network and a direct ssh line for the gateway.
+7. [ ] Tear it down and check nothing is left.
+   ```
+   olab down core-kafka-gateway
+   ```
+   No VMs, volumes, networks or VLANs remain, including the isolated mgmt network.
+
 ## History
 
 | Date | olab version | Provider | Result | Notes |

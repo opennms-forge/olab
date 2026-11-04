@@ -8,5 +8,5 @@ output "addresses" {
 
 output "default_address" {
   value       = { for key, vm in vsphere_virtual_machine.vm : key => vm.default_ip_address }
-  description = "Address of the NIC with the default route per node, which is a monitoring node's DHCP outside NIC"
+  description = "Address of the NIC with the default route per node, which is a gateway node's DHCP outside NIC"
 }

@@ -30,8 +30,10 @@ variable "nodes" {
     routes       = list(object({ to = string, via = string }))
     dns          = list(string)
     outside_dhcp = optional(bool, false)
+    # Only on a gateway: config files that make it route mgmt to outside from first boot.
+    gateway_boot = optional(object({ nft = string, resolved = string, sysctl = string }))
   }))
-  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order, then a monitoring node's outside NIC."
+  description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order, then a gateway's outside NIC."
 }
 
 variable "networks" {

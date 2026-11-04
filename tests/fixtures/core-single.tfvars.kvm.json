@@ -1,0 +1,139 @@
+{
+  "admin_user": "olab",
+  "base_volume": "/storage/olab-ubuntu-26.04-20260927.qcow2",
+  "deployment": "core-single",
+  "libvirt_uri": "qemu+ssh://root@kvm.example.net/system?keyfile=/keys/id_ed25519&known_hosts_verify=ignore",
+  "networks": {
+    "db": {
+      "cidr": "198.18.0.0/24"
+    },
+    "sim": {
+      "cidr": "198.18.1.0/24"
+    }
+  },
+  "nodes": {
+    "core": {
+      "disk_gb": 40,
+      "dns": [
+        "198.51.100.1"
+      ],
+      "hostname": "core-single-core",
+      "memory_mib": 16384,
+      "nics": [
+        {
+          "address": "198.51.100.101",
+          "bridge": "br0",
+          "gateway": "198.51.100.1",
+          "libvirt_network": null,
+          "mac": "52:54:00:b8:6b:2c",
+          "name": "enp1s0",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.11",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": "olab-core-single-db",
+          "mac": "52:54:00:df:ce:8a",
+          "name": "enp2s0",
+          "network": "db",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.1.11",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": "olab-core-single-sim",
+          "mac": "52:54:00:0f:d1:81",
+          "name": "enp3s0",
+          "network": "sim",
+          "prefix": 24,
+          "vlan": null
+        }
+      ],
+      "routes": [
+        {
+          "to": "10.42.0.0/16",
+          "via": "198.18.1.12"
+        }
+      ],
+      "vcpu": 4,
+      "vm_id": null
+    },
+    "database": {
+      "disk_gb": 20,
+      "dns": [
+        "198.51.100.1"
+      ],
+      "hostname": "core-single-database",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "198.51.100.100",
+          "bridge": "br0",
+          "gateway": "198.51.100.1",
+          "libvirt_network": null,
+          "mac": "52:54:00:6b:46:50",
+          "name": "enp1s0",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.0.10",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": "olab-core-single-db",
+          "mac": "52:54:00:fb:57:5b",
+          "name": "enp2s0",
+          "network": "db",
+          "prefix": 24,
+          "vlan": null
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": null
+    },
+    "nl6": {
+      "disk_gb": 20,
+      "dns": [
+        "198.51.100.1"
+      ],
+      "hostname": "core-single-nl6",
+      "memory_mib": 4096,
+      "nics": [
+        {
+          "address": "198.51.100.102",
+          "bridge": "br0",
+          "gateway": "198.51.100.1",
+          "libvirt_network": null,
+          "mac": "52:54:00:28:67:f2",
+          "name": "enp1s0",
+          "network": "mgmt",
+          "prefix": 24,
+          "vlan": null
+        },
+        {
+          "address": "198.18.1.12",
+          "bridge": null,
+          "gateway": null,
+          "libvirt_network": "olab-core-single-sim",
+          "mac": "52:54:00:5c:7c:63",
+          "name": "enp2s0",
+          "network": "sim",
+          "prefix": 24,
+          "vlan": null
+        }
+      ],
+      "routes": [],
+      "vcpu": 2,
+      "vm_id": null
+    }
+  },
+  "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net",
+  "storage_pool": "default"
+}

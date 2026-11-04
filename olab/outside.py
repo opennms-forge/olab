@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Learn the address of the monitoring VM's outside NIC."""
+"""Learn the address of the gateway's outside NIC."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from olab.allocate import Allocation
 from olab.config import Config, ProviderConfig
 from olab.nics import nic_name
 from olab.run import RunError, Runner
-from olab.spec import Spec, monitoring_component
+from olab.spec import Spec, gateway_component
 from olab.sshargs import split_port, ssh_direct_args
 from olab.tofu import _mac
 
@@ -43,7 +43,7 @@ def domifaddr_addresses(table: str, name: str, mac: str) -> list[str]:
 
 
 class OutsideAddressError(Exception):
-    """The monitoring VM never reported an outside address."""
+    """The gateway never reported an outside address."""
 
 
 def pick_outside_address(candidates: list[str], exclude: list[IPv4Network]) -> IPv4Address | None:
@@ -83,19 +83,21 @@ def outside_address(
     tofu_dir: Path,
     env: dict[str, str],
 ) -> IPv4Address | None:
-    """Return the outside address of the monitoring VM, or None without one."""
+    """Return the outside address of the gateway, or None without one."""
     from olab.cli import SSH_ATTEMPTS, SSH_DELAY, _known_hosts
 
-    comp = monitoring_component(spec)
+    comp = gateway_component(spec)
     if comp is None or comp.outside is None:
         return None
     if not comp.outside.dhcp:
         return comp.outside.interface.ip
     node = next(n for n in alloc.nodes if n.component == comp.name)
-    # The outside NIC comes after mgmt and the component's networks.
-    index = 1 + len(comp.networks)
+    # A gateway has no internal networks, so its outside NIC comes right after mgmt.
+    index = 1
     nic = nic_name(pcfg.name, index)
-    exclude = [pcfg.mgmt.cidr, *(n.cidr for n in alloc.networks.values())]
+    # The lab's mgmt is isolated and in alloc.networks. The outside network may be the
+    # provider's mgmt network, so its cidr is not excluded.
+    exclude = [pcfg.internal_cidr, *(n.cidr for n in alloc.networks.values())]
     chdir = f"-chdir={tofu_dir}"
     output = "guest_addresses" if pcfg.name == "proxmox" else "default_address"
     found: list[str] = []

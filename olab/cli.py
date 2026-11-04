@@ -29,7 +29,7 @@ from olab.outside import OutsideAddressError, outside_address
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
-from olab.spec import Spec, SpecError, load_spec, monitoring_component
+from olab.spec import Spec, SpecError, gateway_component, load_spec, monitoring_component
 from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
@@ -39,6 +39,14 @@ DEFAULT_HOME = Path("/opt/olab")
 TFVARS = "olab.auto.tfvars.json"
 SSH_ATTEMPTS = 60
 SSH_DELAY = 5.0
+# The VM resource of each provider root, for a targeted apply of the gateway.
+VM_RESOURCES = {
+    "proxmox": "proxmox_virtual_environment_vm.vm",
+    "kvm": "libvirt_domain.vm",
+    "vmware": "vsphere_virtual_machine.vm",
+}
+# cloud-init's exit code reports warnings too, so the unit alone decides readiness.
+GATEWAY_READY = "cloud-init status --wait >/dev/null; systemctl is-active olab-gateway.service"
 
 _sleep = time.sleep
 
@@ -127,7 +135,13 @@ def _sync_tofu_root(provider: str, dest: Path) -> None:
         shutil.copyfile(lock, dest / lock.name)
 
 
-def _ssh_argv(jump_host: str | None, private_key: Path, address: str) -> list[str]:
+def _vm_resource(provider: str, key: str) -> str:
+    return f'{VM_RESOURCES[provider]}["{key}"]'
+
+
+def _ssh_argv(
+    jump_host: str | None, private_key: Path, address: str, command: str = "true"
+) -> list[str]:
     """Return the SSH probe for `address`, through `jump_host` or straight when it is None."""
     if jump_host is None:
         args = ssh_direct_args(private_key, _known_hosts())
@@ -138,7 +152,7 @@ def _ssh_argv(jump_host: str | None, private_key: Path, address: str) -> list[st
         *args,
         "-o", "ConnectTimeout=5",
         f"{ADMIN_USER}@{address}",
-        "true",
+        command,
     ]  # fmt: skip
 
 
@@ -165,29 +179,47 @@ def _wait_for_ssh(
     env: dict[str, str],
     outside: IPv4Address | None = None,
 ) -> None:
-    """Wait for SSH on every node. The monitoring VM goes first: the others sit behind it."""
-    monitor = monitoring_component(spec) if outside else None
+    """Wait for SSH on every node. The gateway goes first: the others sit behind it."""
+    gateway = gateway_component(spec) if outside else None
     jump = lab_jump_host(pcfg, outside)
     probes = []
     for node in alloc.nodes:
-        if monitor is not None and node.component == monitor.name:
+        if gateway is not None and node.component == gateway.name:
             probes.insert(0, (node, str(outside), None))
         else:
             probes.append((node, str(node.mgmt), jump))
     for node, address, via in probes:
-        argv = _ssh_argv(via, key, address)
-        for attempt in range(1, SSH_ATTEMPTS + 1):
-            try:
-                runner.run(argv, env=env, quiet=True)
-                break
-            except RunError as e:
-                if attempt == SSH_ATTEMPTS:
-                    last = f": {e.output.splitlines()[-1]}" if e.output else ""
-                    raise SshWaitError(
-                        f"{node.hostname} ({address}) did not accept SSH "
-                        f"after {SSH_ATTEMPTS} attempts{last}"
-                    ) from None
-                _sleep(SSH_DELAY)
+        _retry_ssh(
+            runner,
+            _ssh_argv(via, key, address),
+            env,
+            f"{node.hostname} ({address}) did not accept SSH",
+        )
+
+
+def _wait_for_gateway(
+    runner: Runner, hostname: str, outside: IPv4Address, key: Path, env: dict[str, str]
+) -> None:
+    """Wait until the gateway's first boot has set up NAT, forward and DNS for the lab."""
+    _retry_ssh(
+        runner,
+        _ssh_argv(None, key, str(outside), GATEWAY_READY),
+        env,
+        f"gateway {hostname} ({outside}) is reachable but its NAT never came up",
+    )
+
+
+def _retry_ssh(runner: Runner, argv: list[str], env: dict[str, str], failure: str) -> None:
+    """Run `argv` until it succeeds, or raise SshWaitError with `failure` and the last line."""
+    for attempt in range(1, SSH_ATTEMPTS + 1):
+        try:
+            runner.run(argv, env=env, quiet=True)
+            return
+        except RunError as e:
+            if attempt == SSH_ATTEMPTS:
+                last = f": {e.output.splitlines()[-1]}" if e.output else ""
+                raise SshWaitError(f"{failure} after {SSH_ATTEMPTS} attempts{last}") from None
+            _sleep(SSH_DELAY)
 
 
 def _write_inventory(
@@ -212,7 +244,7 @@ def _summary(data: dict) -> str:
     for name, comp in data["components"].items():
         ports = ", ".join(f"{k} {v}" for k, v in comp["ports"].items())
         for h in comp["hosts"]:
-            # The monitoring VM is reached on its outside address, not on mgmt.
+            # The gateway is reached on its outside address, not on mgmt.
             addr = h.get("outside", h["mgmt"])
             lines.append(f"  {name:<12} {h['name']:<28} {addr:<16} {ports}")
         for url in comp.get("urls", {}).values():
@@ -316,9 +348,9 @@ def cmd_up(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
     tofu_env = _tofu_env(cfg, pcfg)
-    if monitoring_component(spec) and pcfg.outside is None:
+    if gateway_component(spec) and pcfg.outside is None:
         raise ConfigError(
-            "the spec has a monitoring component but the provider has no outside network",
+            "the spec has a gateway component but the provider has no outside network",
             f"providers.{pcfg.name}.outside",
         )
     _check_outside_address(spec, pcfg)
@@ -356,17 +388,34 @@ def cmd_up(args, runner: Runner) -> int:
 
 
 def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
-    """Refuse a fixed outside subnet that overlaps mgmt or the internal block."""
-    mon = monitoring_component(spec)
-    if mon is None or mon.outside is None or mon.outside.dhcp:
+    """Refuse a fixed outside address in the internal block or in the mgmt address range.
+
+    The outside network may be the provider's mgmt network, so its cidr is allowed.
+    Inside that cidr the network and broadcast addresses, the mgmt gateway and the
+    mgmt DNS servers are refused.
+    """
+    gw = gateway_component(spec)
+    if gw is None or gw.outside is None or gw.outside.dhcp:
         return
-    net = mon.outside.interface.network
-    for label, block in (("mgmt", pcfg.mgmt.cidr), ("internal", pcfg.internal_cidr)):
-        if net.overlaps(block):
-            raise ConfigError(
-                f"{mon.outside.interface} overlaps the {label} network {block}",
-                f"components.{mon.name}.outside.address",
-            )
+    iface = gw.outside.interface
+    where = f"components.{gw.name}.outside.address"
+    if iface.network.overlaps(pcfg.internal_cidr):
+        raise ConfigError(f"{iface} overlaps the internal network {pcfg.internal_cidr}", where)
+    mgmt = pcfg.mgmt
+    if mgmt.range_start <= iface.ip <= mgmt.range_end:
+        raise ConfigError(
+            f"{iface.ip} is in the mgmt address range {mgmt.range_start}-{mgmt.range_end}",
+            where,
+        )
+    if iface.ip in mgmt.cidr:
+        taken = {
+            mgmt.cidr.network_address: "the network address",
+            mgmt.cidr.broadcast_address: "the broadcast address",
+            **{d: "a mgmt DNS server" for d in mgmt.dns},
+            mgmt.gateway: "the mgmt gateway",
+        }
+        if iface.ip in taken:
+            raise ConfigError(f"{iface.ip} is {taken[iface.ip]} of {mgmt.cidr}", where)
 
 
 def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
@@ -407,16 +456,26 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
     _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
 
     chdir = f"-chdir={tofu_dir}"
+    apply = ["tofu", chdir, "apply", "-auto-approve", "-input=false"]
+    plain_env = _base_env(cfg)
     runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
-    runner.run(["tofu", chdir, "apply", "-auto-approve", "-input=false"], env=tofu_env)
-    outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
+    gw = gateway_component(spec)
+    outside_ip = None
+    if gw is None:
+        _forget_host_keys(runner, alloc, plain_env)
+    else:
+        # The lab VMs boot with the gateway as their router and resolver, so it goes first.
+        node = next(n for n in alloc.nodes if n.component == gw.name)
+        runner.run([*apply, f"-target={_vm_resource(pcfg.name, node.key)}"], env=tofu_env)
+        outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
+        _forget_host_keys(runner, alloc, plain_env, outside_ip)
+        _wait_for_gateway(runner, node.hostname, outside_ip, cfg.ssh_private_key, plain_env)
+    runner.run(apply, env=tofu_env)
 
     inventory = _write_inventory(spec, alloc, pcfg, cfg, d, outside_ip)
     endpoints = build_endpoints(spec, alloc, pcfg, outside_ip)
     write_endpoints(endpoints, d)
 
-    plain_env = _base_env(cfg)
-    _forget_host_keys(runner, alloc, plain_env, outside_ip)
     _wait_for_ssh(runner, spec, alloc, pcfg, cfg.ssh_private_key, plain_env, outside_ip)
 
     secrets_arg = f"@{d / SECRETS_FILE}"

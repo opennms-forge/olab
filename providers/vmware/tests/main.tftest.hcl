@@ -51,7 +51,7 @@ run "apply_core_single" {
     error_message = "expected three VMs"
   }
   assert {
-    condition     = vsphere_virtual_machine.vm["core"].network_interface[0].network_id == data.vsphere_network.mgmt.id
+    condition     = vsphere_virtual_machine.vm["core"].network_interface[0].network_id == data.vsphere_network.mgmt[0].id
     error_message = "NIC 0 must sit on the management port group"
   }
   assert {
@@ -137,56 +137,112 @@ run "apply_core_minion_kafka" {
   }
 }
 
-run "apply_monitoring" {
+run "apply_gateway" {
   command = apply
   variables {
-    # A monitoring lab with a DHCP outside NIC, kept in sync by tests/test_tofu.py.
-    deployment        = jsondecode(file("tests/monitoring.tfvars.json")).deployment
-    nodes             = jsondecode(file("tests/monitoring.tfvars.json")).nodes
-    networks          = jsondecode(file("tests/monitoring.tfvars.json")).networks
-    ssh_public_key    = jsondecode(file("tests/monitoring.tfvars.json")).ssh_public_key
-    admin_user        = jsondecode(file("tests/monitoring.tfvars.json")).admin_user
-    vsphere_server    = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_server
-    vsphere_user      = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_user
-    vsphere_insecure  = jsondecode(file("tests/monitoring.tfvars.json")).vsphere_insecure
-    datacenter        = jsondecode(file("tests/monitoring.tfvars.json")).datacenter
-    cluster           = jsondecode(file("tests/monitoring.tfvars.json")).cluster
-    datastore         = jsondecode(file("tests/monitoring.tfvars.json")).datastore
-    folder            = jsondecode(file("tests/monitoring.tfvars.json")).folder
-    host              = jsondecode(file("tests/monitoring.tfvars.json")).host
-    template          = jsondecode(file("tests/monitoring.tfvars.json")).template
-    switch            = jsondecode(file("tests/monitoring.tfvars.json")).switch
-    outside_portgroup = jsondecode(file("tests/monitoring.tfvars.json")).outside_portgroup
+    # A gateway lab with an isolated mgmt network and a DHCP outside NIC, kept in sync by tests/test_tofu.py.
+    deployment        = jsondecode(file("tests/gateway.tfvars.json")).deployment
+    nodes             = jsondecode(file("tests/gateway.tfvars.json")).nodes
+    networks          = jsondecode(file("tests/gateway.tfvars.json")).networks
+    ssh_public_key    = jsondecode(file("tests/gateway.tfvars.json")).ssh_public_key
+    admin_user        = jsondecode(file("tests/gateway.tfvars.json")).admin_user
+    vsphere_server    = jsondecode(file("tests/gateway.tfvars.json")).vsphere_server
+    vsphere_user      = jsondecode(file("tests/gateway.tfvars.json")).vsphere_user
+    vsphere_insecure  = jsondecode(file("tests/gateway.tfvars.json")).vsphere_insecure
+    datacenter        = jsondecode(file("tests/gateway.tfvars.json")).datacenter
+    cluster           = jsondecode(file("tests/gateway.tfvars.json")).cluster
+    datastore         = jsondecode(file("tests/gateway.tfvars.json")).datastore
+    folder            = jsondecode(file("tests/gateway.tfvars.json")).folder
+    host              = jsondecode(file("tests/gateway.tfvars.json")).host
+    template          = jsondecode(file("tests/gateway.tfvars.json")).template
+    switch            = jsondecode(file("tests/gateway.tfvars.json")).switch
+    outside_portgroup = jsondecode(file("tests/gateway.tfvars.json")).outside_portgroup
   }
   assert {
-    condition     = length(vsphere_virtual_machine.vm["monitor"].network_interface) == 3 + 1
-    error_message = "the monitor VM has mgmt, db, msgbus and outside NICs"
+    condition     = length(data.vsphere_network.mgmt) == 0
+    error_message = "with mgmt in networks no pre-existing mgmt port group is looked up"
   }
   assert {
-    condition     = vsphere_virtual_machine.vm["monitor"].network_interface[3].network_id == data.vsphere_network.outside[0].id
+    condition     = vsphere_distributed_port_group.internal["mgmt"].name == "olab-core-kafka-monitor-mgmt" && vsphere_distributed_port_group.internal["mgmt"].vlan_id == 3000
+    error_message = "a gateway lab creates its mgmt port group on the allocated VLAN"
+  }
+  assert {
+    condition     = local.network_ids["mgmt"] == vsphere_distributed_port_group.internal["mgmt"].id
+    error_message = "the mgmt network id comes from the created port group"
+  }
+  assert {
+    condition     = alltrue([for vm in vsphere_virtual_machine.vm : vm.network_interface[0].network_id == vsphere_distributed_port_group.internal["mgmt"].id])
+    error_message = "every NIC 0 sits on the created mgmt port group"
+  }
+  assert {
+    condition     = length(vsphere_virtual_machine.vm["gw"].network_interface) == 2
+    error_message = "the gateway VM has mgmt and outside NICs"
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm["gw"].network_interface[1].network_id == data.vsphere_network.outside[0].id
     error_message = "the outside NIC sits on the outside port group"
   }
   assert {
-    condition     = vsphere_virtual_machine.vm["monitor"].wait_for_guest_net_timeout == 5 && vsphere_virtual_machine.vm["core"].wait_for_guest_net_timeout == 0
-    error_message = "only the DHCP monitoring node waits for a guest address"
+    condition     = vsphere_virtual_machine.vm["gw"].wait_for_guest_net_timeout == 5 && vsphere_virtual_machine.vm["core"].wait_for_guest_net_timeout == 0
+    error_message = "only the DHCP gateway waits for a guest address"
   }
   assert {
     condition = (
-      yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens256.dhcp4
-      && !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens256.addresses)
+      yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens192.dhcp4
+      && !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens192.addresses)
     )
     error_message = "the outside NIC takes its address from DHCP"
   }
   assert {
-    condition     = !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["monitor"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes)
-    error_message = "the monitor's mgmt NIC has no default route"
+    condition     = !can(yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes)
+    error_message = "the gateway's mgmt NIC has no default route"
   }
   assert {
-    condition     = yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes[0].to == "default"
-    error_message = "other nodes keep the default route on mgmt"
+    condition     = yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.metadata"]))["network"])).ethernets.ens160.routes[0].via == "198.18.0.1"
+    error_message = "lab VMs route through the gateway's mgmt address"
   }
   assert {
-    condition     = contains(keys(output.default_address), "monitor")
-    error_message = "default_address carries the monitor's default-route address"
+    condition     = contains(keys(output.default_address), "gw")
+    error_message = "default_address carries the gateway's default-route address"
+  }
+  assert {
+    condition = (
+      { for f in yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.userdata"])).write_files : f.path => f.content if f.path != "/etc/apt/apt.conf.d/99olab-no-periodic" }
+      == {
+        "/etc/olab/gateway.nft"                          = var.nodes["gw"].gateway_boot.nft
+        "/etc/systemd/resolved.conf.d/olab-gateway.conf" = var.nodes["gw"].gateway_boot.resolved
+        "/etc/sysctl.d/90-olab-forward.conf"             = var.nodes["gw"].gateway_boot.sysctl
+        "/etc/systemd/system/olab-gateway.service"       = local.gateway_unit
+      }
+    )
+    error_message = "the gateway writes its nft, resolved and sysctl config and the unit that loads the nft table"
+  }
+  assert {
+    condition     = strcontains(local.gateway_unit, "ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft") && !strcontains(local.gateway_unit, "flush ruleset")
+    error_message = "the unit loads only olab's table, never flushing the ruleset"
+  }
+  assert {
+    condition     = contains(yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.userdata"])).packages, "nftables")
+    error_message = "the gateway installs nftables"
+  }
+  assert {
+    condition = (
+      [for c in yamldecode(base64decode(vsphere_virtual_machine.vm["gw"].extra_config["guestinfo.userdata"])).runcmd : join(" ", c)]
+      == [
+        "sysctl --system",
+        "systemctl daemon-reload",
+        "systemctl enable --now olab-gateway.service",
+        "systemctl restart systemd-resolved",
+      ]
+    )
+    error_message = "the gateway applies forwarding, NAT and DNS at first boot"
+  }
+  assert {
+    condition = (
+      yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.userdata"])).packages == ["open-vm-tools"]
+      && !can(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.userdata"])).runcmd)
+      && length(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.userdata"])).write_files) == 1
+    )
+    error_message = "a node without gateway_boot keeps its plain user data"
   }
 }

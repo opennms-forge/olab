@@ -11,14 +11,14 @@ from typing import Any
 
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
-from olab.spec import Spec, monitoring_component
+from olab.spec import Spec, gateway_component, monitoring_component
 from olab.sshargs import ssh_common_args, ssh_direct_args
 from olab.tofu import ADMIN_USER
 from olab.wiring import host_vars
 
 
 def lab_jump_host(pcfg: ProviderConfig, outside: IPv4Address | None) -> str:
-    """Return the jump host for the lab's VMs: the monitoring VM when it has an outside address."""
+    """Return the jump host for the lab's VMs: the gateway when it has an outside address."""
     return f"{ADMIN_USER}@{outside}" if outside else pcfg.jump_host
 
 
@@ -42,7 +42,7 @@ def build_inventory(
         }
 
     lab = common(lab_jump_host(provider_cfg, outside))
-    monitor = monitoring_component(spec) if outside else None
+    gateway = gateway_component(spec) if outside else None
     hvars = host_vars(spec, alloc)
     hosts: dict[str, dict[str, Any]] = {}
     groups: dict[str, dict[str, dict]] = {"olab_nodes": {"hosts": {}}}
@@ -50,7 +50,7 @@ def build_inventory(
         groups["monitored"] = {"hosts": {}}
     for node in alloc.nodes:
         group = spec.components[node.component].kind.group
-        if monitor is not None and node.component == monitor.name:
+        if gateway is not None and node.component == gateway.name:
             conn = {"ansible_host": str(outside), **common(None)}
         else:
             conn = {"ansible_host": str(node.mgmt), **lab}

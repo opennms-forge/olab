@@ -15,7 +15,7 @@
 ## Architecture
 
 - `olab/cli.py` drives `up`: load spec and config, `allocate.py` reserves addresses, VM ids and VLANs, `tofu.py` renders inputs for the OpenTofu root in `providers/<provider>/`, then `inventory.py` and `wiring.py` build the Ansible inventory for `ansible/site.yml`, and `endpoints.py` writes the summary.
-- The monitoring VM's roles live in `ansible/roles/`, by decision.
+- The roles for the monitoring VM and the gateway (`olab_monitoring`, `olab_gateway`) live in `ansible/roles/`, by decision.
   Every other component comes from the pinned collections in `ansible/requirements.yml`.
 - Users run olab through `bin/olab`, which runs the container image.
   Code changes reach `bin/olab` only after `make image`.

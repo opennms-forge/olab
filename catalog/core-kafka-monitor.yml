@@ -3,7 +3,7 @@
 ---
 olab: 1
 name: core-kafka-monitor
-description: Core and Minion over Kafka with a monitoring VM; the Minion polls nl6 at a remote site.
+description: Core and Minion over Kafka with a monitoring VM on the provider's routed mgmt network; the Minion polls nl6 at a remote site.
 components:
   database: {kind: postgresql, version: "18", size: c2-m4, networks: [db]}
   kafka: {kind: kafka, version: "4.4.0", size: c2-m4, networks: [msgbus]}
@@ -24,6 +24,5 @@ components:
     version: "1"
     size: c2-m4
     networks: [db, msgbus]
-    outside: {address: dhcp}
 external: {}
 post_deploy: []

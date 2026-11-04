@@ -339,6 +339,7 @@ function showDetails(h) {
     row("Memory", h.memory_gib === null ? null : `${h.memory_gib} GiB`);
     row("Disk", h.disk_gb === null ? null : `${h.disk_gb} GB`);
     row("mgmt", h.mgmt);
+    if (h.outside) row("outside", h.outside);
     for (const n of model.networks) if (h.networks[n.name]) row(n.name, h.networks[n.name]);
     for (const [name, port] of Object.entries(h.ports || {})) row(`Port ${name}`, port);
     if (h.sim_network) row("Sim network", h.sim_network);

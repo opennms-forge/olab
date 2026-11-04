@@ -111,8 +111,106 @@ Changing the components, their `count` or their networks needs `olab down` first
 It comes up connected but empty; create a requisition in the `minion` location to start polling.
 
 `catalog/core-kafka-monitor.yml` adds a monitoring VM to that lab.
-It serves Grafana, Prometheus, Pyroscope and, for what the lab has, OpenNMS, nl6, Kafka and pgAdmin, all behind one HTTPS address.
-It needs an `outside` network in the provider config, see [Monitoring VM](#monitoring-vm).
+It serves Grafana, Prometheus, Pyroscope and, for what the lab has, OpenNMS, nl6, Kafka and pgAdmin, all behind one HTTPS address on the mgmt network.
+
+`catalog/core-kafka-gateway.yml` is the same lab with a gateway.
+The lab sits on its own isolated mgmt network and everything enters through the gateway.
+It needs an `outside` network in the provider config, see [Gateway](#gateway).
+
+## Gateway
+
+A spec may hold one component of kind `gateway`.
+It is the way into and out of the lab.
+It has an outside NIC, NAT for the lab, the SSH jump host, the outside firewall and a Traefik reverse proxy that serves the lab over HTTPS.
+A gateway has no `networks`.
+It sits on the lab's mgmt network and its outside network only.
+
+A lab with a gateway gets an isolated mgmt network.
+olab takes a /24 and a VLAN for it from `internal.cidr` and `internal.vlan_range`, as it does for `db` and `msgbus`.
+The gateway is `.1` on that network.
+Every other VM uses the gateway as its default gateway and its only nameserver.
+The provider's mgmt network is not used, so nothing outside the lab sits on the lab's mgmt network.
+A lab without a gateway keeps the routed mgmt network and the provider `jump_host`.
+
+The gateway has one extra NIC, last in order, on a network of yours.
+Name it in the provider config:
+
+```yaml
+providers:
+  proxmox:
+    outside: {bridge: vmbr2, vlan: 20}   # KVM: {bridge: br1} or {network: name}; vSphere: {portgroup: PG-LAB-OUT}
+```
+
+`olab up` refuses a gateway spec when the provider has no `outside`.
+The spec says how the gateway gets its address, with `address: dhcp` or a CIDR plus `gateway` and `dns`.
+`gateway` and `dns` are ignored with `dhcp`.
+A fixed address must not overlap the lab's mgmt network or the internal block, and must not fall in the provider mgmt `range`.
+It may fall in the provider mgmt `cidr`, so the outside network may be the mgmt network itself.
+Inside the provider mgmt `cidr` it must not be the network or broadcast address, the mgmt `gateway` or a mgmt `dns` server.
+The default route goes out that NIC.
+The outside network must give the gateway internet access.
+It needs it for apt, the guest agent and image pulls.
+olab learns a DHCP address after `tofu apply` and looks it up again on every `olab up`.
+
+```yaml
+gw:
+  kind: gateway
+  version: "1"
+  size: c1-m1
+  outside: {address: dhcp}
+```
+
+The gateway routes the lab from its first boot.
+Cloud-init sets up IP forwarding, NAT and the DNS stub before Ansible runs.
+`olab up` applies the gateway first and waits until cloud-init is done and `olab-gateway.service` is active.
+Then it applies the other components.
+
+olab reaches the gateway directly on its outside address and every other VM through it.
+The `jump_host` in the endpoints is `olab@<outside address>`.
+`olab web` shows a direct ssh line for the gateway.
+Adding or removing a gateway on a running lab needs `olab down` first.
+
+The gateway's Traefik is the lab's HTTPS entry, with a self-signed certificate.
+It routes `/opennms` and nl6 itself.
+When the lab has a monitoring VM, it forwards `/grafana`, `/prometheus` and `/pyroscope` to the monitor's Traefik.
+It also forwards `/kafka` when the lab has Kafka and `/pgadmin` when the lab has PostgreSQL.
+The endpoints file gives the gateway host an `outside` address.
+`olab up` prints the gateway's outside address and one URL per line, all on that address.
+Logins stay on the monitor entry, see [Monitoring VM](#monitoring-vm).
+Nothing is forwarded from the outside network into the lab.
+
+Use an outside network you trust.
+Only tcp 22, 80 and 443 reach the gateway from the outside network, plus established traffic, ICMP and DHCP.
+The gateway also hardens sshd.
+
+External hosts work with a limit in a gateway lab.
+Lab VMs reach them through NAT, so the source address is the gateway's outside address.
+They cannot reach lab VMs.
+olab and Ansible reach them through the provider `jump_host`.
+
+### Moving from 0.6.0
+
+olab 0.7.0 moved `outside` from the `monitoring` component to a `gateway` component.
+A spec that keeps `outside` on a monitor fails validation.
+Bring a 0.6.0 lab down with 0.6.0 and up again with 0.7.0.
+
+```yaml
+# 0.6.0
+monitor:
+  kind: monitoring
+  version: "1"
+  size: c2-m4
+  networks: [db, msgbus]
+  outside: {address: dhcp}
+
+# 0.7.0
+monitor:
+  kind: monitoring
+  version: "1"
+  size: c2-m4
+  networks: [db, msgbus]
+gw: {kind: gateway, version: "1", size: c1-m1, outside: {address: dhcp}}
+```
 
 ## Monitoring VM
 
@@ -122,39 +220,17 @@ pgAdmin, Kafka and OpenNMS and nl6 links appear when the lab has those component
 The monitor does not join networks on its own.
 List the networks it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.
 A lab with a Kafka or PostgreSQL that the monitor shares no network with fails validation.
+The monitor has no outside NIC.
+Internet access comes from the mgmt network, or from the gateway in a gateway lab.
 
-The monitor has one extra NIC, last in order, on a network of yours.
-Name it in the provider config:
-
-```yaml
-providers:
-  proxmox:
-    outside: {bridge: vmbr2, vlan: 20}   # KVM: {bridge: br1} or {network: name}; vSphere: {portgroup: PG-LAB-OUT}
-```
-
-`olab up` refuses a monitoring spec when the provider has no `outside`.
-The spec says how the monitor gets its address, with `address: dhcp` or a CIDR plus `gateway` and `dns`.
-`gateway` and `dns` are ignored with `dhcp`.
-`olab up` refuses a fixed address whose subnet overlaps the mgmt network or the internal block.
-The default route goes out that NIC.
-The outside network must give the monitor internet access.
-It needs it for apt, the guest agent, image pulls and the Grafana plugin.
-olab learns a DHCP address after `tofu apply` and looks it up again on every `olab up`.
-
-In a monitoring lab olab reaches the monitor directly on its outside address and every other lab VM through it.
-The `jump_host` in the endpoints is `olab@<outside address>`.
-External hosts keep the jump host from the config.
-Adding or removing a monitoring component on a running lab needs `olab down` first.
-
-The endpoints file gives the monitor host an `outside` address and the monitor component a `urls` map and a `logins` map.
-`olab up` prints the monitor's outside address and one URL per line.
+In a routed lab the endpoints file gives the monitor component a `urls` map and a `logins` map, with URLs on its mgmt address.
+In a gateway lab the `urls` map sits on the gateway component, with URLs on its outside address, and the monitor keeps the `logins` map.
+`olab up` prints one URL per line.
 Log in to Grafana as `admin` and to pgAdmin as `admin@olab.lab`.
 Read their passwords from `grafana_admin_password` and `pgadmin_admin_password` in the deployment's `secrets.json`.
 Prometheus, Pyroscope and Kafbat have no login.
 Prometheus accepts remote writes, and Kafbat can change topics and messages.
 OpenNMS uses `admin`/`admin`.
-Use an outside network you trust.
-Only tcp 22, 80 and 443 reach the monitor from the outside network, plus established traffic, ICMP and DHCP.
 Every web tool sits behind Traefik on HTTPS with a self-signed certificate.
 Prometheus scrapes the JMX exporter on Core and Minion at port 9299, whenever the lab has a monitoring VM.
 The `jmx` job labels targets `app=core` or `app=minion`, as the Grafana dashboards expect.
@@ -171,6 +247,7 @@ olab endpoints core-single --format yaml
 The endpoints file lists every host with its management address, its internal network addresses and its ports.
 The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -J root@pve.example.net olab@192.0.2.101`.
 `jump_host` must be the Proxmox node named in `node`.
+In a gateway lab the jump host is the gateway instead, see [Gateway](#gateway).
 The template is built where `prepare` connects, and clones use local storage.
 olab also keeps the file at `~/.local/share/olab/deployments/core-single/endpoints.json`.
 
@@ -185,6 +262,7 @@ olab web --port 9000
 `olab web` serves a page that draws a deployment as a wiring diagram.
 The management network is a bar on top and each lab network is a colored bar below.
 Each VM is a card with its kind, version, vCPU, memory and disk, joined to every network it is on with its address there.
+In a gateway lab the mgmt bar is the lab's isolated network, and the gateway has its own ssh line to its outside address.
 Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.

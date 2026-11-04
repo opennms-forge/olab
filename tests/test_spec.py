@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from olab.spec import SpecError, load_spec, monitoring_component
+from olab.spec import SpecError, gateway_component, load_spec, monitoring_component
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -397,6 +397,16 @@ def _mon_path_of(tmp_path, mutate):
     return ei.value
 
 
+def _gw(d, outside=None):
+    """Add a gateway component with the given outside block."""
+    d["components"]["gw"] = {
+        "kind": "gateway",
+        "version": "1",
+        "size": "c1-m1",
+        "outside": outside if outside is not None else {"address": "dhcp"},
+    }
+
+
 def _mon_load(tmp_path, mutate):
     data = yaml.safe_load(MON_FIXTURE.read_text())
     mutate(data)
@@ -408,7 +418,7 @@ def _mon_load(tmp_path, mutate):
 def test_monitoring_fixture_loads():
     mon = load_spec(MON_FIXTURE).components["monitor"]
     assert mon.kind.name == "monitoring"
-    assert mon.outside.dhcp is True
+    assert mon.outside is None
     assert mon.profiling is True
     assert mon.peers["database"] == ("database", "db")
     assert mon.peers["broker"] == ("kafka", "msgbus")
@@ -416,13 +426,16 @@ def test_monitoring_fixture_loads():
 
 def test_outside_fixed_address(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {
-            "address": "203.0.113.50/24",
-            "gateway": "203.0.113.1",
-            "dns": ["203.0.113.1"],
-        }
+        _gw(
+            d,
+            {
+                "address": "203.0.113.50/24",
+                "gateway": "203.0.113.1",
+                "dns": ["203.0.113.1"],
+            },
+        )
 
-    out = _mon_load(tmp_path, m).components["monitor"].outside
+    out = _mon_load(tmp_path, m).components["gw"].outside
     assert out.dhcp is False
     assert out.interface == IPv4Interface("203.0.113.50/24")
     assert out.gateway == IPv4Address("203.0.113.1")
@@ -431,64 +444,113 @@ def test_outside_fixed_address(tmp_path):
 
 def test_outside_fixed_needs_gateway(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {"address": "203.0.113.50/24"}
+        _gw(d, {"address": "203.0.113.50/24"})
 
-    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.gateway"
+    assert _mon_path_of(tmp_path, m).path == "components.gw.outside.gateway"
 
 
 def test_outside_fixed_needs_dns(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {
-            "address": "203.0.113.50/24",
-            "gateway": "203.0.113.1",
-        }
+        _gw(d, {"address": "203.0.113.50/24", "gateway": "203.0.113.1"})
 
-    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.dns"
+    assert _mon_path_of(tmp_path, m).path == "components.gw.outside.dns"
 
 
 def test_outside_dhcp_ignores_gateway_and_dns(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {
-            "address": "dhcp",
-            "gateway": "203.0.113.1",
-            "dns": ["203.0.113.1"],
-        }
+        _gw(
+            d,
+            {
+                "address": "dhcp",
+                "gateway": "203.0.113.1",
+                "dns": ["203.0.113.1"],
+            },
+        )
 
-    out = _mon_load(tmp_path, m).components["monitor"].outside
+    out = _mon_load(tmp_path, m).components["gw"].outside
     assert out.dhcp is True and out.gateway is None and out.dns == []
 
 
 def test_outside_gateway_outside_subnet(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {
-            "address": "203.0.113.50/24",
-            "gateway": "198.51.100.1",
-        }
+        _gw(
+            d,
+            {
+                "address": "203.0.113.50/24",
+                "gateway": "198.51.100.1",
+            },
+        )
 
-    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.gateway"
+    assert _mon_path_of(tmp_path, m).path == "components.gw.outside.gateway"
 
 
 def test_outside_bad_address(tmp_path):
     def m(d):
-        d["components"]["monitor"]["outside"] = {"address": "nonsense"}
+        _gw(d, {"address": "nonsense"})
 
-    assert _mon_path_of(tmp_path, m).path == "components.monitor.outside.address"
+    assert _mon_path_of(tmp_path, m).path == "components.gw.outside.address"
 
 
-def test_outside_required_for_monitoring(tmp_path):
+def test_gateway_takes_outside(tmp_path):
+    spec = _mon_load(tmp_path, _gw)
+    gw = gateway_component(spec)
+    assert gw is not None and gw.outside.dhcp
+    assert monitoring_component(spec).outside is None
+
+
+def test_gateway_requires_outside(tmp_path):
     def m(d):
-        del d["components"]["monitor"]["outside"]
+        _gw(d)
+        del d["components"]["gw"]["outside"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.gw.outside"
+    assert err.message == "is required"
+
+
+def test_outside_on_monitoring_names_the_move(tmp_path):
+    def m(d):
+        d["components"]["monitor"]["outside"] = {"address": "dhcp"}
 
     err = _mon_path_of(tmp_path, m)
     assert err.path == "components.monitor.outside"
-    assert "is required" in err.message
+    assert err.message == (
+        "moved to a gateway component in olab 0.7.0; "
+        "add a component of kind gateway and put outside there"
+    )
 
 
-def test_outside_only_on_monitoring(tmp_path):
+def test_outside_on_other_kinds_is_refused(tmp_path):
     def m(d):
-        d["components"]["core"]["outside"] = {"address": "dhcp"}
+        d["components"]["database"]["outside"] = {"address": "dhcp"}
 
-    assert _mon_path_of(tmp_path, m).path == "components.core.outside"
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.database.outside"
+    assert err.message == "is only valid on a gateway component"
+
+
+def test_gateway_has_no_internal_networks(tmp_path):
+    def m(d):
+        _gw(d)
+        d["components"]["gw"]["networks"] = ["db"]
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.gw.networks"
+    assert err.message == "a gateway sits on mgmt only"
+
+
+def test_one_gateway_only(tmp_path):
+    def m(d):
+        _gw(d)
+        d["components"]["gw2"] = dict(d["components"]["gw"])
+
+    err = _mon_path_of(tmp_path, m)
+    assert err.path == "components.gw2"
+    assert err.message == "only one gateway component is allowed"
+
+
+def test_monitoring_without_outside_is_valid(tmp_path):
+    assert gateway_component(load_spec(MON_FIXTURE)) is None
 
 
 def test_profiling_only_on_monitoring(tmp_path):

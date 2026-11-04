@@ -23,7 +23,11 @@ def _roles(play):
     return [r if isinstance(r, str) else r.get("role") for r in play.get("roles", [])]
 
 
-@pytest.mark.parametrize("kind", KINDS.values(), ids=lambda k: k.name)
+@pytest.mark.parametrize(
+    "kind",
+    list(KINDS.values()),
+    ids=lambda k: k.name,
+)
 def test_every_kind_has_a_play(kind):
     plays = [p for p in _plays() if p["hosts"] == kind.group]
     assert plays, f"no play targets {kind.group}"
@@ -33,6 +37,7 @@ def test_every_kind_has_a_play(kind):
 def test_play_order():
     assert [p["hosts"] for p in _plays()] == [
         "olab_nodes",
+        "gateway",
         "monitored",
         "database",
         "message_broker",

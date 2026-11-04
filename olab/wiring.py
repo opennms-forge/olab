@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from olab.allocate import Allocation, Node
+from olab.gateway import gateway_vars
 from olab.monitoring import agent_vars, monitoring_vars
 from olab.nics import nic_name
 from olab.spec import Component, Spec, SpecError, _shared
@@ -160,6 +161,7 @@ _VARS: dict[str, Callable[[Spec, Allocation, Component, Node], dict[str, Any]]] 
     "postgresql": _pg_vars,
     "nl6": _nl6_vars,
     "monitoring": monitoring_vars,
+    "gateway": gateway_vars,
 }
 
 

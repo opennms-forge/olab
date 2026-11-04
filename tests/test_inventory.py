@@ -10,8 +10,10 @@ import yaml
 from olab.allocate import allocate
 from olab.config import load_config
 from olab.endpoints import PGADMIN_EMAIL, build_endpoints, write_endpoints
+from olab.gateway import gateway_traefik
 from olab.inventory import build_inventory, lab_jump_host
 from olab.spec import External, load_spec
+from tests.helpers import gateway_spec_file
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
@@ -84,25 +86,34 @@ def _monitoring(tmp_path, spec_path=MONITORING):
     return spec, allocate(spec, cfg, tmp_path), cfg
 
 
-def test_inventory_monitoring_is_jump_host(tmp_path):
-    spec, alloc, cfg = _monitoring(tmp_path)
-    hosts = build_inventory(spec, alloc, cfg, Path("/k"), KH, outside=OUTSIDE)["all"]["hosts"]
-    core = shlex.split(hosts["core-kafka-monitor-core"]["ansible_ssh_common_args"])
-    proxy = [a for a in core if a.startswith("ProxyCommand=")]
-    assert len(proxy) == 1 and proxy[0].endswith("-W %h:%p olab@203.0.113.77")
-    mon = hosts["core-kafka-monitor-monitor"]
-    assert mon["ansible_host"] == "203.0.113.77"
-    assert "ProxyCommand" not in mon["ansible_ssh_common_args"]
-    assert f"UserKnownHostsFile={KH}" in shlex.split(mon["ansible_ssh_common_args"])
+def _gateway(tmp_path, base=FIXTURE):
+    return _monitoring(tmp_path, gateway_spec_file(tmp_path, base=base))
+
+
+def test_inventory_reaches_lab_vms_through_the_gateway(tmp_path):
+    spec, alloc, cfg = _gateway(tmp_path)
+    inv = build_inventory(spec, alloc, cfg, Path("/k"), KH, IPv4Address("203.0.113.85"))
+    core = inv["all"]["hosts"]["lab-core"]
+    core_node = next(n for n in alloc.nodes if n.hostname == "lab-core")
+    assert core["ansible_host"] == str(core_node.mgmt)
+    assert core_node.mgmt in alloc.networks["mgmt"].cidr
+    proxy = [a for a in shlex.split(core["ansible_ssh_common_args"]) if "ProxyCommand=" in a]
+    assert len(proxy) == 1 and proxy[0].endswith("-W %h:%p olab@203.0.113.85")
+    gw = inv["all"]["hosts"]["lab-gw"]
+    assert gw["ansible_host"] == "203.0.113.85"
+    assert "ProxyCommand" not in gw["ansible_ssh_common_args"]
+    assert f"UserKnownHostsFile={KH}" in shlex.split(gw["ansible_ssh_common_args"])
+    assert list(inv["all"]["children"]["gateway"]["hosts"]) == ["lab-gw"]
 
 
 def test_inventory_external_keeps_config_jump_host(tmp_path):
-    spec, alloc, cfg = _monitoring(tmp_path)
+    spec, alloc, cfg = _gateway(tmp_path)
     spec.external["loadgen"] = External("loadgen", "203.0.113.20", "lab", ["net_sim"], {})
     hosts = build_inventory(spec, alloc, cfg, Path("/k"), KH, outside=OUTSIDE)["all"]["hosts"]
     args = hosts["loadgen"]["ansible_ssh_common_args"]
     assert args.endswith("-W %h:%p root@pve.example.net'")
     assert "olab@203.0.113.77" not in args
+    assert "olab@203.0.113.77" in hosts["lab-core"]["ansible_ssh_common_args"]
 
 
 def test_inventory_without_monitoring_unchanged(tmp_path):
@@ -121,25 +132,39 @@ def test_endpoints_without_monitoring_unchanged(tmp_path):
     assert json.dumps(e, indent=2) + "\n" == want
 
 
-def test_endpoints_monitoring_urls(tmp_path):
-    spec, alloc, cfg = _monitoring(tmp_path)
+def test_endpoints_gateway_urls(tmp_path):
+    spec, alloc, cfg = _gateway(tmp_path, MONITORING)
     spec.external["loadgen"] = External("loadgen", "203.0.113.20", "lab", ["net_sim"], {})
     e = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)
     assert e["jump_host"] == "olab@203.0.113.77"
-    mon = e["components"]["monitor"]
-    assert mon["hosts"][0]["outside"] == "203.0.113.77"
+    gw = e["components"]["gw"]
+    assert gw["hosts"][0]["outside"] == "203.0.113.77"
+    assert "outside" not in e["components"]["monitor"]["hosts"][0]
     assert "outside" not in e["components"]["core"]["hosts"][0]
-    assert mon["urls"] == {
+    assert gw["urls"] == {
         p: f"https://203.0.113.77/{p}/"
         for p in ("grafana", "prometheus", "pyroscope", "opennms", "nl6", "kafka", "pgadmin")
     }
     assert "urls" not in e["components"]["core"]
-    assert mon["logins"] == {"grafana": "admin", "pgadmin": "admin@olab.lab"}
+    assert "urls" not in e["components"]["monitor"]
+    assert "logins" not in gw
+    assert e["components"]["monitor"]["logins"] == {"grafana": "admin", "pgadmin": "admin@olab.lab"}
     assert "logins" not in e["components"]["core"]
     assert e["external"]["loadgen"]["jump_host"] == "root@pve.example.net"
 
 
-def test_endpoints_monitoring_urls_follow_the_spec(tmp_path):
+def test_endpoints_routed_lab_monitor_carries_urls(tmp_path):
+    spec, alloc, cfg = _monitoring(tmp_path)
+    mon = build_endpoints(spec, alloc, cfg)["components"]["monitor"]
+    addr = mon["hosts"][0]["mgmt"]
+    assert mon["urls"] == {
+        p: f"https://{addr}/{p}/"
+        for p in ("grafana", "prometheus", "pyroscope", "opennms", "nl6", "kafka", "pgadmin")
+    }
+    assert mon["logins"] == {"grafana": "admin", "pgadmin": "admin@olab.lab"}
+
+
+def test_endpoints_gateway_urls_follow_the_spec(tmp_path):
     data = yaml.safe_load(MONITORING.read_text())
     comps = data["components"]
     for name in ("nl6", "kafka", "minion"):
@@ -148,8 +173,8 @@ def test_endpoints_monitoring_urls_follow_the_spec(tmp_path):
     comps["monitor"]["networks"] = ["db"]
     path = tmp_path / "spec.yml"
     path.write_text(yaml.safe_dump(data))
-    spec, alloc, cfg = _monitoring(tmp_path, path)
-    urls = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["monitor"]["urls"]
+    spec, alloc, cfg = _gateway(tmp_path, path)
+    urls = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["gw"]["urls"]
     assert list(urls) == ["grafana", "prometheus", "pyroscope", "opennms", "pgadmin"]
     assert "nl6" not in urls
 
@@ -162,7 +187,7 @@ def test_endpoints_logins_without_pgadmin(tmp_path):
     comps["monitor"]["networks"] = ["msgbus"]
     path = tmp_path / "spec.yml"
     path.write_text(yaml.safe_dump(data))
-    spec, alloc, cfg = _monitoring(tmp_path, path)
+    spec, alloc, cfg = _gateway(tmp_path, path)
     mon = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["monitor"]
     assert mon["logins"] == {"grafana": "admin"}
 
@@ -185,3 +210,19 @@ def test_monitored_group_only_with_monitoring(tmp_path):
     assert list(groups["monitored"]["hosts"]) == [n.hostname for n in alloc.nodes]
     spec, alloc, cfg = _setup(tmp_path / "single")
     assert "monitored" not in build_inventory(spec, alloc, cfg, Path("/k"), KH)["all"]["children"]
+
+
+def _without_monitor(tmp_path):
+    data = yaml.safe_load(MONITORING.read_text())
+    del data["components"]["monitor"]
+    path = tmp_path / "no-monitor.yml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+def test_endpoints_gateway_only_lab_lists_routed_apps(tmp_path):
+    spec, alloc, cfg = _gateway(tmp_path, _without_monitor(tmp_path))
+    urls = build_endpoints(spec, alloc, cfg, outside=OUTSIDE)["components"]["gw"]["urls"]
+    assert list(urls) == ["opennms", "nl6"]
+    rules = " ".join(r["rule"] for r in gateway_traefik(spec, alloc)["http"]["routers"].values())
+    assert all(f"PathPrefix(`/{p}`)" in rules for p in urls)

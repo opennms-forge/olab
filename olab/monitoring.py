@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 from olab.allocate import Allocation, Node
-from olab.nics import nic_name
 from olab.spec import Component, Spec, monitoring_component
 
 PYROSCOPE_PORT = 4040
@@ -139,6 +138,37 @@ def _strip(prefix: str) -> dict[str, Any]:
     return {"stripPrefix": {"prefixes": [prefix]}}
 
 
+def _opennms_route(spec: Spec, alloc: Allocation, routers: dict, services: dict) -> None:
+    cores = _nodes(alloc, "opennms-core", spec)
+    if cores:
+        port = spec.components[cores[0].component].kind.ports["web"]
+        routers["opennms"] = _router("PathPrefix(`/opennms`)", "opennms")
+        services["opennms"] = _service(f"http://{cores[0].mgmt}:{port}")
+
+
+def _nl6_route(
+    spec: Spec, alloc: Allocation, routers: dict, middlewares: dict, services: dict
+) -> None:
+    sims = _nodes(alloc, "nl6", spec)
+    if sims:
+        port = spec.components[sims[0].component].kind.ports["api"]
+        routers["opensim"] = _router("PathPrefix(`/nl6`)", "opensim", "opensim-strip")
+        routers["opensim-assets"] = _router(
+            "PathPrefix(`/web`) || PathPrefix(`/api`) || Path(`/logo.png`)", "opensim"
+        )
+        middlewares["opensim-strip"] = _strip("/nl6")
+        services["opensim"] = _service(f"http://{sims[0].mgmt}:{port}")
+
+
+def optional_apps(spec: Spec, alloc: Allocation) -> list[str]:
+    """The kafka and pgadmin apps the monitoring VM serves, in route order."""
+    return [
+        name
+        for name, role in (("kafka", "broker"), ("pgadmin", "database"))
+        if _peer_addr(spec, alloc, role) is not None
+    ]
+
+
 def traefik_dynamic(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     routers: dict[str, Any] = {
         "grafana": _router("PathPrefix(`/grafana`)", "grafana"),
@@ -149,25 +179,11 @@ def traefik_dynamic(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     services: dict[str, Any] = {
         name: _service(_local(_LOCAL[name])) for name in ("grafana", "prometheus", "pyroscope")
     }
-    cores = _nodes(alloc, "opennms-core", spec)
-    if cores:
-        port = spec.components[cores[0].component].kind.ports["web"]
-        routers["opennms"] = _router("PathPrefix(`/opennms`)", "opennms")
-        services["opennms"] = _service(f"http://{cores[0].mgmt}:{port}")
-    for name in ("kafka", "pgadmin"):
-        role = "broker" if name == "kafka" else "database"
-        if _peer_addr(spec, alloc, role) is not None:
-            routers[name] = _router(f"PathPrefix(`/{name}`)", name)
-            services[name] = _service(_local(_LOCAL[name]))
-    sims = _nodes(alloc, "nl6", spec)
-    if sims:
-        port = spec.components[sims[0].component].kind.ports["api"]
-        routers["opensim"] = _router("PathPrefix(`/nl6`)", "opensim", "opensim-strip")
-        routers["opensim-assets"] = _router(
-            "PathPrefix(`/web`) || PathPrefix(`/api`) || Path(`/logo.png`)", "opensim"
-        )
-        middlewares["opensim-strip"] = _strip("/nl6")
-        services["opensim"] = _service(f"http://{sims[0].mgmt}:{port}")
+    _opennms_route(spec, alloc, routers, services)
+    for name in optional_apps(spec, alloc):
+        routers[name] = _router(f"PathPrefix(`/{name}`)", name)
+        services[name] = _service(_local(_LOCAL[name]))
+    _nl6_route(spec, alloc, routers, middlewares, services)
     return {"http": {"routers": routers, "middlewares": middlewares, "services": services}}
 
 
@@ -301,8 +317,6 @@ def monitoring_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) 
             {"host": db, "port": _peer_port(spec, comp, "database", "postgresql")} if db else None
         ),
         "olab_monitoring_cn": node.hostname,
-        # The outside NIC follows mgmt and the component's internal networks.
-        "olab_monitoring_outside_nic": nic_name(alloc.provider, 1 + len(comp.networks)),
     }
 
 

@@ -15,8 +15,9 @@ from urllib.parse import quote
 
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
+from olab.gateway import gateway_boot
 from olab.image import BASE_IMAGE
-from olab.spec import Component, Outside, Spec, monitoring_component
+from olab.spec import Component, Outside, Spec, gateway_component
 from olab.wiring import nic_name, routes
 
 ADMIN_USER = "olab"
@@ -34,28 +35,45 @@ def _mac(deployment: str, node_key: str, index: int, provider: str = "kvm") -> s
     return "52:54:00:" + ":".join(f"{b:02x}" for b in digest[:3])
 
 
-def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict[str, Any]]:
-    """NIC 0 is mgmt, then the component's networks in spec order, then outside.
-
-    Only a monitoring component has an outside NIC. Its default route leaves there, so
-    its mgmt NIC has no gateway.
-    """
-    mgmt = cfg.mgmt
-    comp = spec.components[node.component]
-    nics = [
-        {
-            "name": nic_name(cfg.name, 0),
-            "network": "mgmt",
+def _mgmt_nic(alloc: Allocation, cfg: ProviderConfig, node, comp: Component) -> dict[str, Any]:
+    """NIC 0. In a gateway lab it sits on the isolated mgmt network, else on the provider's."""
+    if alloc.isolated_mgmt:
+        net = alloc.networks["mgmt"]
+        name = f"olab-{alloc.deployment}-mgmt"
+        gateway = None if comp.outside else str(alloc.gateway_address)
+        nic = {
+            "address": str(node.mgmt),
+            "prefix": net.cidr.prefixlen,
+            "gateway": gateway,
+            "bridge": cfg.internal_bridge if cfg.name == "proxmox" else None,
+            "vlan": net.vlan,
+            "libvirt_network": name if cfg.name == "kvm" else None,
+        }
+        if cfg.name == "vmware":
+            nic["portgroup"] = name
+    else:
+        mgmt = cfg.mgmt
+        nic = {
             "address": str(node.mgmt),
             "prefix": mgmt.cidr.prefixlen,
-            "gateway": None if comp.outside else str(mgmt.gateway),
+            "gateway": str(mgmt.gateway),
             "bridge": mgmt.bridge,
             "vlan": mgmt.vlan,
             "libvirt_network": mgmt.network,
         }
-    ]
-    if cfg.name == "vmware":
-        nics[0]["portgroup"] = mgmt.portgroup
+        if cfg.name == "vmware":
+            nic["portgroup"] = mgmt.portgroup
+    return {"name": nic_name(cfg.name, 0), "network": "mgmt", **nic}
+
+
+def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict[str, Any]]:
+    """NIC 0 is mgmt, then the component's networks in spec order, then outside.
+
+    Only a gateway component has an outside NIC. Its default route leaves there, so its
+    mgmt NIC has no gateway.
+    """
+    comp = spec.components[node.component]
+    nics = [_mgmt_nic(alloc, cfg, node, comp)]
     for i, name in enumerate(comp.networks, start=1):
         net = alloc.networks[name]
         nics.append(
@@ -74,8 +92,8 @@ def _nics(spec: Spec, alloc: Allocation, cfg: ProviderConfig, node) -> list[dict
             nics[-1]["portgroup"] = f"olab-{alloc.deployment}-{name}"
     if comp.outside:
         nics.append(_outside_nic(cfg, comp.outside, len(nics)))
-    if monitoring_component(spec):
-        # Only monitoring labs carry the key, so other labs render as before.
+    if gateway_component(spec):
+        # Only gateway labs carry the key, so other labs render as before.
         for nic in nics:
             nic.setdefault("dhcp", False)
     if cfg.name in ("kvm", "vmware"):
@@ -108,7 +126,7 @@ def _outside_nic(cfg: ProviderConfig, outside: Outside, index: int) -> dict[str,
 
 
 def _dns(comp: Component, cfg: ProviderConfig) -> list:
-    """The outside DNS servers of a monitoring node when the spec names any, else mgmt's."""
+    """The outside DNS servers of a gateway node when the spec names any, else mgmt's."""
     if comp.outside and comp.outside.dns:
         return comp.outside.dns
     return cfg.mgmt.dns
@@ -184,7 +202,7 @@ def render_vars(
     `pool_dir` (kvm only) is the directory of the storage pool, for the base image path.
     """
     node_routes = routes(spec, alloc)
-    monitoring = monitoring_component(spec) is not None
+    gateway = gateway_component(spec) is not None
     nodes = {}
     for node in alloc.nodes:
         comp = spec.components[node.component]
@@ -200,8 +218,12 @@ def render_vars(
             "routes": [{"to": to, "via": via} for to, via in node_routes[node.hostname]],
             "dns": [str(d) for d in _dns(comp, provider_cfg)],
         }
-        if monitoring:
+        if gateway:
             nodes[node.key]["outside_dhcp"] = bool(comp.outside and comp.outside.dhcp)
+            if comp.outside:
+                nodes[node.key]["gateway_boot"] = gateway_boot(alloc, provider_cfg.name)
+            else:
+                nodes[node.key]["dns"] = [str(alloc.gateway_address)]
     out = {
         "deployment": alloc.deployment,
         "nodes": nodes,
@@ -210,6 +232,6 @@ def render_vars(
         "admin_user": ADMIN_USER,
         **_provider_keys(provider_cfg, ssh_private_key, pool_dir),
     }
-    if monitoring and provider_cfg.name == "vmware":
+    if gateway and provider_cfg.name == "vmware":
         out["outside_portgroup"] = provider_cfg.outside.portgroup if provider_cfg.outside else None
     return out

@@ -13,7 +13,7 @@ providers:
     template_vm_id: 9100                  # printed by `olab prepare`; set it here
     vm_id_range: "7000-7999"
     mgmt: {bridge: vmbr0, vlan: null, cidr: 192.0.2.0/24, gateway: 192.0.2.1, dns: [192.0.2.1], range: "192.0.2.100-192.0.2.199"}
-    # outside: {bridge: vmbr2, vlan: 20}   # optional, the NIC a monitoring VM uses to reach the outside
+    # outside: {bridge: vmbr2, vlan: 20}   # optional, the NIC a gateway uses to reach the outside
     internal: {bridge: vmbr1, vlan_range: "3000-3099", cidr: 198.18.0.0/16}  # cidr is optional, this is the default
   kvm:
     uri: qemu+ssh://root@kvm.example.net/system
@@ -21,7 +21,7 @@ providers:
     storage_pool: default
     mgmt: {bridge: br0, cidr: 198.51.100.0/24, gateway: 198.51.100.1, dns: [198.51.100.1], range: "198.51.100.100-198.51.100.199"}
     # or, for a host without a lab bridge: mgmt: {network: olab-mgmt, ...} and `olab prepare` creates it as NAT
-    # outside: {bridge: br1}             # optional, or {network: name}; for a monitoring VM
+    # outside: {bridge: br1}             # optional, or {network: name}; for a gateway
     internal: {cidr: 198.18.0.0/16}       # optional, this is the default
   vmware:
     server: vcenter.example.net
@@ -36,5 +36,5 @@ providers:
     template: olab-ubuntu-26.04-20260927  # printed by `olab prepare`; set it here
     jump_host: olab@jump.example.net      # a host of yours on the mgmt network
     mgmt: {portgroup: PG-LAB-MGMT, cidr: 203.0.113.0/24, gateway: 203.0.113.1, dns: [203.0.113.1], range: "203.0.113.100-203.0.113.199"}
-    # outside: {portgroup: PG-LAB-OUT}    # optional, for a monitoring VM
+    # outside: {portgroup: PG-LAB-OUT}    # optional, for a gateway
     internal: {switch: DSwitch-Lab, vlan_range: "3000-3099", cidr: 198.18.0.0/16}  # cidr is optional, this is the default

@@ -205,11 +205,35 @@ def test_monitoring_host_vars(tmp_path):
     assert v["olab_monitoring_datasources"] == grafana_datasources(spec, alloc)
 
 
-def test_monitoring_outside_nic(tmp_path):
+def test_monitoring_vars_have_no_outside_nic(tmp_path):
     spec, alloc = _setup(tmp_path)
-    v = host_vars(spec, alloc)[f"{PREFIX}-monitor"]
-    # mgmt is ens18, db and msgbus are ens19 and ens20, so the outside NIC is ens21.
-    assert v["olab_monitoring_outside_nic"] == "ens21"
+    assert "olab_monitoring_outside_nic" not in host_vars(spec, alloc)[f"{PREFIX}-monitor"]
+
+
+def test_monitor_traefik_routes_are_pinned(tmp_path):
+    spec, alloc = _setup(tmp_path)
+    http = traefik_dynamic(spec, alloc)["http"]
+    assert list(http["routers"]) == [
+        "grafana", "prometheus", "pyroscope", "opennms", "kafka", "pgadmin", "opensim",
+        "opensim-assets",
+    ]  # fmt: skip
+    assert http["routers"]["opensim"]["middlewares"] == ["opensim-strip"]
+    assert http["routers"]["opensim-assets"]["rule"] == (
+        "PathPrefix(`/web`) || PathPrefix(`/api`) || Path(`/logo.png`)"
+    )
+    assert http["middlewares"] == {
+        "pyroscope-strip": {"stripPrefix": {"prefixes": ["/pyroscope"]}},
+        "opensim-strip": {"stripPrefix": {"prefixes": ["/nl6"]}},
+    }
+    assert http["services"]["opennms"] == {
+        "loadBalancer": {"servers": [{"url": "http://192.0.2.102:8980"}]}
+    }
+    assert http["services"]["opensim"] == {
+        "loadBalancer": {"servers": [{"url": "http://192.0.2.104:8080"}]}
+    }
+    assert http["services"]["kafka"] == {
+        "loadBalancer": {"servers": [{"url": "http://host.docker.internal:8080"}]}
+    }
 
 
 def test_monitoring_host_vars_without_peers(tmp_path):

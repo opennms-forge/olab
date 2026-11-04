@@ -77,3 +77,19 @@ def _spec(tmp_path, **changes):
     path.parent.mkdir(exist_ok=True)
     path.write_text(yaml.safe_dump(data))
     return path
+
+
+def gateway_spec_file(tmp_path, outside=None, base=FIXTURE, name="lab") -> Path:
+    """Write `base` renamed to `name` with a gateway component `gw` and return its path."""
+    data = yaml.safe_load(base.read_text())
+    data["name"] = name
+    data["components"]["gw"] = {
+        "kind": "gateway",
+        "version": "1",
+        "size": "c1-m1",
+        "outside": outside or {"address": "dhcp"},
+    }
+    path = tmp_path / "gateway" / f"{name}.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data))
+    return path

@@ -1,0 +1,25 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+# Each restart reloads systemd itself, so it always starts the unit as last written.
+- name: Restart traefik
+  ansible.builtin.systemd_service:
+    name: traefik.service
+    state: restarted
+    daemon_reload: true
+
+- name: Reload sshd
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    state: reloaded
+
+- name: Restart olab-outside-firewall
+  ansible.builtin.systemd_service:
+    name: olab-outside-firewall.service
+    state: restarted
+    daemon_reload: true
+
+- name: Restart docker
+  ansible.builtin.systemd_service:
+    name: docker.service
+    state: restarted

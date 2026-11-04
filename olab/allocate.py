@@ -13,7 +13,7 @@ from itertools import islice
 from pathlib import Path
 
 from olab.config import ProviderConfig
-from olab.spec import Spec
+from olab.spec import Spec, gateway_component
 
 FILE = "allocation.json"
 FIRST_HOST = 10
@@ -52,6 +52,17 @@ class Allocation:
     deployment: str
     nodes: list[Node]
     networks: dict[str, Network]
+
+    @property
+    def isolated_mgmt(self) -> bool:
+        return "mgmt" in self.networks
+
+    @property
+    def gateway_address(self) -> IPv4Address | None:
+        """The mgmt address of the gateway node, None in a routed lab."""
+        if not self.isolated_mgmt:
+            return None
+        return _gateway_mgmt(self.networks["mgmt"].cidr)
 
     def to_json(self) -> dict:
         return {
@@ -111,10 +122,16 @@ def _load(path: Path) -> Allocation | None:
         raise AllocationError(f"{path}: unreadable allocation, fix or remove it") from e
 
 
+def _gateway_mgmt(cidr: IPv4Network) -> IPv4Address:
+    """The gateway's address on a lab's isolated mgmt network."""
+    return cidr.network_address + 1
+
+
 def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
     """Return what sibling deployments hold, as (provider, kind, value).
 
-    kind is "mgmt" (IPv4Address), "vm_id" (int) or "vlan" (int).
+    kind is "mgmt" (IPv4Address), "mgmt_net" (IPv4Network, a gateway lab's isolated mgmt),
+    "vm_id" (int) or "vlan" (int).
     """
     out: set[tuple[str, str, object]] = set()
     base = Path(state_root) / "deployments"
@@ -126,8 +143,11 @@ def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
         alloc = _load(d / FILE)
         if alloc is None:
             continue
+        if alloc.isolated_mgmt:
+            out.add((alloc.provider, "mgmt_net", alloc.networks["mgmt"].cidr))
         for n in alloc.nodes:
-            out.add((alloc.provider, "mgmt", n.mgmt))
+            if not alloc.isolated_mgmt:
+                out.add((alloc.provider, "mgmt", n.mgmt))
             if n.vm_id is not None:
                 out.add((alloc.provider, "vm_id", n.vm_id))
         for net in alloc.networks.values():
@@ -165,19 +185,41 @@ def _expand(spec: Spec) -> list[tuple[str, str, int]]:
     return out
 
 
+def _planned_networks(spec: Spec) -> list[str]:
+    """The networks to allocate: a gateway lab gets an isolated mgmt network first."""
+    return ["mgmt", *spec.networks] if gateway_component(spec) else list(spec.networks)
+
+
 def _matches(existing: Allocation, spec: Spec, planned) -> bool:
     if [n.key for n in existing.nodes] != [k for k, _, _ in planned]:
         return False
-    if list(existing.networks) != spec.networks:
+    if list(existing.networks) != _planned_networks(spec):
         return False
     return all(list(n.internal) == spec.components[n.component].networks for n in existing.nodes)
 
 
-def _internal_subnets(cfg: ProviderConfig, need: int) -> list[IPv4Network]:
-    """Return the first `need` /24s of the internal block, refusing any that clash with mgmt."""
+def _internal_subnets(
+    cfg: ProviderConfig, need: int, mgmt_taken: set[IPv4Network] | None = None
+) -> list[IPv4Network]:
+    """Return `need` /24s of the internal block, refusing any that clash with mgmt.
+
+    A routed lab (`mgmt_taken` is None) gets the first `need` /24s.
+    A gateway lab gets as its first /24 an isolated mgmt network no sibling uses,
+    then the first /24s other than that one.
+    """
     path = f"providers.{cfg.name}.internal.cidr"
     block = cfg.internal_cidr
-    subnets = list(islice(block.subnets(new_prefix=24), need))
+    if mgmt_taken is None:
+        subnets = list(islice(block.subnets(new_prefix=24), need))
+    else:
+        mgmt = next((n for n in block.subnets(new_prefix=24) if n not in mgmt_taken), None)
+        if mgmt is None:
+            raise AllocationError(
+                f"{path}: every /24 of {block} is the mgmt network of another gateway lab, "
+                f"widen it in the config"
+            )
+        rest = (n for n in block.subnets(new_prefix=24) if n != mgmt)
+        subnets = [mgmt, *islice(rest, need - 1)]
     if len(subnets) < need:
         raise AllocationError(
             f"{path}: need {need} /24 networks, {block} has {len(subnets)}, widen it in the config"
@@ -214,21 +256,27 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
         raise AllocationError(f"{len(planned)} nodes do not fit a /24 internal network")
 
     pname = provider_cfg.name
-    subnets = _internal_subnets(provider_cfg, len(spec.networks))
+    net_names = _planned_networks(spec)
+    isolated = "mgmt" in net_names
     taken = used(state_root, spec.name)
+    # known_hosts and the ssh ControlPath are shared by all providers, so block all providers.
+    mgmt_nets = {v for _, k, v in taken if k == "mgmt_net"} if isolated else None
+    subnets = _internal_subnets(provider_cfg, len(net_names), mgmt_nets)
     # Mgmt ranges may overlap across providers on one physical VLAN, so block all providers.
     mgmt_taken = {v for _, k, v in taken if k == "mgmt"}
     mgmt = provider_cfg.mgmt
-    addrs = _take(
-        _addresses(mgmt.range_start, mgmt.range_end),
-        mgmt_taken,
-        len(planned),
-        f"providers.{pname}.mgmt.range",
-        "management addresses",
-    )
+    addrs: list[IPv4Address] = []
+    if not isolated:
+        addrs = _take(
+            _addresses(mgmt.range_start, mgmt.range_end),
+            mgmt_taken,
+            len(planned),
+            f"providers.{pname}.mgmt.range",
+            "management addresses",
+        )
 
     vm_ids: list[int | None] = [None] * len(planned)
-    vlans: list[int | None] = [None] * len(spec.networks)
+    vlans: list[int | None] = [None] * len(net_names)
     if provider_cfg.vm_id_range is not None:
         lo, hi = provider_cfg.vm_id_range
         vm_ids = _take(
@@ -243,22 +291,30 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
         vlans = _take(
             range(lo, hi + 1),
             {v for p, k, v in taken if p == pname and k == "vlan"},
-            len(spec.networks),
+            len(net_names),
             f"providers.{pname}.internal.vlan_range",
             "VLAN ids",
         )
 
-    networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(spec.networks)}
+    networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(net_names)}
     nodes = []
     for i, (key, comp_name, index) in enumerate(planned):
         comp = spec.components[comp_name]
+        if isolated:
+            cidr = networks["mgmt"].cidr
+            if comp.kind.name == "gateway":
+                node_mgmt = _gateway_mgmt(cidr)
+            else:
+                node_mgmt = cidr.network_address + FIRST_HOST + i
+        else:
+            node_mgmt = addrs[i]
         nodes.append(
             Node(
                 key=key,
                 hostname=f"{spec.name}-{key}",
                 component=comp_name,
                 index=index,
-                mgmt=addrs[i],
+                mgmt=node_mgmt,
                 internal={
                     net: networks[net].cidr.network_address + FIRST_HOST + i
                     for net in comp.networks

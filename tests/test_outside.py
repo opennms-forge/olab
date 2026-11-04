@@ -9,6 +9,7 @@ import pytest
 
 from olab import outside
 from olab.allocate import Network, Node
+from olab.kinds import KINDS
 from olab.outside import (
     OutsideAddressError,
     domifaddr_addresses,
@@ -16,13 +17,16 @@ from olab.outside import (
     pick_outside_address,
 )
 from olab.run import RunError
-from olab.spec import Outside, load_spec, monitoring_component
+from olab.sizes import parse_size
+from olab.spec import Component, Outside, load_spec
 from olab.tofu import _mac
-from tests.helpers import ROOT, FakeRunner
+from tests.helpers import FIXTURE, FakeRunner
 
 MGMT = IPv4Network("192.0.2.0/24")
 INTERNAL = IPv4Network("10.42.0.0/24")
-HOST = "core-kafka-monitor-monitor"
+LAB_INTERNAL = IPv4Network("198.18.0.0/16")
+ISOLATED_MGMT = IPv4Network("198.18.0.0/24")
+HOST = "lab-gw"
 
 
 class SeqRunner(FakeRunner):
@@ -41,15 +45,19 @@ class SeqRunner(FakeRunner):
         return self.outputs.pop(0) if capture and self.outputs else ("" if capture else None)
 
 
-def _setup(provider="proxmox", address="dhcp"):
-    spec = load_spec(ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml")
-    comp = monitoring_component(spec)
-    comp.outside = Outside(address=address)
-    node = Node("monitor", HOST, comp.name, 0, IPv4Address("192.0.2.101"))
-    alloc = SimpleNamespace(
-        deployment="core-kafka-monitor", nodes=[node], networks={"i": Network("i", INTERNAL)}
+def _setup(provider="proxmox", address="dhcp", mgmt=MGMT):
+    spec = load_spec(FIXTURE)
+    comp = Component("gw", KINDS["gateway"], "1", parse_size("c1-m1"), outside=Outside(address))
+    spec.components["gw"] = comp
+    node = Node("gw", HOST, comp.name, 0, IPv4Address("198.18.0.1"))
+    networks = {"mgmt": Network("mgmt", ISOLATED_MGMT), "i": Network("i", INTERNAL)}
+    alloc = SimpleNamespace(deployment="lab", nodes=[node], networks=networks)
+    pcfg = SimpleNamespace(
+        name=provider,
+        mgmt=SimpleNamespace(cidr=mgmt),
+        internal_cidr=LAB_INTERNAL,
+        jump_host="olab@jump",
     )
-    pcfg = SimpleNamespace(name=provider, mgmt=SimpleNamespace(cidr=MGMT), jump_host="olab@jump")
     cfg = SimpleNamespace(ssh_private_key=Path("/k/id"))
     return spec, alloc, pcfg, cfg
 
@@ -84,7 +92,7 @@ def test_fixed_address_needs_no_runner_call():
     assert r.calls == []
 
 
-def test_no_monitoring_returns_none():
+def test_no_gateway_returns_none():
     spec, alloc, pcfg, cfg = _setup()
     spec.components = {}
     r = FakeRunner()
@@ -96,11 +104,11 @@ def test_dhcp_proxmox_retries_then_returns():
     spec, alloc, pcfg, cfg = _setup()
     good = json.dumps(
         {
-            "monitor": {
+            "gw": {
                 "lo": ["127.0.0.1"],
                 "docker0": ["198.19.0.1"],
-                "ens18": ["192.0.2.101"],
-                "ens21": ["203.0.113.77"],
+                "ens18": ["198.18.0.1"],
+                "ens19": ["203.0.113.77"],
             }
         }
     )
@@ -119,28 +127,28 @@ def test_dhcp_proxmox_retries_then_returns():
 
 def test_dhcp_proxmox_ignores_other_nics():
     spec, alloc, pcfg, cfg = _setup()
-    only_docker = json.dumps({"monitor": {"docker0": ["198.19.0.1"], "ens21": []}})
+    only_docker = json.dumps({"gw": {"docker0": ["198.19.0.1"], "ens19": []}})
     with pytest.raises(OutsideAddressError):
         outside_address(SeqRunner([only_docker] * 200), cfg, pcfg, spec, alloc, Path("/t"), {})
 
 
 def test_dhcp_vmware_uses_default_address():
     spec, alloc, pcfg, cfg = _setup("vmware")
-    r = SeqRunner([json.dumps({"monitor": None}), json.dumps({"monitor": "203.0.113.78"})])
+    r = SeqRunner([json.dumps({"gw": None}), json.dumps({"gw": "203.0.113.78"})])
     got = outside_address(r, cfg, pcfg, spec, alloc, Path("/t"), {})
     assert got == IPv4Address("203.0.113.78")
     assert r.calls[0][0][-1] == "default_address"
 
 
-def _kvm_table(outside_name="enp4s0", outside_mac=None):
-    mac = outside_mac or _mac("core-kafka-monitor", "monitor", 3)
+def _kvm_table(outside_name="enp2s0", outside_mac=None):
+    mac = outside_mac or _mac("lab", "gw", 1)
     return (
         " Name       MAC address          Protocol     Address\n"
         "-------------------------------------------------------\n"
         " docker0    02:42:ac:11:00:01    ipv4         198.19.0.1/16\n"
         " lo         00:00:00:00:00:00    ipv4         127.0.0.1/8\n"
         " -          -                    ipv6         ::1/128\n"
-        " enp1s0     52:54:00:aa:bb:01    ipv4         192.0.2.101/24\n"
+        " enp1s0     52:54:00:aa:bb:01    ipv4         198.18.0.1/24\n"
         " enp3s0     52:54:00:aa:bb:03    ipv4         198.51.100.33/24\n"
         f" {outside_name:<10} {mac}    ipv6         fe80::1/64\n"
         " -          -                    ipv4         203.0.113.77/24\n"
@@ -158,9 +166,9 @@ def test_dhcp_kvm_parses_domifaddr():
 
 
 def test_domifaddr_matches_by_mac_when_renamed():
-    mac = _mac("core-kafka-monitor", "monitor", 3)
+    mac = _mac("lab", "gw", 1)
     table = _kvm_table(outside_name="eth9")
-    assert domifaddr_addresses(table, "enp4s0", mac) == ["203.0.113.77"]
+    assert domifaddr_addresses(table, "enp2s0", mac) == ["203.0.113.77"]
     assert domifaddr_addresses(table, "enp9s0", "52:54:00:00:00:00") == []
 
 
@@ -168,7 +176,7 @@ def test_dhcp_gives_up(monkeypatch):
     monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 3)
     spec, alloc, pcfg, cfg = _setup()
     with pytest.raises(
-        OutsideAddressError, match=f"{HOST} got no outside address on ens21 after 3 attempts"
+        OutsideAddressError, match=f"{HOST} got no outside address on ens19 after 3 attempts"
     ):
         outside_address(SeqRunner([]), cfg, pcfg, spec, alloc, Path("/t"), {})
 
@@ -176,7 +184,7 @@ def test_dhcp_gives_up(monkeypatch):
 def test_dhcp_error_names_candidates_and_last_error(monkeypatch):
     monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 2)
     spec, alloc, pcfg, cfg = _setup()
-    seen = json.dumps({"monitor": {"ens21": ["169.254.3.4"]}})
+    seen = json.dumps({"gw": {"ens19": ["169.254.3.4"]}})
     err = RunError(["tofu"], 1, output="Warning: x\nError: agent not running")
     r = SeqRunner([err, seen])
     with pytest.raises(OutsideAddressError) as e:
@@ -199,7 +207,7 @@ def test_dhcp_prints_one_line_per_attempt(monkeypatch, capsys):
 
 def test_dhcp_kvm_retries_after_run_error():
     spec, alloc, pcfg, cfg = _setup("kvm")
-    table = " enp4s0  52:54:00:aa:bb:03  ipv4  203.0.113.77/24\n"
+    table = " enp2s0  52:54:00:aa:bb:03  ipv4  203.0.113.77/24\n"
     r = SeqRunner([RunError(["ssh"], 1), table])
     got = outside_address(r, cfg, pcfg, spec, alloc, Path("/t"), {})
     assert got == IPv4Address("203.0.113.77")
@@ -211,6 +219,20 @@ def test_dhcp_all_run_errors_give_up(monkeypatch):
     spec, alloc, pcfg, cfg = _setup("kvm")
     r = SeqRunner([RunError(["ssh"], 1), RunError(["ssh"], 1)])
     with pytest.raises(
-        OutsideAddressError, match=f"{HOST} got no outside address on enp4s0 after 2"
+        OutsideAddressError, match=f"{HOST} got no outside address on enp2s0 after 2"
     ):
         outside_address(r, cfg, pcfg, spec, alloc, Path("/t"), {})
+
+
+def test_outside_dhcp_lease_in_provider_mgmt_cidr_is_accepted():
+    spec, alloc, pcfg, cfg = _setup(mgmt=IPv4Network("198.51.100.0/24"))
+    r = SeqRunner([json.dumps({"gw": {"ens19": ["198.51.100.67"]}})])
+    got = outside_address(r, cfg, pcfg, spec, alloc, Path("/t"), {})
+    assert got == IPv4Address("198.51.100.67")
+
+
+def test_outside_dhcp_skips_isolated_mgmt_and_internal():
+    spec, alloc, pcfg, cfg = _setup()
+    seen = json.dumps({"gw": {"ens19": ["198.18.0.1", "198.18.1.10", "203.0.113.85"]}})
+    got = outside_address(SeqRunner([seen]), cfg, pcfg, spec, alloc, Path("/t"), {})
+    assert got == IPv4Address("203.0.113.85")

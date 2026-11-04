@@ -4,6 +4,8 @@ import json
 import shlex
 import shutil
 import stat
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -11,9 +13,11 @@ import yaml
 import olab
 import olab.config
 from olab import cli
+from olab.config import ConfigError
 from olab.run import RunError
 from olab.secrets import KEYS
-from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec
+from olab.spec import load_spec
+from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec, gateway_spec_file
 
 
 def test_up_call_order(lab):
@@ -360,110 +364,213 @@ def test_up_with_monitoring_adds_monitoring_secrets(lab):
     }
 
 
-def test_up_refuses_monitoring_without_outside(lab, capsys):
-    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+def _gateway_up(lab, outside=None, runner_cls=FakeRunner):
+    """A gateway lab on Proxmox with an outside network; tofu reports 203.0.113.77 on ens19."""
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    spec = gateway_spec_file(lab["tmp"], outside)
+    r = runner_cls(stdout={"tofu": json.dumps({"gw": {"ens19": ["203.0.113.77"]}})})
+    return spec, r
+
+
+def _applies(r):
+    return [a for a, _, _ in r.calls if a[0] == "tofu" and "apply" in a]
+
+
+def test_up_refuses_gateway_without_outside(lab, capsys):
+    spec = gateway_spec_file(lab["tmp"])
     r = FakeRunner()
     assert cli.main(["up", "-f", str(spec)], runner=r) == 2
     assert r.calls == []
-    assert not (lab["state"] / "deployments" / "core-kafka-monitor").exists()
+    assert not (lab["state"] / "deployments" / "lab").exists()
     err = capsys.readouterr().err
-    assert "no outside network" in err and "providers.proxmox.outside" in err
+    assert "the spec has a gateway component but the provider has no outside network" in err
+    assert "providers.proxmox.outside" in err
 
 
-def test_up_monitoring_without_outside_address_is_partial(lab, monkeypatch, capsys):
+def test_up_applies_the_gateway_first(lab):
+    spec, r = _gateway_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    applies = _applies(r)
+    assert len(applies) == 2
+    assert applies[0][-1] == '-target=proxmox_virtual_environment_vm.vm["gw"]'
+    assert not any(a.startswith("-target") for a in applies[1])
+
+
+def test_up_waits_for_gateway_nat_before_the_full_apply(lab):
+    known = lab["state"] / "known_hosts"
+    known.parent.mkdir(parents=True)
+    known.write_text("")
+    spec, r = _gateway_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    calls = [a for a, _, _ in r.calls]
+    target = next(i for i, a in enumerate(calls) if any(x.startswith("-target") for x in a))
+    lookup = next(i for i, a in enumerate(calls) if a[:1] == ["tofu"] and "output" in a)
+    forget = calls.index(["ssh-keygen", "-R", "203.0.113.77", "-f", str(known)])
+    ready = next(i for i, a in enumerate(calls) if a[0] == "ssh")
+    full = next(i for i, a in enumerate(calls) if a[:1] == ["tofu"] and "apply" in a and i > ready)
+    assert target < lookup < forget < ready < full
+    probe = calls[ready]
+    assert "olab@203.0.113.77" in probe
+    assert not any(a.startswith("ProxyCommand=") for a in probe)
+    assert "cloud-init status --wait" in probe[-1]
+    assert "systemctl is-active" in probe[-1] and "olab-gateway.service" in probe[-1]
+
+
+def test_up_gateway_nat_never_up_is_partial(lab, capsys):
+    class NatDown(FakeRunner):
+        def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
+            out = super().run(argv, env, cwd, quiet=quiet, capture=capture)
+            if argv[0] == "ssh":
+                raise RunError(argv, 3, output="inactive")
+            return out
+
+    spec, r = _gateway_up(lab, runner_cls=NatDown)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 1
+    assert len([a for a, _, _ in r.calls if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
+    assert len(_applies(r)) == 1
+    assert "ansible-playbook" not in r.argv0s()
+    err = capsys.readouterr().err
+    assert "lab-gw (203.0.113.77)" in err and "NAT never came up" in err
+    assert "partially created" in err
+
+
+def test_up_rerun_on_a_running_gateway_lab_is_a_no_op(lab):
+    spec, r = _gateway_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    d = lab["state"] / "deployments" / "lab"
+    alloc = (d / "allocation.json").read_text()
+    tfvars = (d / "tofu" / "olab.auto.tfvars.json").read_text()
+    _, again = _gateway_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=again) == 0
+    assert (d / "allocation.json").read_text() == alloc
+    assert (d / "tofu" / "olab.auto.tfvars.json").read_text() == tfvars
+    assert _applies(again) == _applies(r)
+
+
+def test_up_gateway_without_outside_address_is_partial(lab, monkeypatch, capsys):
     monkeypatch.setattr(cli, "SSH_ATTEMPTS", 2)
     monkeypatch.setattr("olab.outside._sleep", lambda s: None)
-    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
-    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
+    spec, _ = _gateway_up(lab)
     r = FakeRunner(stdout={"tofu": "{}"})
     assert cli.main(["up", "-f", str(spec)], runner=r) == 1
     err = capsys.readouterr().err
-    assert "core-kafka-monitor-monitor got no outside address on ens21 after 2 attempts" in err
+    assert "lab-gw got no outside address on ens19 after 2 attempts" in err
     assert "partially created" in err
     assert "ansible-playbook" not in r.argv0s()
 
 
-def _monitoring_up(lab, runner_cls=FakeRunner):
-    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
-    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
-    r = runner_cls(stdout={"tofu": json.dumps({"monitor": {"ens21": ["203.0.113.77"]}})})
-    return spec, r
-
-
-def test_up_waits_for_monitor_first(lab, capsys):
-    spec, r = _monitoring_up(lab)
+def test_up_waits_for_gateway_first(lab, capsys):
+    spec, r = _gateway_up(lab)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    # The NAT readiness probe, then the gateway, then three lab VMs behind it.
     waits = [a for a, _, _ in r.calls if a[0] == "ssh"]
-    first = waits[0]
-    assert "olab@203.0.113.77" in first
-    assert not any(a.startswith("ProxyCommand=") for a in first)
-    assert len(waits) == 6
-    for argv in waits[1:]:
+    assert len(waits) == 5
+    for argv in waits[:2]:
+        assert "olab@203.0.113.77" in argv
+        assert not any(a.startswith("ProxyCommand=") for a in argv)
+    for argv in waits[2:]:
         proxy = [a for a in argv if a.startswith("ProxyCommand=")]
         assert len(proxy) == 1 and proxy[0].endswith("-W %h:%p olab@203.0.113.77")
     assert "jump host olab@203.0.113.77" in capsys.readouterr().out
-    d = lab["state"] / "deployments" / "core-kafka-monitor"
+    d = lab["state"] / "deployments" / "lab"
     inv = yaml.safe_load((d / "inventory.yml").read_text())
-    assert inv["all"]["hosts"]["core-kafka-monitor-monitor"]["ansible_host"] == "203.0.113.77"
+    assert inv["all"]["hosts"]["lab-gw"]["ansible_host"] == "203.0.113.77"
     ep = json.loads((d / "endpoints.json").read_text())
-    assert ep["components"]["monitor"]["urls"]["grafana"] == "https://203.0.113.77/grafana/"
+    assert ep["components"]["gw"]["hosts"][0]["outside"] == "203.0.113.77"
 
 
 def test_up_forgets_outside_host_key(lab):
     known = lab["state"] / "known_hosts"
     known.parent.mkdir(parents=True)
     known.write_text("")
-    spec, r = _monitoring_up(lab)
+    spec, r = _gateway_up(lab)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 0
     removed = [a[2] for a, _, _ in r.calls if a[0] == "ssh-keygen"]
     assert "203.0.113.77" in removed
 
 
-def test_up_summary_shows_monitor_outside_and_urls(lab, capsys):
-    spec, r = _monitoring_up(lab)
+def test_up_summary_shows_gateway_outside(lab, capsys):
+    spec, r = _gateway_up(lab)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 0
     out = capsys.readouterr().out.splitlines()
-    mon = next(line for line in out if line.startswith("  monitor "))
-    assert "203.0.113.77" in mon and "192.0.2." not in mon
-    i = out.index(mon)
-    assert out[i + 1] == "    https://203.0.113.77/grafana/"
-    urls = [line.strip() for line in out[i + 1 :] if line.startswith("    https://")]
-    assert len(urls) == 7
+    gw = next(line for line in out if line.startswith("  gw "))
+    assert "lab-gw" in gw and "203.0.113.77" in gw and "198.18." not in gw
 
 
-def test_up_refuses_fixed_outside_in_mgmt(lab, tmp_path, capsys):
-    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
-    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    data = yaml.safe_load((ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml").read_text())
-    data["components"]["monitor"]["outside"] = {
-        "address": "192.0.2.250/24",
-        "gateway": "192.0.2.1",
-        "dns": ["192.0.2.1"],
-    }
-    path = tmp_path / "fixed.yml"
-    path.write_text(yaml.safe_dump(data))
+def _fixed(address):
+    gateway = str(IPv4Interface(address).network.network_address + 1)
+    return {"address": address, "gateway": gateway, "dns": [gateway]}
+
+
+def _fixed_outside(lab, address):
+    spec, _ = _gateway_up(lab, _fixed(address))
     r = FakeRunner()
-    assert cli.main(["up", "-f", str(path)], runner=r) == 2
-    assert r.calls == []
-    err = capsys.readouterr().err
-    assert "components.monitor.outside.address" in err and "mgmt" in err
+    return cli.main(["up", "-f", str(spec)], runner=r), r
 
 
-def test_up_refuses_fixed_outside_in_internal_block(lab, tmp_path, capsys):
-    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
-    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    data = yaml.safe_load((ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml").read_text())
-    data["components"]["monitor"]["outside"] = {
-        "address": "198.18.200.5/24",
-        "gateway": "198.18.200.1",
-        "dns": ["198.18.200.1"],
-    }
-    path = tmp_path / "fixed.yml"
-    path.write_text(yaml.safe_dump(data))
-    r = FakeRunner()
-    assert cli.main(["up", "-f", str(path)], runner=r) == 2
-    assert r.calls == []
+def test_up_refuses_fixed_outside_in_mgmt_range(lab, capsys):
+    code, r = _fixed_outside(lab, "192.0.2.150/24")
+    assert code == 2 and r.calls == []
     err = capsys.readouterr().err
-    assert "components.monitor.outside.address" in err and "internal" in err
+    assert "components.gw.outside.address" in err and "192.0.2.100-192.0.2.199" in err
+
+
+def test_up_refuses_fixed_outside_in_internal_block(lab, capsys):
+    code, r = _fixed_outside(lab, "198.18.200.5/24")
+    assert code == 2 and r.calls == []
+    err = capsys.readouterr().err
+    assert "components.gw.outside.address" in err and "internal" in err
+
+
+def _check_pcfg():
+    mgmt = SimpleNamespace(
+        cidr=IPv4Network("198.51.100.0/24"),
+        range_start=IPv4Address("198.51.100.176"),
+        range_end=IPv4Address("198.51.100.239"),
+        gateway=IPv4Address("198.51.100.1"),
+        dns=[IPv4Address("198.51.100.1"), IPv4Address("198.51.100.53")],
+    )
+    return SimpleNamespace(mgmt=mgmt, internal_cidr=IPv4Network("198.18.0.0/16"))
+
+
+def _fixed_spec(tmp_path, address):
+    return load_spec(gateway_spec_file(tmp_path, _fixed(address)))
+
+
+def test_fixed_outside_in_mgmt_range_is_refused(tmp_path):
+    with pytest.raises(ConfigError) as e:
+        cli._check_outside_address(_fixed_spec(tmp_path, "198.51.100.180/24"), _check_pcfg())
+    assert e.value.path == "components.gw.outside.address"
+
+
+def test_fixed_outside_in_mgmt_cidr_outside_range_passes(tmp_path):
+    cli._check_outside_address(_fixed_spec(tmp_path, "198.51.100.250/24"), _check_pcfg())
+
+
+@pytest.mark.parametrize(
+    ("address", "reason"),
+    [
+        ("198.51.100.0/24", "network address"),
+        ("198.51.100.255/24", "broadcast address"),
+        ("198.51.100.1/24", "mgmt gateway"),
+        ("198.51.100.53/24", "mgmt DNS server"),
+    ],
+)
+def test_fixed_outside_on_mgmt_infrastructure_is_refused(tmp_path, address, reason):
+    with pytest.raises(ConfigError) as e:
+        cli._check_outside_address(_fixed_spec(tmp_path, address), _check_pcfg())
+    assert e.value.path == "components.gw.outside.address"
+    assert reason in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("provider", "address"),
+    [
+        ("proxmox", 'proxmox_virtual_environment_vm.vm["gw"]'),
+        ("kvm", 'libvirt_domain.vm["gw"]'),
+        ("vmware", 'vsphere_virtual_machine.vm["gw"]'),
+    ],
+)
+def test_gateway_target_per_provider(provider, address):
+    assert cli._vm_resource(provider, "gw") == address

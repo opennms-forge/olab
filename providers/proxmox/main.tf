@@ -15,6 +15,40 @@ provider "proxmox" {
 }
 
 locals {
+  # A gateway routes the isolated mgmt network to outside from first boot. cloud-init
+  # writes files before it installs packages and runs commands, so runcmd can apply them.
+  # The unit reloads olab's nft table on every boot. It loads only that table, which the
+  # nft text deletes and recreates, and never flushes the ruleset.
+  gateway_unit = <<-EOT
+    [Unit]
+    Description=olab gateway NAT and forward rules
+    After=nftables.service
+
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft
+
+    [Install]
+    WantedBy=multi-user.target
+  EOT
+
+  gateway_files = {
+    for key, n in var.nodes : key => n.gateway_boot == null ? [] : [
+      { path = "/etc/olab/gateway.nft", content = n.gateway_boot.nft },
+      { path = "/etc/systemd/resolved.conf.d/olab-gateway.conf", content = n.gateway_boot.resolved },
+      { path = "/etc/sysctl.d/90-olab-forward.conf", content = n.gateway_boot.sysctl },
+      { path = "/etc/systemd/system/olab-gateway.service", content = local.gateway_unit },
+    ]
+  }
+
+  gateway_runcmd = [
+    ["sysctl", "--system"],
+    ["systemctl", "daemon-reload"],
+    ["systemctl", "enable", "--now", "olab-gateway.service"],
+    ["systemctl", "restart", "systemd-resolved"],
+  ]
+
   user_data = {
     for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode({
       hostname         = n.hostname
@@ -26,23 +60,24 @@ locals {
         lock_passwd         = true
         ssh_authorized_keys = [var.ssh_public_key]
       }]
-      # The provider waits for the guest agent to report addresses.
+      # The provider waits for the guest agent to report addresses. On a gateway the
+      # agent starts last, so a reporting agent means NAT, forward and DNS are up.
       package_update = true
-      packages       = ["qemu-guest-agent"]
-      runcmd         = [["systemctl", "enable", "--now", "qemu-guest-agent"]]
+      packages       = concat(["qemu-guest-agent"], n.gateway_boot == null ? [] : ["nftables"])
+      runcmd         = concat(n.gateway_boot == null ? [] : local.gateway_runcmd, [["systemctl", "enable", "--now", "qemu-guest-agent"]])
       # Turn off apt's periodic jobs before they can start. Unattended-upgrades restarted
       # sshd and networkd mid-playbook and dropped Ansible's connection (#79).
       # write_files runs before network-online.target, which apt-daily*.service wait for.
-      write_files = [{
+      write_files = concat([{
         path    = "/etc/apt/apt.conf.d/99olab-no-periodic"
         content = "APT::Periodic::Update-Package-Lists \"0\";\nAPT::Periodic::Unattended-Upgrade \"0\";\n"
-      }]
+      }], local.gateway_files[key])
     })])
   }
 
   # Netplan v2, matched by NIC name.
   # The default route and DNS go on the NIC with a gateway. That is mgmt, except on a
-  # monitoring node, where it is the outside NIC.
+  # gateway node, where it is the outside NIC.
   # Each extra route goes on the NIC whose network holds its next hop.
   nic_routes = {
     for key, n in var.nodes : key => {
@@ -59,7 +94,7 @@ locals {
       ethernets = {
         for nic in n.nics : nic.name => merge(
           { match = { name = nic.name }, dhcp4 = nic.dhcp },
-          # A DHCP NIC (a monitoring node's outside NIC) takes its address from the network.
+          # A DHCP NIC (a gateway node's outside NIC) takes its address from the network.
           nic.dhcp ? {} : { addresses = ["${nic.address}/${nic.prefix}"] },
           nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
           length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },

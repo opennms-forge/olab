@@ -6,6 +6,14 @@
   roles:
     - olab_base
 
+# Harden the gateway before node_exporter or any other service listens on its outside NIC.
+- name: Deploy the gateway
+  hosts: gateway
+  gather_facts: true
+  become: true
+  roles:
+    - olab_gateway
+
 - name: Install node_exporter on every node of a monitored lab
   hosts: monitored
   gather_facts: false

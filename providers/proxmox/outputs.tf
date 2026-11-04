@@ -8,5 +8,5 @@ output "addresses" {
 
 output "guest_addresses" {
   value       = { for key, vm in proxmox_virtual_environment_vm.vm : key => zipmap(vm.network_interface_names, vm.ipv4_addresses) }
-  description = "IPv4 addresses the guest agent reports per node and interface name, for a monitoring node's DHCP outside address"
+  description = "IPv4 addresses the guest agent reports per node and interface name, for a gateway node's DHCP outside address"
 }

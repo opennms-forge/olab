@@ -17,18 +17,19 @@ import olab
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
 from olab.inventory import lab_jump_host
-from olab.spec import Spec, monitoring_component
+from olab.monitoring import optional_apps
+from olab.spec import Spec, gateway_component, monitoring_component
 from olab.wiring import _routed_cidr
 
-# Paths the monitoring VM's proxy serves, and the kind each needs; None is always there.
+# Paths the lab's proxy serves, and the kind each needs.
+# "monitoring" paths need the monitoring VM, which serves them.
+# kafka and pgadmin follow, when the monitoring VM serves them (see optional_apps).
 _URLS = {
-    "grafana": None,
-    "prometheus": None,
-    "pyroscope": None,
+    "grafana": "monitoring",
+    "prometheus": "monitoring",
+    "pyroscope": "monitoring",
     "opennms": "opennms-core",
     "nl6": "nl6",
-    "kafka": "kafka",
-    "pgadmin": "postgresql",
 }
 
 
@@ -38,9 +39,10 @@ GRAFANA_USER = "admin"
 PGADMIN_EMAIL = "admin@olab.lab"
 
 
-def _urls(spec: Spec, outside: IPv4Address) -> dict[str, str]:
+def _urls(spec: Spec, apps: list[str], address: str | IPv4Address) -> dict[str, str]:
     kinds = {c.kind.name for c in spec.components.values()}
-    return {p: f"https://{outside}/{p}/" for p, k in _URLS.items() if k is None or k in kinds}
+    paths = [p for p, k in _URLS.items() if k in kinds] + apps
+    return {p: f"https://{address}/{p}/" for p in paths}
 
 
 def build_endpoints(
@@ -49,10 +51,12 @@ def build_endpoints(
     provider_cfg: ProviderConfig,
     outside: IPv4Address | None = None,
 ) -> dict[str, Any]:
-    monitor = monitoring_component(spec) if outside else None
+    gateway = gateway_component(spec) if outside else None
+    monitor = monitoring_component(spec)
+    apps = optional_apps(spec, alloc)
     components: dict[str, Any] = {}
     for name, comp in spec.components.items():
-        is_monitor = monitor is not None and name == monitor.name
+        is_gateway = gateway is not None and name == gateway.name
         hosts = []
         for n in alloc.nodes:
             if n.component != name:
@@ -62,7 +66,7 @@ def build_endpoints(
                 "mgmt": str(n.mgmt),
                 "networks": {k: str(v) for k, v in n.internal.items()},
             }
-            if is_monitor:
+            if is_gateway:
                 host["outside"] = str(outside)
             hosts.append(host)
         entry: dict[str, Any] = {
@@ -74,10 +78,14 @@ def build_endpoints(
         cidr = _routed_cidr(comp)
         if cidr is not None:
             entry["sim_network"] = cidr
-        if is_monitor:
-            entry["urls"] = _urls(spec, outside)
+        if is_gateway:
+            entry["urls"] = _urls(spec, apps, outside)
+        elif monitor is not None and name == monitor.name:
+            # The monitor is the entry point only when the lab has no gateway.
+            if gateway is None:
+                entry["urls"] = _urls(spec, apps, hosts[0]["mgmt"])
             entry["logins"] = {"grafana": GRAFANA_USER}
-            if "pgadmin" in entry["urls"]:
+            if "pgadmin" in apps:
                 entry["logins"]["pgadmin"] = PGADMIN_EMAIL
         components[name] = entry
     external = {}

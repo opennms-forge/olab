@@ -1,0 +1,24 @@
+{# Copyright 2026 Ronny Trommer <ronny@no42.org> #}
+{# SPDX-License-Identifier: Apache-2.0 #}
+# {{ ansible_managed }}
+[Unit]
+Description=Traefik reverse proxy
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker stop traefik
+ExecStartPre=-/usr/bin/docker rm traefik
+ExecStart=/usr/bin/docker run --rm --name traefik \
+  --network host \
+  -e TZ={{ olab_gateway_tz }} \
+  -v {{ olab_gateway_config_dir }}/traefik/traefik.yml:/etc/traefik/traefik.yml:ro \
+  -v {{ olab_gateway_config_dir }}/traefik/dynamic:/etc/traefik/dynamic:ro \
+  -v {{ olab_gateway_config_dir }}/traefik/certs:/etc/traefik/certs:ro \
+  {{ olab_gateway_traefik_image }}
+ExecStop=/usr/bin/docker stop traefik
+
+[Install]
+WantedBy=multi-user.target

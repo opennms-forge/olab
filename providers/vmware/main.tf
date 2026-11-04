@@ -32,12 +32,14 @@ data "vsphere_distributed_virtual_switch" "dvs" {
   datacenter_id = data.vsphere_datacenter.dc.id
 }
 
+# A gateway lab creates its mgmt port group with the internal ones, so there is nothing to look up.
 data "vsphere_network" "mgmt" {
+  count         = contains(keys(var.networks), "mgmt") ? 0 : 1
   name          = local.mgmt_portgroup
   datacenter_id = data.vsphere_datacenter.dc.id
 }
 
-# The pre-existing port group a monitoring node's outside NIC sits on.
+# The pre-existing port group a gateway node's outside NIC sits on.
 data "vsphere_network" "outside" {
   count         = var.outside_portgroup == null ? 0 : 1
   name          = var.outside_portgroup
@@ -56,7 +58,8 @@ data "vsphere_host" "host" {
 }
 
 locals {
-  # Every node's NIC 0 sits on the same, pre-existing management port group.
+  # Every node's NIC 0 sits on the same management port group. It is looked up only
+  # when it pre-exists, i.e. without mgmt in var.networks.
   mgmt_portgroup = one(distinct([for n in var.nodes : n.nics[0].portgroup]))
 
   # The allocation puts the same VLAN on every NIC of one network.
@@ -67,14 +70,49 @@ locals {
   }
 
   # Network id per NIC network: mgmt, outside and the internal port groups.
+  # In a gateway lab mgmt is one of the internal port groups.
   network_ids = merge(
-    { mgmt = data.vsphere_network.mgmt.id },
+    length(data.vsphere_network.mgmt) == 0 ? {} : { mgmt = data.vsphere_network.mgmt[0].id },
     var.outside_portgroup == null ? {} : { outside = data.vsphere_network.outside[0].id },
     { for name, g in vsphere_distributed_port_group.internal : name => g.id },
   )
 
+  # A gateway routes the isolated mgmt network to outside from first boot. cloud-init
+  # writes files before it installs packages and runs commands, so runcmd can apply them.
+  # The unit reloads olab's nft table on every boot. It loads only that table, which the
+  # nft text deletes and recreates, and never flushes the ruleset.
+  gateway_unit = <<-EOT
+    [Unit]
+    Description=olab gateway NAT and forward rules
+    After=nftables.service
+
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft
+
+    [Install]
+    WantedBy=multi-user.target
+  EOT
+
+  gateway_files = {
+    for key, n in var.nodes : key => n.gateway_boot == null ? [] : [
+      { path = "/etc/olab/gateway.nft", content = n.gateway_boot.nft },
+      { path = "/etc/systemd/resolved.conf.d/olab-gateway.conf", content = n.gateway_boot.resolved },
+      { path = "/etc/sysctl.d/90-olab-forward.conf", content = n.gateway_boot.sysctl },
+      { path = "/etc/systemd/system/olab-gateway.service", content = local.gateway_unit },
+    ]
+  }
+
+  gateway_runcmd = [
+    ["sysctl", "--system"],
+    ["systemctl", "daemon-reload"],
+    ["systemctl", "enable", "--now", "olab-gateway.service"],
+    ["systemctl", "restart", "systemd-resolved"],
+  ]
+
   user_data = {
-    for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode({
+    for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode(merge({
       hostname         = n.hostname
       manage_etc_hosts = true
       users = [{
@@ -85,16 +123,16 @@ locals {
         ssh_authorized_keys = [var.ssh_public_key]
       }]
       package_update = true
-      packages       = ["open-vm-tools"]
-      write_files = [{
+      packages       = concat(["open-vm-tools"], n.gateway_boot == null ? [] : ["nftables"])
+      write_files = concat([{
         path    = "/etc/apt/apt.conf.d/99olab-no-periodic"
         content = "APT::Periodic::Update-Package-Lists \"0\";\nAPT::Periodic::Unattended-Upgrade \"0\";\n"
-      }]
-    })])
+      }], local.gateway_files[key])
+    }, n.gateway_boot == null ? {} : { runcmd = local.gateway_runcmd }))])
   }
 
   # The default route and DNS go on the NIC with a gateway. That is mgmt, except on a
-  # monitoring node, where it is the outside NIC.
+  # gateway node, where it is the outside NIC.
   # Each extra route goes on the NIC whose network holds its next hop.
   nic_routes = {
     for key, n in var.nodes : key => {
@@ -112,7 +150,7 @@ locals {
       ethernets = {
         for nic in n.nics : nic.name => merge(
           { match = { macaddress = nic.mac }, dhcp4 = nic.dhcp },
-          # A DHCP NIC (a monitoring node's outside NIC) takes its address from the network.
+          # A DHCP NIC (a gateway node's outside NIC) takes its address from the network.
           nic.dhcp ? {} : { addresses = ["${nic.address}/${nic.prefix}"] },
           nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
           length(local.nic_routes[key][nic.name]) == 0 ? {} : { routes = local.nic_routes[key][nic.name] },

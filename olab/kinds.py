@@ -103,4 +103,13 @@ KINDS: dict[str, Kind] = {
         default_disk_gb=30,
         max_count=1,
     ),
+    "gateway": Kind(
+        name="gateway",
+        group="gateway",
+        role="olab_gateway",
+        version_var="olab_gateway_version",
+        ports={"https": 443},
+        default_disk_gb=10,
+        max_count=1,
+    ),
 }

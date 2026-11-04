@@ -63,19 +63,33 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 | `victoriametrics` | `victoriametrics` | `indigo423.opennms.stub_victoriametrics` | `victoriametrics_version` | 50 GiB | `http` 8428 |
 | `nl6` | `net_sim` | `labmonkeys.nl6.nl6` | `nl6_version` | 20 GiB | `api` 8080 |
 | `monitoring` | `monitoring` | `olab_monitoring` | `olab_monitoring_version`, a free label, use `"1"` | 30 GiB | `https` 443, see `urls` below |
+| `gateway` | `gateway` | `olab_gateway` | `olab_gateway_version`, a free label, use `"1"` | 10 GiB | `https` 443, see `urls` below |
 
 `kafka`, `elasticsearch`, `mimir` and `victoriametrics` run as one VM; a `count` above 1 is an error.
-`monitoring` runs as one VM and a spec has at most one.
+`monitoring` and `gateway` run as one VM and a spec has at most one of each.
+A `gateway` takes no `networks`.
 `opennms-minion` may have a `count`; all its VMs share one location.
 
 ### Monitoring fields
 
-Two more fields exist on a `monitoring` component.
+One more field exists on a `monitoring` component.
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
-| `outside` | yes, on `monitoring` only | mapping | How the monitor reaches the outside network. |
 | `profiling` | no | boolean | Default `true`. Installs Pyroscope agents on Core and Minion. |
+
+The monitor joins only the networks it lists.
+List the ones it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.
+The monitor has no outside NIC.
+`outside` on a monitor fails with `moved to a gateway component in olab 0.7.0; add a component of kind gateway and put outside there`.
+
+### Gateway fields
+
+One more field exists on a `gateway` component.
+
+| Field | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `outside` | yes | mapping | How the gateway reaches the outside network. |
 
 `outside` has these keys:
 
@@ -86,22 +100,52 @@ Two more fields exist on a `monitoring` component.
 | `dns` | with a CIDR | DNS servers for a fixed address. |
 
 ```yaml
+gw:
+  kind: gateway
+  version: "1"
+  size: c1-m1
+  outside: {address: 198.51.100.50/24, gateway: 198.51.100.1, dns: [198.51.100.1]}
+```
+
+`gateway` and `dns` are ignored with `dhcp`.
+`olab up` refuses a fixed address whose subnet overlaps the internal block, or that falls in the provider mgmt `range`, naming `components.<gateway>.outside.address`.
+It may fall in the provider mgmt `cidr`.
+Inside the provider mgmt `cidr` it also refuses the network and broadcast addresses, the mgmt `gateway` and any mgmt `dns` server.
+DHCP leases in the provider mgmt `cidr` are accepted.
+
+The gateway needs a provider `outside` network, see the config example.
+`olab up` refuses the spec when the provider has none.
+The outside network must give the gateway internet access, for apt, the guest agent and image pulls.
+
+A spec with a gateway gets an isolated mgmt network.
+olab takes a /24 and a VLAN for it from `internal.cidr` and `internal.vlan_range`.
+The gateway is its `.1`, and every other VM uses it as default gateway and only nameserver.
+
+Before, in 0.6.0, `outside` sat on the monitor:
+
+```yaml
 monitor:
   kind: monitoring
   version: "1"
   size: c2-m4
   networks: [db, msgbus]
-  outside: {address: 198.19.0.50/24, gateway: 198.19.0.1, dns: [198.19.0.1]}
+  outside: {address: 198.51.100.50/24, gateway: 198.51.100.1, dns: [198.51.100.1]}
 ```
 
-`gateway` and `dns` are ignored with `dhcp`.
-`olab up` refuses a fixed address whose subnet overlaps the mgmt network or the internal block, naming `components.<monitor>.outside.address`.
-The monitor joins only the networks it lists.
-List the ones it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.
+After, in 0.7.0, it sits on a gateway:
 
-The monitor needs a provider `outside` network, see the config example.
-`olab up` refuses the spec when the provider has none.
-The outside network must give the monitor internet access, for apt, the guest agent, image pulls and the Grafana plugin.
+```yaml
+monitor:
+  kind: monitoring
+  version: "1"
+  size: c2-m4
+  networks: [db, msgbus]
+gw:
+  kind: gateway
+  version: "1"
+  size: c1-m1
+  outside: {address: 198.51.100.50/24, gateway: 198.51.100.1, dns: [198.51.100.1]}
+```
 
 ### Wiring
 
@@ -178,9 +222,10 @@ On Proxmox an internal network is a VLAN on the configured internal bridge.
 On KVM it is an isolated libvirt network.
 On VMware vSphere it is a port group on the configured distributed switch, tagged with a VLAN from `internal.vlan_range`.
 
-The NIC order is `mgmt`, then the internal networks in the order listed, then `outside` last on a monitor.
-The monitor's default route goes out the `outside` NIC and its `mgmt` NIC has no gateway.
+The NIC order is `mgmt`, then the internal networks in the order listed, then `outside` last on a gateway.
+The gateway's default route goes out the `outside` NIC and its `mgmt` NIC has no gateway.
 Its DNS servers come from DHCP or from the spec's `dns`.
+Every other VM in a gateway lab has the gateway's mgmt address as default gateway and only nameserver.
 
 Guests name NIC *n* (0 is `mgmt`) `ens{18+n}` on Proxmox, `enp{n+1}s0` on KVM and `ens{160+32n}` on vSphere (`ens160`, `ens192`, `ens224`).
 
@@ -213,16 +258,20 @@ The key of each entry is the inventory host name.
 | `groups` | no | list of strings | Inventory groups the host joins. Default none. |
 | `vars` | no | mapping | Host variables. Default none. |
 
-In a monitoring lab, olab connects to the monitor directly on its outside address and to every other lab VM through it.
-The endpoints file then has `jump_host: olab@<outside>`, an `outside` key on the monitor host and `urls` and `logins` maps on the monitor component.
-`urls` always has `grafana`, `prometheus` and `pyroscope`, and `opennms`, `nl6`, `kafka` and `pgadmin` when the lab has them.
-`logins` gives the Grafana user `admin` and, when the lab has PostgreSQL, the pgAdmin user `admin@olab.lab`.
+In a gateway lab, olab connects to the gateway directly on its outside address and to every other lab VM through it.
+The endpoints file then has `jump_host: olab@<outside>` and an `outside` key on the gateway host.
+External hosts in a gateway lab keep the provider `jump_host`.
+Lab VMs reach them through NAT with the gateway's outside address as source, and they cannot reach lab VMs.
+In a gateway lab the `urls` map sits on the gateway component, and every URL is on the gateway's outside address.
+In a routed lab with a monitor, the `urls` map sits on the monitor component, with URLs on its mgmt address.
+`urls` has `grafana`, `prometheus` and `pyroscope` when the lab has a monitor, and `opennms`, `nl6`, `kafka` and `pgadmin` when the lab has them.
+`logins` sits on the monitor in both cases and gives the Grafana user `admin` and, when the lab has PostgreSQL, the pgAdmin user `admin@olab.lab`.
 Their passwords `grafana_admin_password` and `pgadmin_admin_password` are in `secrets.json`.
 Prometheus, Pyroscope and Kafbat have no login.
 Prometheus has its remote-write receiver on, and Kafbat is read-write.
 OpenNMS uses `admin`/`admin`.
-The outside network must be one you trust.
-Only tcp 22, 80 and 443 reach the monitor from the outside network, plus established traffic, ICMP and DHCP.
+In a gateway lab, the outside network must be one you trust.
+Only tcp 22, 80 and 443 reach the gateway from the outside network, plus established traffic, ICMP and DHCP.
 Every web tool is behind Traefik with a self-signed certificate.
 
 olab reaches an external host through the same jump host and SSH key as its own VMs.

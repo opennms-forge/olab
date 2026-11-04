@@ -1,0 +1,10 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+# The gateway's NAT and forward rules live in the inet olab_gateway table, loaded by
+# cloud-init through olab-gateway.service. This role never touches that table or unit.
+- name: Prepare the host
+  ansible.builtin.import_tasks: host.yml
+
+- name: Deploy Traefik
+  ansible.builtin.import_tasks: traefik.yml

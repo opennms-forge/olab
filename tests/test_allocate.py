@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 
 from olab import state
-from olab.allocate import AllocationError, allocate, release, used
+from olab.allocate import FIRST_HOST, AllocationError, allocate, release, used
 from olab.config import load_config
 from olab.spec import load_spec
+from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
@@ -227,3 +228,96 @@ def test_adding_monitoring_to_existing_lab_refused(tmp_path):
     allocate(plain, _pve(), tmp_path)
     with pytest.raises(AllocationError, match="run `olab down"):
         allocate(base, _pve(), tmp_path)
+
+
+def _gateway_spec(tmp_path, name="gw-lab"):
+    def add_gateway(d):
+        d["name"] = name
+        d["components"]["gw"] = {
+            "kind": "gateway",
+            "version": "1",
+            "size": "c1-m1",
+            "outside": {"address": "dhcp"},
+        }
+
+    src = tmp_path / "spec-src"
+    src.mkdir(exist_ok=True)
+    return load_spec(write_modified(src, add_gateway))
+
+
+def test_gateway_lab_gets_isolated_mgmt(tmp_path):
+    alloc = allocate(_gateway_spec(tmp_path), _pve(), tmp_path)
+    mgmt = alloc.networks["mgmt"]
+    assert mgmt.cidr == IPv4Network("198.18.0.0/24") and mgmt.vlan == 3000
+    assert alloc.networks["db"].cidr == IPv4Network("198.18.1.0/24")
+    assert alloc.networks["db"].vlan == 3001
+    gw = next(n for n in alloc.nodes if n.component == "gw")
+    assert gw.mgmt == IPv4Address("198.18.0.1") == alloc.gateway_address
+    others = [n.mgmt for n in alloc.nodes if n.component != "gw"]
+    assert len(set(others)) == len(others)
+    assert all(
+        a in mgmt.cidr and int(a) >= int(mgmt.cidr.network_address) + FIRST_HOST for a in others
+    )
+    assert all("mgmt" not in n.internal for n in alloc.nodes)
+
+
+def test_gateway_lab_leaves_mgmt_range_free(tmp_path):
+    pve = _pve()
+    allocate(_gateway_spec(tmp_path), pve, tmp_path)
+    routed = allocate(_spec(), pve, tmp_path)
+    assert routed.nodes[0].mgmt == pve.mgmt.range_start
+
+
+def test_gateway_lab_reallocates_unchanged(tmp_path):
+    first = allocate(_gateway_spec(tmp_path), _pve(), tmp_path)
+    assert allocate(_gateway_spec(tmp_path), _pve(), tmp_path) == first
+
+
+def test_routed_lab_has_no_isolated_mgmt(tmp_path):
+    alloc = allocate(_spec(), _pve(), tmp_path)
+    assert not alloc.isolated_mgmt and alloc.gateway_address is None
+
+
+def _mgmt_addrs(alloc):
+    return {n.mgmt for n in alloc.nodes}
+
+
+def test_gateway_labs_get_distinct_mgmt_networks(tmp_path):
+    a = allocate(_gateway_spec(tmp_path, "lab-a"), _pve(), tmp_path)
+    b = allocate(_gateway_spec(tmp_path, "lab-b"), _pve(), tmp_path)
+    assert a.networks["mgmt"].cidr != b.networks["mgmt"].cidr
+    assert a.networks["mgmt"].vlan != b.networks["mgmt"].vlan
+    assert not _mgmt_addrs(a) & _mgmt_addrs(b)
+
+
+def test_gateway_lab_mgmt_not_reused_for_its_own_networks(tmp_path):
+    allocate(_gateway_spec(tmp_path, "lab-a"), _pve(), tmp_path)
+    b = allocate(_gateway_spec(tmp_path, "lab-b"), _pve(), tmp_path)
+    cidrs = [n.cidr for n in b.networks.values()]
+    assert len(set(cidrs)) == len(cidrs)
+
+
+def test_released_gateway_mgmt_network_is_reused(tmp_path):
+    a = allocate(_gateway_spec(tmp_path, "lab-a"), _pve(), tmp_path)
+    b = allocate(_gateway_spec(tmp_path, "lab-b"), _pve(), tmp_path)
+    assert b.networks["mgmt"].cidr != a.networks["mgmt"].cidr
+    release("lab-a", tmp_path)
+    c = allocate(_gateway_spec(tmp_path, "lab-c"), _pve(), tmp_path)
+    assert c.networks["mgmt"].cidr == a.networks["mgmt"].cidr
+
+
+def test_gateway_mgmt_networks_exhausted(tmp_path):
+    cfg = _with_block("198.18.0.0/22")
+    for name in ("lab-a", "lab-b", "lab-c", "lab-d"):
+        allocate(_gateway_spec(tmp_path, name), cfg, tmp_path)
+    with pytest.raises(AllocationError, match=r"providers\.proxmox\.internal\.cidr: .*mgmt"):
+        allocate(_gateway_spec(tmp_path, "lab-e"), cfg, tmp_path)
+    assert not (tmp_path / "deployments" / "lab-e" / "allocation.json").exists()
+
+
+def test_gateway_labs_on_different_providers_get_distinct_mgmt_networks(tmp_path):
+    kvm = load_config(EXAMPLE).provider("kvm")
+    a = allocate(_gateway_spec(tmp_path, "lab-a"), kvm, tmp_path)
+    b = allocate(_gateway_spec(tmp_path, "lab-b"), _pve(), tmp_path)
+    assert a.networks["mgmt"].cidr != b.networks["mgmt"].cidr
+    assert not _mgmt_addrs(a) & _mgmt_addrs(b)
