@@ -115,6 +115,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); ou
 .tap { stroke: var(--ground); stroke-width: 2.5; }
 .addr { font-size: 12px; fill: var(--ink); font-variant-numeric: tabular-nums; }
 .rail-label, .addr { paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
+.group rect { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 6 4; }
+.group text { font-size: 12px; font-weight: 600; fill: var(--muted); letter-spacing: 0.02em; }
 .card rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
 .card.external rect { stroke-dasharray: 5 4; }
 .card { cursor: pointer; outline: none; }
@@ -148,7 +150,7 @@ const SVG = "http://www.w3.org/2000/svg";
 // Okabe-Ito: distinguishable with the common colour-vision deficiencies.
 const COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#F0E442"];
 const CARD_W = 172, CARD_H = 96, GAP = 28, PAD = 24;
-const TOP_Y = 44, CARD_DROP = 48, RAIL_GAP = 60, TAP_R = 9;
+const TOP_Y = 44, CARD_DROP = 48, RAIL_GAP = 60, TAP_R = 9, GROUP_CAPTION = 18;
 const $ = id => document.getElementById(id);
 let model = null;
 // null, {kind: "vm", name} or {kind: "net", name}; "mgmt" and "outside" name the top rails.
@@ -220,13 +222,14 @@ function draw() {
     ...model.external.map(e => ({ ...e, mgmt: e.address, networks: {}, external: true })),
   ];
   const nets = model.networks;
-  const OUT_Y = TOP_Y;
-  const MGMT_Y = TOP_Y + (model.outside ? RAIL_GAP : 0);
+  // Room above the outside rail for its group caption.
+  const OUT_Y = TOP_Y + GROUP_CAPTION;
+  const MGMT_Y = model.outside ? OUT_Y + RAIL_GAP : TOP_Y;
   const CARD_Y = MGMT_Y + CARD_DROP;
   const color = new Map(nets.map((n, i) => [n.name, COLORS[i % COLORS.length]]));
   const railY = new Map(nets.map((n, i) => [n.name, CARD_Y + CARD_H + 48 + i * RAIL_GAP]));
   const width = Math.max(PAD * 2 + hosts.length * (CARD_W + GAP) - GAP, 640);
-  const height = (nets.length ? railY.get(nets[nets.length - 1].name) : CARD_Y + CARD_H) + 40;
+  const height = (nets.length ? railY.get(nets[nets.length - 1].name) + GROUP_CAPTION + 52 : CARD_Y + CARD_H + 40);
   const svg = el("svg", {
     width, height, viewBox: `0 0 ${width} ${height}`, role: "group",
     "aria-label": `Wiring of ${model.deployment}`,
@@ -243,6 +246,23 @@ function draw() {
     if (!focus || focus.kind !== "net" || net === focus.name) return false;
     return !hosts.some(h => !hostDim(h) && onNet(h, net));
   };
+
+  // Group boxes behind everything. Each caption sits on the box's outer edge, left, where
+  // no drop line, tap or address is drawn.
+  const group = (top, bottom, caption, captionY) => {
+    const g = el("g", { class: "group" });
+    g.append(el("rect", { x: PAD / 2, y: top, width: width - PAD, height: bottom - top, rx: 10 }));
+    g.append(el("text", { x: PAD, y: captionY }, caption));
+    svg.append(g);
+  };
+  if (model.outside) {
+    const top = OUT_Y - 34 - GROUP_CAPTION;
+    group(top, OUT_Y + 32, "External Access", top + 16);
+  }
+  if (nets.length) {
+    const last = railY.get(nets[nets.length - 1].name);
+    group(railY.get(nets[0].name) - 40, last + 36 + GROUP_CAPTION, "Isolated Lab Networks", last + 30 + GROUP_CAPTION);
+  }
 
   // Rails first, so drops and cards sit on top.
   const mgmtCidr = model.mgmt.cidr;
@@ -294,7 +314,12 @@ function draw() {
     g.append(el("line", { class: dropCls, x1: cx, y1: topY, x2: cx, y2: CARD_Y }));
     if (h.outside && model.outside) {
       g.append(el("circle", { class: tapCls("tap", "outside"), cx, cy: OUT_Y, r: TAP_R, fill: "var(--outside)", style: "--c: var(--outside)" }));
-      g.append(el("text", { class: tapCls("addr", "outside"), x: cx + TAP_R + 4, y: OUT_Y + 22 }, h.outside));
+      // The full address is long; put it left of the tap when it would leave the group box.
+      const fits = cx + TAP_R + 4 + h.outside.length * 7 <= width - PAD;
+      g.append(el("text", {
+        class: tapCls("addr", "outside"), x: fits ? cx + TAP_R + 4 : cx - TAP_R - 4, y: OUT_Y + 22,
+        "text-anchor": fits ? "start" : "end",
+      }, h.outside));
     }
     if (h.mgmt) {
       g.append(el("circle", { class: tapCls("tap", "mgmt"), cx, cy: MGMT_Y, r: TAP_R, fill: "var(--mgmt)", style: "--c: var(--mgmt)" }));
