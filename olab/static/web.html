@@ -115,8 +115,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); ou
 .tap { stroke: var(--ground); stroke-width: 2.5; }
 .addr { font-size: 12px; fill: var(--ink); font-variant-numeric: tabular-nums; }
 .rail-label, .addr { paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
-.group rect { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 6 4; }
-.group text { font-size: 12px; font-weight: 600; fill: var(--muted); letter-spacing: 0.02em; }
+rect.group { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 6 4; }
+.group-caption { font-size: 12px; font-weight: 600; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
 .card rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
 .card.external rect { stroke-dasharray: 5 4; }
 .card { cursor: pointer; outline: none; }
@@ -227,13 +227,15 @@ function draw() {
   // In a gateway lab the Isolated Lab box starts above mgmt, so mgmt sits lower to clear
   // the External Access box.
   const MGMT_Y = model.outside ? OUT_Y + RAIL_GAP + 20 : TOP_Y;
-  const CARD_Y = MGMT_Y + CARD_DROP;
+  // The Isolated Lab box holds the VMs and internal networks, and mgmt in a gateway lab.
+  const lab = nets.length > 0 || Boolean(model.outside);
+  // Without a gateway the box starts between mgmt and the cards; leave room for its caption.
+  const CARD_Y = MGMT_Y + CARD_DROP + (lab && !model.outside ? GROUP_CAPTION : 0);
   const color = new Map(nets.map((n, i) => [n.name, COLORS[i % COLORS.length]]));
   const railY = new Map(nets.map((n, i) => [n.name, CARD_Y + CARD_H + 48 + i * RAIL_GAP]));
   const width = Math.max(PAD * 2 + hosts.length * (CARD_W + GAP) - GAP, 640);
-  // Bottom of the Isolated Lab box, drawn when the lab has internal networks or a gateway.
-  const labBottom = (nets.length ? railY.get(nets[nets.length - 1].name) + 36 : CARD_Y + CARD_H + 24) + GROUP_CAPTION;
-  const height = nets.length || model.outside ? labBottom + 16 : CARD_Y + CARD_H + 40;
+  const labBottom = nets.length ? railY.get(nets[nets.length - 1].name) + 36 : CARD_Y + CARD_H + 24;
+  const height = lab ? labBottom + 16 : CARD_Y + CARD_H + 40;
   const svg = el("svg", {
     width, height, viewBox: `0 0 ${width} ${height}`, role: "group",
     "aria-label": `Wiring of ${model.deployment}`,
@@ -251,24 +253,16 @@ function draw() {
     return !hosts.some(h => !hostDim(h) && onNet(h, net));
   };
 
-  // Group boxes behind everything. Each caption sits on the box's outer edge, left, where
-  // no drop line, tap or address is drawn.
-  const group = (top, bottom, caption, captionY) => {
-    const g = el("g", { class: "group" });
-    g.append(el("rect", { x: PAD / 2, y: top, width: width - PAD, height: bottom - top, rx: 10 }));
-    g.append(el("text", { x: PAD, y: captionY }, caption));
-    svg.append(g);
+  // Group boxes behind everything, captioned in the top right corner. The captions are drawn
+  // last, with a halo, so a drop line passing under one does not cut through it.
+  const captions = [];
+  const group = (top, bottom, caption) => {
+    svg.append(el("rect", { class: "group", x: PAD / 2, y: top, width: width - PAD, height: bottom - top, rx: 10 }));
+    captions.push(el("text", { class: "group-caption", x: width - PAD, y: top + 16, "text-anchor": "end" }, caption));
   };
-  if (model.outside) {
-    const top = OUT_Y - 34 - GROUP_CAPTION;
-    group(top, OUT_Y + 32, "External Access", top + 16);
-  }
-  // The lab's VMs and internal networks. mgmt is inside only in a gateway lab; otherwise it
-  // is the provider's shared mgmt network.
-  if (nets.length || model.outside) {
-    const top = model.outside ? MGMT_Y - 34 : CARD_Y - 14;
-    group(top, labBottom, "Isolated Lab", labBottom - 6);
-  }
+  if (model.outside) group(OUT_Y - 34 - GROUP_CAPTION, OUT_Y + 32, "External Access");
+  // mgmt is inside only in a gateway lab; otherwise it is the provider's shared mgmt network.
+  if (lab) group(model.outside ? MGMT_Y - 34 : CARD_Y - 14 - GROUP_CAPTION, labBottom, "Isolated Lab");
 
   // Rails first, so drops and cards sit on top.
   const mgmtCidr = model.mgmt.cidr;
@@ -366,6 +360,7 @@ function draw() {
     host.append(card);
     svg.append(host);
   });
+  svg.append(...captions);
   // A click on empty space clears the highlight.
   svg.addEventListener("click", () => toggle(null));
   box.append(svg);
