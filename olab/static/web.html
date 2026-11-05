@@ -224,12 +224,16 @@ function draw() {
   const nets = model.networks;
   // Room above the outside rail for its group caption.
   const OUT_Y = TOP_Y + GROUP_CAPTION;
-  const MGMT_Y = model.outside ? OUT_Y + RAIL_GAP : TOP_Y;
+  // In a gateway lab the Isolated Lab box starts above mgmt, so mgmt sits lower to clear
+  // the External Access box.
+  const MGMT_Y = model.outside ? OUT_Y + RAIL_GAP + 20 : TOP_Y;
   const CARD_Y = MGMT_Y + CARD_DROP;
   const color = new Map(nets.map((n, i) => [n.name, COLORS[i % COLORS.length]]));
   const railY = new Map(nets.map((n, i) => [n.name, CARD_Y + CARD_H + 48 + i * RAIL_GAP]));
   const width = Math.max(PAD * 2 + hosts.length * (CARD_W + GAP) - GAP, 640);
-  const height = (nets.length ? railY.get(nets[nets.length - 1].name) + GROUP_CAPTION + 52 : CARD_Y + CARD_H + 40);
+  // Bottom of the Isolated Lab box, drawn when the lab has internal networks or a gateway.
+  const labBottom = (nets.length ? railY.get(nets[nets.length - 1].name) + 36 : CARD_Y + CARD_H + 24) + GROUP_CAPTION;
+  const height = nets.length || model.outside ? labBottom + 16 : CARD_Y + CARD_H + 40;
   const svg = el("svg", {
     width, height, viewBox: `0 0 ${width} ${height}`, role: "group",
     "aria-label": `Wiring of ${model.deployment}`,
@@ -259,9 +263,11 @@ function draw() {
     const top = OUT_Y - 34 - GROUP_CAPTION;
     group(top, OUT_Y + 32, "External Access", top + 16);
   }
-  if (nets.length) {
-    const last = railY.get(nets[nets.length - 1].name);
-    group(railY.get(nets[0].name) - 40, last + 36 + GROUP_CAPTION, "Isolated Lab Networks", last + 30 + GROUP_CAPTION);
+  // The lab's VMs and internal networks. mgmt is inside only in a gateway lab; otherwise it
+  // is the provider's shared mgmt network.
+  if (nets.length || model.outside) {
+    const top = model.outside ? MGMT_Y - 34 : CARD_Y - 14;
+    group(top, labBottom, "Isolated Lab", labBottom - 6);
   }
 
   // Rails first, so drops and cards sit on top.
