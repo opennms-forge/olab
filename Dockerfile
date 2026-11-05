@@ -61,8 +61,13 @@ RUN python -m pip uninstall --yes --quiet pip \
 COPY ansible /opt/olab/ansible
 # --no-cache: after a transient Galaxy error, ansible-core's retry reads the empty cache entry the failed
 # request left behind and aborts with "Missing expected 'results' in ansible-galaxy cache".
-RUN ansible-galaxy collection install --no-deps --no-cache \
-      -r /opt/olab/ansible/requirements.yml -p /opt/olab/collections
+# ansible-core does not retry a collection tarball download, so a reset connection gets three attempts.
+RUN for i in 1 2 3; do \
+      ansible-galaxy collection install --no-deps --no-cache \
+        -r /opt/olab/ansible/requirements.yml -p /opt/olab/collections && break; \
+      [ "$i" = 3 ] && exit 1; \
+      echo "collection install failed, attempt $i of 3; retrying in 10 s" >&2; sleep 10; \
+    done
 
 # Fetch provider plugins once into the cache. The committed lock files decide the versions.
 COPY providers /opt/olab/providers

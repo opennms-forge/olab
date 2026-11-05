@@ -101,8 +101,13 @@ tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	tofu version
 
 # --no-cache: parallel CI jobs share the galaxy response cache, and a concurrent run corrupts it.
+# ansible-core does not retry a collection tarball download, so a reset connection gets three attempts.
 collections: ## Install the pinned Ansible collections into build/collections
-	ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-galaxy collection install --no-deps --no-cache -r ansible/requirements.yml -p build/collections
+	@for i in 1 2 3; do \
+	  ANSIBLE_COLLECTIONS_PATH="$(CURDIR)/build/collections" $(UV) run --locked ansible-galaxy collection install --no-deps --no-cache -r ansible/requirements.yml -p build/collections && exit 0; \
+	  [ $$i = 3 ] && exit 1; \
+	  echo "collections: install failed, attempt $$i of 3; retrying in 10 s" >&2; sleep 10; \
+	done
 
 check-identifiers: ## Fail on lab identifiers in tracked files (OLAB_DENYLIST adds hostname patterns)
 	python3 scripts/check-identifiers.py
