@@ -166,6 +166,9 @@ olab sets these role variables, unless `vars` sets them:
   The `stub_elasticsearch` role installs the OpenNMS drift plugin for the pair `es_version` and `drift_version`; an `elasticsearch` version other than the role default needs a matching `drift_version` in `vars`.
 - `opennms-core` that shares a network with a `mimir` or `victoriametrics` gets `opennms_remotewrite` enabled with that store's write and read URLs.
   One metric store per core.
+- `opennms-core` in a lab with a `gateway` or `monitoring` component gets `opennms_properties_webapp` with `opennms.web.base-url: https://%x%c/`.
+  Traefik serves `/opennms` over HTTPS there, and an `http://` base URL makes the browser block the web UI's scripts.
+  Without either, the core keeps the collection's default `http://%x%c/` for direct access on port 8980.
 - `opennms-minion` needs exactly one `kafka` on a shared network, and it must be the core's broker when the spec has a core.
   It gets `opennms_minion_kafka` with the broker as bootstrap server and `opennms_minion_controller` with the hostname as `id` and the instance name as `location`.
   Override the location with `vars: {opennms_minion_controller: {location: berlin}}`; the `id` stays.

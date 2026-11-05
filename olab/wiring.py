@@ -15,7 +15,14 @@ from olab.allocate import Allocation, Node
 from olab.gateway import gateway_vars
 from olab.monitoring import agent_vars, monitoring_vars
 from olab.nics import nic_name
-from olab.spec import Component, Spec, SpecError, _shared
+from olab.spec import (
+    Component,
+    Spec,
+    SpecError,
+    _shared,
+    gateway_component,
+    monitoring_component,
+)
 
 # The pinned stub_kafka role applies this dict verbatim for a single broker, so the
 # whole thing is written with the advertised address filled in.
@@ -72,6 +79,11 @@ def _routed_cidr(comp: Component) -> str | None:
 
 def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    # A gateway or monitor serves /opennms through Traefik over HTTPS, while Jetty
+    # sees plain HTTP. OpenNMS writes the base URL into every page, and an http://
+    # base on an https:// page fails the webapp's Content Security Policy.
+    if gateway_component(spec) is not None or monitoring_component(spec) is not None:
+        out["opennms_properties_webapp"] = {"opennms.web.base-url": "https://%x%c/"}
     if "database" in comp.peers:
         out["opennms_datasource_db_host"] = _addr(alloc, comp.peers["database"])
     if "broker" in comp.peers:

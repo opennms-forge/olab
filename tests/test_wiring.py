@@ -256,3 +256,34 @@ def test_core_single_host_vars_unchanged(tmp_path):
         for h, hv in golden["all"]["hosts"].items()
     }
     assert host_vars(*_setup(tmp_path)[:2]) == want
+
+
+GATEWAY = Path(__file__).parent / "fixtures" / "core-kafka-gateway.yml"
+MONITOR = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
+HTTPS_BASE = {"opennms.web.base-url": "https://%x%c/"}
+
+
+@pytest.mark.parametrize("fixture", [GATEWAY, MONITOR], ids=["gateway", "monitor"])
+def test_core_base_url_https_behind_traefik(tmp_path, fixture):
+    spec, alloc, _ = _setup(tmp_path, fixture=fixture)
+    v = host_vars(spec, alloc)[f"{spec.name}-core"]
+    assert v["opennms_properties_webapp"] == HTTPS_BASE
+
+
+def test_core_base_url_default_without_traefik(tmp_path):
+    v = host_vars(*_setup(tmp_path)[:2])["core-single-core"]
+    assert "opennms_properties_webapp" not in v
+
+
+def test_core_base_url_spec_vars_win(tmp_path):
+    def m(s):
+        s.components["core"].vars["opennms_properties_webapp"] = {
+            "opennms.web.base-url": "https://lab.example.net%c/",
+            "org.opennms.web.console.centerUrl": "/status/status-box.jsp",
+        }
+
+    v = host_vars(*_setup(tmp_path, fixture=GATEWAY, mutate=m)[:2])["core-kafka-gateway-core"]
+    assert v["opennms_properties_webapp"] == {
+        "opennms.web.base-url": "https://lab.example.net%c/",
+        "org.opennms.web.console.centerUrl": "/status/status-box.jsp",
+    }
