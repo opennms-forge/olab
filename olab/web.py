@@ -16,6 +16,8 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from olab.config import ConfigError, ProviderConfig, load_config
+from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
+from olab.secrets import FILE as SECRETS
 from olab.tofu import ADMIN_USER
 
 ALLOCATION = "allocation.json"
@@ -23,6 +25,24 @@ ENDPOINTS = "endpoints.json"
 TFVARS = "tofu/olab.auto.tfvars.json"
 DEFAULT_PORT = 8480
 API = "/api/deployments"
+
+# The apps a lab publishes, in table order, by their URL path.
+APP_NAMES = {
+    "opennms": "OpenNMS",
+    "grafana": "Grafana",
+    "prometheus": "Prometheus",
+    "pyroscope": "Pyroscope",
+    "nl6": "nl6",
+    "kafka": "Kafka UI",
+    "pgadmin": "pgAdmin",
+}
+# Where each app's password comes from: a fixed value, or a key in the secrets file.
+# The page fetches a password only when asked, so the model never carries one.
+PASSWORDS = {
+    "opennms": ("fixed", OPENNMS_PASSWORD),
+    "grafana": ("secret", "grafana_admin_password"),
+    "pgadmin": ("secret", "pgadmin_admin_password"),
+}
 
 
 class UnreadableError(Exception):
@@ -54,6 +74,55 @@ def _outside_rail(provider_cfg: ProviderConfig | None) -> dict[str, Any]:
     if out is None:
         return {"name": None, "vlan": None}
     return {"name": out.bridge or out.network or out.portgroup, "vlan": out.vlan}
+
+
+def _apps(components: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The lab's web apps and where they are published.
+
+    A gateway or monitoring VM publishes the URLs. Without either, OpenNMS answers on the
+    Core's mgmt address.
+    """
+    entry = next((c for c in components.values() if c.get("urls")), None)
+    if entry is None:
+        core = next((c for c in components.values() if c.get("kind") == "opennms-core"), None)
+        host = ((core or {}).get("hosts") or [{}])[0].get("mgmt")
+        port = ((core or {}).get("ports") or {}).get("web")
+        urls = {"opennms": f"http://{host}:{port}/opennms/"} if host and port else {}
+        via = {"kind": "mgmt", "address": None}
+    else:
+        urls = entry["urls"]
+        kind = "gateway" if entry.get("kind") == "gateway" else "monitor"
+        via = {"kind": kind, "address": urlsplit(next(iter(urls.values()))).hostname}
+    # The monitor entry records the login names, in a gateway lab too.
+    logins = {"opennms": OPENNMS_USER}
+    for c in components.values():
+        logins.update(c.get("logins") or {})
+    order = list(APP_NAMES)
+    paths = sorted(urls, key=lambda p: order.index(p) if p in order else len(order))
+    apps = [
+        {
+            "id": p,
+            "name": APP_NAMES.get(p, p),
+            "url": urls[p],
+            "user": logins.get(p),
+            "password": p in PASSWORDS,
+        }
+        for p in paths
+    ]
+    return via, apps
+
+
+def app_password(d: Path, app: str) -> str | None:
+    """Return the password for `app` in the deployment in `d`, or None when there is none."""
+    source = PASSWORDS.get(app)
+    if source is None:
+        return None
+    how, value = source
+    if how == "fixed":
+        return value
+    secrets = _read(d / SECRETS)
+    found = secrets.get(value) if isinstance(secrets, dict) else None
+    return found if isinstance(found, str) else None
 
 
 def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
@@ -136,6 +205,7 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
         }
         for name, e in (endpoints.get("external") or {}).items()
     ]
+    apps_via, apps = _apps(components)
     cidr = isolated["cidr"] if isolated else str(provider_cfg.mgmt.cidr) if provider_cfg else None
     return {
         "deployment": alloc.get("deployment", d.name),
@@ -146,6 +216,8 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
         "networks": networks,
         "vms": vms,
         "external": external,
+        "apps_via": apps_via,
+        "apps": apps,
         "missing": missing,
     }
 
@@ -213,9 +285,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == API:
             self._json(list_deployments(root))
         elif path.startswith(API + "/"):
-            d = deployment_path(root, unquote(path[len(API) + 1 :]))
+            name, _, rest = unquote(path[len(API) + 1 :]).partition("/")
+            d = deployment_path(root, name)
             if d is None:
                 return self._not_found()
+            if rest:
+                what, _, app = rest.partition("/")
+                password = app_password(d, app) if what == "password" else None
+                if password is None:
+                    return self._not_found()
+                return self._json({"password": password})
             alloc = _read(d / ALLOCATION)
             provider = alloc.get("provider") if isinstance(alloc, dict) else None
             try:

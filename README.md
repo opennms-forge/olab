@@ -269,8 +269,16 @@ Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.
 
+Below the diagram, an Applications table lists the lab's web apps with their URL and login.
+The rows follow the URLs in the endpoints file, through the gateway or the monitoring VM.
+A lab without either lists OpenNMS on the Core's mgmt address, port 8980.
+Passwords show as dots until you click Show or Copy.
+OpenNMS keeps its default `admin` password, and the Grafana and pgAdmin passwords come from the deployment's `secrets.json`.
+Open starts the app in a new tab.
+
 Open the URL it prints, by default `http://127.0.0.1:8480/`.
 The wrapper publishes the port on `127.0.0.1` only.
+Anyone who can reach the port can read the lab's passwords, so set `OLAB_WEB_BIND` to another address only on a network you trust.
 Press Ctrl-C to stop it.
 
 The page draws what olab recorded at `olab up`, from the files in the deployment's state directory.

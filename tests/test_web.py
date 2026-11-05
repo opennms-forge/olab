@@ -326,3 +326,116 @@ def test_outside_rail_without_provider_config(dep):
 def test_routed_lab_has_no_outside_rail(dep):
     cfg = dataclasses.replace(_proxmox(), outside=OutsideNet(bridge="vmbr2", vlan=20))
     assert build_model(dep, cfg)["outside"] is None
+
+
+GRAFANA_PW = "grafana-secret-value"
+PGADMIN_PW = "pgadmin-secret-value"
+
+
+def _published(dep, comp, address, paths):
+    """Give `comp` the URLs a gateway or monitoring VM publishes, and the monitor logins."""
+
+    def endpoints(d):
+        d["components"][comp]["urls"] = {p: f"https://{address}/{p}/" for p in paths}
+        d["components"][comp]["logins"] = {"grafana": "admin", "pgadmin": "admin@olab.lab"}
+
+    _edit(dep / "endpoints.json", endpoints)
+    (dep / "secrets.json").write_text(
+        json.dumps({"grafana_admin_password": GRAFANA_PW, "pgadmin_admin_password": PGADMIN_PW})
+    )
+
+
+def test_apps_follow_the_published_urls_opennms_first(dep):
+    _gateway_lab(dep)
+    _edit(dep / "endpoints.json", lambda d: d["components"]["core"].update(kind="gateway"))
+    paths = ["grafana", "prometheus", "pyroscope", "opennms", "nl6", "kafka", "pgadmin"]
+    _published(dep, "core", "203.0.113.9", paths)
+    model = build_model(dep, _proxmox())
+    assert model["apps_via"] == {"kind": "gateway", "address": "203.0.113.9"}
+    assert [a["id"] for a in model["apps"]] == [
+        "opennms",
+        "grafana",
+        "prometheus",
+        "pyroscope",
+        "nl6",
+        "kafka",
+        "pgadmin",
+    ]
+    assert model["apps"][0] == {
+        "id": "opennms",
+        "name": "OpenNMS",
+        "url": "https://203.0.113.9/opennms/",
+        "user": "admin",
+        "password": True,
+    }
+
+
+def test_app_logins_and_no_login(dep):
+    _published(dep, "core", "192.0.2.100", ["grafana", "prometheus", "kafka", "pgadmin"])
+    apps = {a["id"]: a for a in build_model(dep, _proxmox())["apps"]}
+    assert (apps["grafana"]["user"], apps["grafana"]["password"]) == ("admin", True)
+    assert (apps["pgadmin"]["user"], apps["pgadmin"]["password"]) == ("admin@olab.lab", True)
+    assert (apps["prometheus"]["user"], apps["prometheus"]["password"]) == (None, False)
+    assert apps["kafka"]["name"] == "Kafka UI"
+
+
+def test_monitor_entry_names_the_monitoring_vm(dep):
+    def monitor(d):
+        d["components"]["kafka"]["kind"] = "monitoring"
+
+    _edit(dep / "endpoints.json", monitor)
+    _published(dep, "kafka", "192.0.2.102", ["grafana"])
+    assert build_model(dep, _proxmox())["apps_via"] == {"kind": "monitor", "address": "192.0.2.102"}
+
+
+def test_lab_without_proxy_lists_opennms_on_mgmt(dep):
+    model = build_model(dep, _proxmox())
+    assert model["apps_via"] == {"kind": "mgmt", "address": None}
+    assert model["apps"] == [
+        {
+            "id": "opennms",
+            "name": "OpenNMS",
+            "url": "http://192.0.2.100:8980/opennms/",
+            "user": "admin",
+            "password": True,
+        }
+    ]
+
+
+def test_lab_without_proxy_or_core_has_no_apps(dep):
+    _edit(dep / "endpoints.json", lambda d: d["components"].pop("core"))
+    model = build_model(dep, _proxmox())
+    assert model["apps"] == []
+
+
+def test_model_never_carries_passwords(dep):
+    _published(dep, "core", "192.0.2.100", ["grafana", "pgadmin", "opennms"])
+    text = json.dumps(build_model(dep, _proxmox()))
+    assert GRAFANA_PW not in text
+    assert PGADMIN_PW not in text
+
+
+def test_server_password_on_request(server, dep):
+    _published(dep, "core", "192.0.2.100", ["grafana", "pgadmin", "opennms", "prometheus"])
+    base = f"{server}/api/deployments/{NAME}/password"
+    status, headers, body = _get(base + "/grafana")
+    assert status == 200
+    assert headers["Cache-Control"] == "no-store"
+    assert json.loads(body) == {"password": GRAFANA_PW}
+    assert json.loads(_get(base + "/pgadmin")[2]) == {"password": PGADMIN_PW}
+    assert json.loads(_get(base + "/opennms")[2]) == {"password": "admin"}
+    assert _status(base + "/prometheus") == 404
+    assert _status(base + "/nosuch") == 404
+    assert _status(f"{server}/api/deployments/nosuch/password/grafana") == 404
+
+
+def test_server_password_without_secrets_file_is_404(server, dep):
+    _published(dep, "core", "192.0.2.100", ["grafana"])
+    (dep / "secrets.json").unlink()
+    assert _status(f"{server}/api/deployments/{NAME}/password/grafana") == 404
+
+
+def test_page_opens_apps_in_a_new_tab(server):
+    page = _get(server + "/")[2].decode()
+    assert 'target = "_blank"' in page
+    assert 'rel = "noopener noreferrer"' in page

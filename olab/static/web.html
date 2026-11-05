@@ -105,6 +105,34 @@ button {
 }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .empty { color: var(--muted); max-width: 60ch; }
+
+/* Applications */
+#apps { margin-top: 32px; }
+#apps h2 { margin: 0 0 2px; font-size: 18px; }
+#apps .sub { color: var(--muted); margin: 0 0 12px; }
+.apps-wrap { overflow-x: auto; }
+.apps { border-collapse: collapse; min-width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.apps th, .apps td { text-align: left; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 40%, transparent); vertical-align: middle; }
+.apps tr:last-child td { border-bottom: 0; }
+.apps th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.apps .app-name { font-weight: 600; }
+.apps .url { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.apps .none { color: var(--muted); }
+.apps code { font-size: 12px; }
+.apps .pw { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.apps .pw code { min-width: 10ch; }
+.apps button { font-size: 12px; padding: 2px 8px; }
+a.open {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.open:hover { border-color: var(--focus); }
+a.open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .empty code { color: var(--ink); }
 
 /* Diagram */
@@ -144,6 +172,16 @@ rect.group { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharra
   <div class="diagram" id="diagram"></div>
   <aside id="details" hidden></aside>
 </main>
+<section id="apps" hidden>
+  <h2>Applications</h2>
+  <p class="sub" id="apps-via"></p>
+  <div class="apps-wrap">
+    <table class="apps">
+      <thead><tr><th>Application</th><th>Login</th><th>Password</th><th><span hidden>Open</span></th></tr></thead>
+      <tbody id="apps-rows"></tbody>
+    </table>
+  </div>
+</section>
 <script>
 "use strict";
 const SVG = "http://www.w3.org/2000/svg";
@@ -410,8 +448,97 @@ function showDetails(h) {
   }
 }
 
+const DOTS = "••••••••••";
+
+// A password cell: dots until asked. The password is fetched from olab web on show or copy,
+// so it is never part of the deployment model.
+function passwordCell(name, app) {
+  const cell = html("span", undefined, "pw");
+  const code = html("code", DOTS);
+  const show = html("button", "Show");
+  const copy = html("button", "Copy");
+  show.type = copy.type = "button";
+  show.setAttribute("aria-label", `Show the ${app.name} password`);
+  copy.setAttribute("aria-label", `Copy the ${app.name} password`);
+  let value = null;
+  const fetchPassword = async () => {
+    if (value === null) {
+      const r = await fetch(`/api/deployments/${encodeURIComponent(name)}/password/${encodeURIComponent(app.id)}`);
+      if (!r.ok) throw new Error("unavailable");
+      value = (await r.json()).password;
+    }
+    return value;
+  };
+  show.addEventListener("click", async () => {
+    if (code.textContent !== DOTS) {
+      code.textContent = DOTS;
+      show.textContent = "Show";
+      return;
+    }
+    try {
+      code.textContent = await fetchPassword();
+      show.textContent = "Hide";
+    } catch {
+      code.textContent = "unavailable";
+    }
+  });
+  copy.addEventListener("click", async () => {
+    let pw;
+    try {
+      pw = await fetchPassword();
+    } catch {
+      code.textContent = "unavailable";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(pw);
+      copy.textContent = "Copied";
+    } catch {
+      // No clipboard access, e.g. over plain http on another host: reveal and select it.
+      code.textContent = pw;
+      show.textContent = "Hide";
+      getSelection().selectAllChildren(code);
+      copy.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+  });
+  cell.append(code, show, copy);
+  return cell;
+}
+
+function showApps(name) {
+  const section = $("apps");
+  const apps = model ? model.apps || [] : [];
+  section.hidden = apps.length === 0;
+  if (!apps.length) return;
+  const via = model.apps_via || {};
+  $("apps-via").textContent =
+    via.kind === "gateway" ? `Through the gateway at ${via.address}. Its certificate is self-signed.` :
+    via.kind === "monitor" ? `Through the monitoring VM at ${via.address}. Its certificate is self-signed.` :
+    "On the mgmt network. Reach it from a host on that network or through the jump host.";
+  $("apps-rows").replaceChildren(...apps.map(app => {
+    const tr = html("tr");
+    const nameCell = html("td");
+    nameCell.append(html("div", app.name, "app-name"), html("div", app.url, "url"));
+    const login = html("td");
+    login.append(app.user ? html("code", app.user) : html("span", "no login", "none"));
+    const pw = html("td");
+    if (app.password) pw.append(passwordCell(name, app));
+    const openCell = html("td");
+    const a = html("a", "Open ↗", "open");
+    a.href = app.url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.setAttribute("aria-label", `Open ${app.name} in a new tab`);
+    openCell.append(a);
+    tr.append(nameCell, login, pw, openCell);
+    return tr;
+  }));
+}
+
 function showEmpty(message) {
   model = null;
+  $("apps").hidden = true;
   $("details").hidden = true;
   $("meta").textContent = "";
   const p = html("p", undefined, "empty");
@@ -457,6 +584,7 @@ async function load() {
     : "";
   $("details").hidden = true;
   draw();
+  showApps(name);
 }
 
 document.addEventListener("keydown", e => { if (e.key === "Escape" && focus) toggle(null); });
