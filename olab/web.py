@@ -48,6 +48,14 @@ def _gib(mib: Any) -> int | float | None:
     return mib // 1024 if mib % 1024 == 0 else round(mib / 1024, 1)
 
 
+def _outside_rail(provider_cfg: ProviderConfig | None) -> dict[str, Any]:
+    """The outside network as the provider config names it; its address range is not known."""
+    out = provider_cfg.outside if provider_cfg else None
+    if out is None:
+        return {"name": None, "vlan": None}
+    return {"name": out.bridge or out.network or out.portgroup, "vlan": out.vlan}
+
+
 def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
     """Return the page model for the deployment in `d`.
 
@@ -134,6 +142,7 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
         "provider": provider,
         "jump_host": jump_host,
         "mgmt": {"cidr": cidr},
+        "outside": _outside_rail(provider_cfg) if outside else None,
         "networks": networks,
         "vms": vms,
         "external": external,

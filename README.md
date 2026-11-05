@@ -263,6 +263,7 @@ olab web --port 9000
 The management network is a bar on top and each lab network is a colored bar below.
 Each VM is a card with its kind, version, vCPU, memory and disk, joined to every network it is on with its address there.
 In a gateway lab the mgmt bar is the lab's isolated network, and the gateway has its own ssh line to its outside address.
+An outside bar above mgmt joins the gateway at its outside address and is labelled with the provider's `outside` bridge, network or port group.
 Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.

@@ -1,5 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import json
 import os
 import re
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from olab import cli
-from olab.config import load_config
+from olab.config import OutsideNet, load_config
 from olab.web import UnreadableError, WebServer, build_model, list_deployments
 from tests.helpers import EXAMPLE, ROOT
 
@@ -299,3 +300,29 @@ def test_gateway_card_has_outside_and_direct_ssh(dep):
 
 def test_routed_lab_has_no_outside(dep):
     assert all(v["outside"] is None for v in build_model(dep, _proxmox())["vms"])
+
+
+def test_gateway_lab_draws_outside_rail_from_provider_config(dep):
+    _gateway_lab(dep)
+    cfg = dataclasses.replace(_proxmox(), outside=OutsideNet(bridge="vmbr2", vlan=20))
+    assert build_model(dep, cfg)["outside"] == {"name": "vmbr2", "vlan": 20}
+
+
+def test_outside_rail_names_network_or_portgroup(dep):
+    _gateway_lab(dep)
+    for out, name in [
+        (OutsideNet(network="lab-out"), "lab-out"),
+        (OutsideNet(portgroup="PG-OUT"), "PG-OUT"),
+    ]:
+        cfg = dataclasses.replace(_proxmox(), outside=out)
+        assert build_model(dep, cfg)["outside"] == {"name": name, "vlan": None}
+
+
+def test_outside_rail_without_provider_config(dep):
+    _gateway_lab(dep)
+    assert build_model(dep, None)["outside"] == {"name": None, "vlan": None}
+
+
+def test_routed_lab_has_no_outside_rail(dep):
+    cfg = dataclasses.replace(_proxmox(), outside=OutsideNet(bridge="vmbr2", vlan=20))
+    assert build_model(dep, cfg)["outside"] is None

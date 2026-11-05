@@ -14,6 +14,7 @@
   --muted: #5b6875;
   --line: #9aa5b1;
   --mgmt: #8a96a3;
+  --outside: #3d4a57;
   --focus: #0072b2;
   --notice: #fff4d6;
   --notice-ink: #6b4a00;
@@ -27,6 +28,7 @@
     --muted: #9aa7b4;
     --line: #5e6b78;
     --mgmt: #77838f;
+    --outside: #c3ccd5;
     --focus: #56b4e9;
     --notice: #3a2f12;
     --notice-ink: #f3d68a;
@@ -146,10 +148,10 @@ const SVG = "http://www.w3.org/2000/svg";
 // Okabe-Ito: distinguishable with the common colour-vision deficiencies.
 const COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#F0E442"];
 const CARD_W = 172, CARD_H = 96, GAP = 28, PAD = 24;
-const MGMT_Y = 44, CARD_Y = 92, RAIL_GAP = 60, TAP_R = 9;
+const TOP_Y = 44, CARD_DROP = 48, RAIL_GAP = 60, TAP_R = 9;
 const $ = id => document.getElementById(id);
 let model = null;
-// null, {kind: "vm", name} or {kind: "net", name}; "mgmt" names the mgmt rail.
+// null, {kind: "vm", name} or {kind: "net", name}; "mgmt" and "outside" name the top rails.
 let focus = null;
 
 function el(name, attrs = {}, text) {
@@ -218,6 +220,9 @@ function draw() {
     ...model.external.map(e => ({ ...e, mgmt: e.address, networks: {}, external: true })),
   ];
   const nets = model.networks;
+  const OUT_Y = TOP_Y;
+  const MGMT_Y = TOP_Y + (model.outside ? RAIL_GAP : 0);
+  const CARD_Y = MGMT_Y + CARD_DROP;
   const color = new Map(nets.map((n, i) => [n.name, COLORS[i % COLORS.length]]));
   const railY = new Map(nets.map((n, i) => [n.name, CARD_Y + CARD_H + 48 + i * RAIL_GAP]));
   const width = Math.max(PAD * 2 + hosts.length * (CARD_W + GAP) - GAP, 640);
@@ -228,7 +233,8 @@ function draw() {
   });
 
   // What the current focus leaves undimmed: a node keeps its networks, a network its nodes.
-  const onNet = (h, net) => (net === "mgmt" ? Boolean(h.mgmt) : Boolean(h.networks[net]));
+  const onNet = (h, net) =>
+    net === "mgmt" ? Boolean(h.mgmt) : net === "outside" ? Boolean(h.outside) : Boolean(h.networks[net]);
   const focusHost = focus && focus.kind === "vm" ? hosts.find(h => h.name === focus.name) : null;
   const hostDim = h => Boolean(focus) && focus.kind === "net" && !onNet(h, focus.name);
   // With a rail selected, a rail stays lit when one of the lit hosts is on it.
@@ -257,6 +263,14 @@ function draw() {
   const ml = el("text", { class: "rail-label", x: PAD, fill: "var(--ink)" }, "mgmt ");
   if (mgmtCidr) ml.append(el("tspan", { class: "cidr" }, mgmtCidr));
   rail("mgmt", MGMT_Y, "var(--mgmt)", ml, MGMT_Y - 14);
+  if (model.outside) {
+    // The outside network's range is not known to olab; name it as the provider config does.
+    const ol = el("text", { class: "rail-label", x: PAD, fill: "var(--ink)" }, "outside ");
+    const o = model.outside;
+    const detail = [o.name, o.vlan !== null && o.vlan !== undefined ? `VLAN ${o.vlan}` : null].filter(Boolean).join(" · ");
+    if (detail) ol.append(el("tspan", { class: "cidr" }, detail));
+    rail("outside", OUT_Y, "var(--outside)", ol, OUT_Y - 14);
+  }
   for (const n of nets) {
     const y = railY.get(n.name);
     const t = el("text", { class: "rail-label", x: PAD, fill: color.get(n.name) }, n.name + " ");
@@ -275,8 +289,13 @@ function draw() {
     const tapCls = (cls, net) => cls + (fade(net) ? (cls === "tap" ? " faded" : " dim") : "");
     const dropCls = "drop" + (dimmed ? " dim" : "");
     const g = el("g");
-    // Up to mgmt.
-    g.append(el("line", { class: dropCls, x1: cx, y1: MGMT_Y, x2: cx, y2: CARD_Y }));
+    // Up to mgmt, or to outside for a host that has an outside address.
+    const topY = h.outside && model.outside ? OUT_Y : MGMT_Y;
+    g.append(el("line", { class: dropCls, x1: cx, y1: topY, x2: cx, y2: CARD_Y }));
+    if (h.outside && model.outside) {
+      g.append(el("circle", { class: tapCls("tap", "outside"), cx, cy: OUT_Y, r: TAP_R, fill: "var(--outside)", style: "--c: var(--outside)" }));
+      g.append(el("text", { class: tapCls("addr", "outside"), x: cx + TAP_R + 4, y: OUT_Y + 22 }, h.outside));
+    }
     if (h.mgmt) {
       g.append(el("circle", { class: tapCls("tap", "mgmt"), cx, cy: MGMT_Y, r: TAP_R, fill: "var(--mgmt)", style: "--c: var(--mgmt)" }));
       const label = h.external ? h.mgmt : shortAddr(h.mgmt, mgmtCidr);
