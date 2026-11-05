@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     tgz="tofu_${TOFU_VERSION}_linux_${TARGETARCH:-amd64}.tar.gz"; \
-    curl -fsSLo "/tmp/$tgz" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/$tgz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "/tmp/$tgz" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/$tgz"; \
     echo "$sum  /tmp/$tgz" | sha256sum -c -; \
     tar -xzf "/tmp/$tgz" -C /usr/local/bin tofu; \
     rm "/tmp/$tgz"; \

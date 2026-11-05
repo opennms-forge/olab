@@ -94,7 +94,7 @@ tofu: ## Install the pinned OpenTofu into build/bin when tofu is not on PATH
 	esac; \
 	tgz="tofu_$(TOFU_VERSION)_linux_$$arch.tar.gz"; \
 	mkdir -p build/bin build/dl; \
-	curl -fsSLo "build/dl/$$tgz" "https://github.com/opentofu/opentofu/releases/download/v$(TOFU_VERSION)/$$tgz"; \
+	curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "build/dl/$$tgz" "https://github.com/opentofu/opentofu/releases/download/v$(TOFU_VERSION)/$$tgz"; \
 	echo "$$sum  build/dl/$$tgz" | sha256sum -c -; \
 	tar -xzf "build/dl/$$tgz" -C build/bin tofu; \
 	rm -f "build/dl/$$tgz"; \
