@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -547,6 +548,12 @@ def _prepare_vars(pcfg: ProviderConfig) -> dict:
         **common,
         "olab_storage_pool": pcfg.storage_pool,
         "olab_mgmt_network": mgmt.network,
+        # olab + 7 hex digits, like the internal bridges in providers/kvm/main.tf (#199).
+        "olab_mgmt_bridge_name": (
+            "olab" + hashlib.sha1(mgmt.network.encode()).hexdigest()[:7]
+            if mgmt.network is not None
+            else None
+        ),
         "olab_mgmt_gateway": str(mgmt.gateway),
         "olab_mgmt_prefix": mgmt.cidr.prefixlen,
     }

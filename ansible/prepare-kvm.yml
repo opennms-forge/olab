@@ -61,7 +61,7 @@
               register: olab_net_xml
 
             # NAT with the configured gateway as the host address. No <dhcp>,
-            # because olab assigns static addresses.
+            # because olab assigns static addresses. olab names the bridge, not libvirt.
             - name: Write the network XML
               ansible.builtin.copy:
                 dest: "{{ olab_net_xml.path }}"
@@ -70,7 +70,7 @@
                   <network>
                     <name>{{ olab_mgmt_network }}</name>
                     <forward mode='nat'/>
-                    <bridge stp='on' delay='0'/>
+                    <bridge name='{{ olab_mgmt_bridge_name }}' stp='on' delay='0'/>
                     <ip address='{{ olab_mgmt_gateway }}' prefix='{{ olab_mgmt_prefix }}'/>
                   </network>
 

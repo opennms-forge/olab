@@ -117,6 +117,7 @@ def test_prepare_kvm_bridge(lab):
     assert ev["olab_storage_pool"] == "default"
     assert ev["olab_mgmt_bridge"] == "br0"
     assert ev["olab_mgmt_network"] is None
+    assert ev["olab_mgmt_bridge_name"] is None
     assert ev["olab_image_name"] == BASE_IMAGE.name
 
 
@@ -133,6 +134,8 @@ def test_prepare_kvm_network(lab):
     assert ev["olab_mgmt_network"] == "olab-mgmt"
     assert ev["olab_mgmt_gateway"] == "198.51.100.1"
     assert ev["olab_mgmt_prefix"] == 24
+    # olab + the first 7 hex digits of sha1("olab-mgmt") (#199).
+    assert ev["olab_mgmt_bridge_name"] == "olabe6e9404"
 
 
 def test_prepare_jump_host_port_and_no_user(lab):

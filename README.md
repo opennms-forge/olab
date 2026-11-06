@@ -85,6 +85,8 @@ It downloads the pinned Ubuntu 26.04 cloud image to the host.
 On Proxmox it creates a VM template from it and prints the template id.
 Put that id into the config as `providers.proxmox.template_vm_id`.
 On KVM it creates the `mgmt.network` libvirt network as NAT when you set one and it does not exist yet.
+When olab creates it, its bridge is named `olab` plus 7 hex digits of the SHA-1 of the network name, so `ip link` shows it as olab's.
+A network that already exists keeps its bridge.
 `olab prepare` never changes host networking on Proxmox, so the bridges in the config must already exist.
 
 On VMware vSphere, `olab prepare --provider vmware` runs from your machine against vCenter.
