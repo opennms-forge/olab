@@ -30,6 +30,11 @@ run "plan_core_single" {
   }
 
   assert {
+    condition     = libvirt_network.internal["db"].bridge.name == "olabbb9c441" && libvirt_network.internal["db"].bridge.name != libvirt_network.internal["sim"].bridge.name
+    error_message = "db and sim get their own olab bridge names (#185)"
+  }
+
+  assert {
     condition     = length(libvirt_domain.vm) == 3
     error_message = "expected three domains"
   }
@@ -116,6 +121,19 @@ run "plan_gateway" {
   assert {
     condition     = contains([for n in libvirt_network.internal : n.name], "olab-core-kafka-monitor-mgmt") && libvirt_network.internal["mgmt"].forward == null
     error_message = "a gateway lab creates its mgmt network, isolated like the other internal networks"
+  }
+
+  assert {
+    condition = (
+      alltrue([for n in libvirt_network.internal : startswith(n.bridge.name, "olab") && length(n.bridge.name) == 11])
+      && length(distinct([for n in libvirt_network.internal : n.bridge.name])) == length(libvirt_network.internal)
+    )
+    error_message = "every internal network has its own 11-character olab bridge name, so libvirt picks no virbrN (#185)"
+  }
+
+  assert {
+    condition     = libvirt_network.internal["mgmt"].bridge.name == "olab09e2d47"
+    error_message = "the bridge name is olab plus 7 hex digits of sha1(\"<deployment>/<network>\"); a rename replaces the network"
   }
 
   assert {

@@ -106,6 +106,19 @@ resource "libvirt_network" "internal" {
 
   name      = "olab-${var.deployment}-${each.key}"
   autostart = true
+
+  # Left unset, libvirt picks the next virbrN for each network, and networks created
+  # in parallel can collide on one name (#185). Bridge names have at most 15
+  # characters; 11 leave room for the "<bridge>-nic" device older libvirt adds.
+  bridge = {
+    name = "olab${substr(sha1("${var.deployment}/${each.key}"), 0, 7)}"
+  }
+
+  # A lab created before #185 runs on virbrN. Replacing its networks would leave the
+  # running domains detached from the new bridges, so it keeps them until `olab down`.
+  lifecycle {
+    ignore_changes = [bridge]
+  }
 }
 
 # OS disk per node, a qcow2 overlay on the base image `olab prepare` placed.
