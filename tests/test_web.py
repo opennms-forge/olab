@@ -79,7 +79,7 @@ def test_vm_on_two_networks(dep):
 
 def test_ports_and_sim_network(dep):
     model = build_model(dep, _proxmox())
-    assert _vm(model, "core")["ports"] == {"web": 8980}
+    assert _vm(model, "core")["ports"] == {"web": 8443}
     assert _vm(model, "nl6")["sim_network"]
     assert _vm(model, "core")["sim_network"] is None
 
@@ -396,7 +396,7 @@ def test_lab_without_proxy_lists_opennms_on_mgmt(dep):
         {
             "id": "opennms",
             "name": "OpenNMS",
-            "url": "http://192.0.2.100:8980/opennms/",
+            "url": "https://192.0.2.100:8443/opennms/",
             "user": "admin",
             "password": True,
         }

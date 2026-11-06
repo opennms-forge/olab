@@ -38,7 +38,9 @@ KINDS: dict[str, Kind] = {
         group="core",
         role="indigo423.opennms.opennms_core",
         version_var="opennms_version",
-        ports={"web": 8980},
+        # ansible-opennms v0.16.0 serves the web UI over HTTPS on 8443 with a self-signed
+        # certificate, and keeps plain 8980 on the Core's loopback.
+        ports={"web": 8443},
         default_disk_gb=40,
     ),
     "opennms-minion": Kind(

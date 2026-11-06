@@ -138,12 +138,17 @@ def _strip(prefix: str) -> dict[str, Any]:
     return {"stripPrefix": {"prefixes": [prefix]}}
 
 
-def _opennms_route(spec: Spec, alloc: Allocation, routers: dict, services: dict) -> None:
+def _opennms_route(
+    spec: Spec, alloc: Allocation, routers: dict, services: dict, transports: dict
+) -> None:
     cores = _nodes(alloc, "opennms-core", spec)
     if cores:
         port = spec.components[cores[0].component].kind.ports["web"]
         routers["opennms"] = _router("PathPrefix(`/opennms`)", "opennms")
-        services["opennms"] = _service(f"http://{cores[0].mgmt}:{port}")
+        services["opennms"] = _service(f"https://{cores[0].mgmt}:{port}")
+        # The Core's certificate is self-signed.
+        services["opennms"]["loadBalancer"]["serversTransport"] = "opennms"
+        transports["opennms"] = {"insecureSkipVerify": True}
 
 
 def _nl6_route(
@@ -179,12 +184,16 @@ def traefik_dynamic(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     services: dict[str, Any] = {
         name: _service(_local(_LOCAL[name])) for name in ("grafana", "prometheus", "pyroscope")
     }
-    _opennms_route(spec, alloc, routers, services)
+    transports: dict[str, Any] = {}
+    _opennms_route(spec, alloc, routers, services, transports)
     for name in optional_apps(spec, alloc):
         routers[name] = _router(f"PathPrefix(`/{name}`)", name)
         services[name] = _service(_local(_LOCAL[name]))
     _nl6_route(spec, alloc, routers, middlewares, services)
-    return {"http": {"routers": routers, "middlewares": middlewares, "services": services}}
+    http = {"routers": routers, "middlewares": middlewares, "services": services}
+    if transports:
+        http["serversTransports"] = transports
+    return {"http": http}
 
 
 def _opennms_datasource(name: str, type_: str, url: str, default: bool) -> dict[str, Any]:
@@ -194,6 +203,8 @@ def _opennms_datasource(name: str, type_: str, url: str, default: bool) -> dict[
         "orgId": 1,
         "access": "proxy",
         "url": url,
+        # The Core's certificate is self-signed.
+        "jsonData": {"tlsSkipVerify": True},
     }
     if default:
         ds["isDefault"] = True
@@ -222,7 +233,7 @@ def grafana_datasources(spec: Spec, alloc: Allocation) -> list[dict[str, Any]]:
     cores = _nodes(alloc, "opennms-core", spec)
     if cores:
         port = spec.components[cores[0].component].kind.ports["web"]
-        url = f"http://{cores[0].mgmt}:{port}/opennms"
+        url = f"https://{cores[0].mgmt}:{port}/opennms"
         for i, (name, type_) in enumerate(
             (
                 ("OpenNMS Performance", "opennms-performance-datasource"),

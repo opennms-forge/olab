@@ -48,11 +48,11 @@ Run every step with `--provider $P` if it is not your default.
    ```
    ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
    ```
-5. [ ] The Core web UI answers on port 8980.
+5. [ ] The Core web UI answers over HTTPS on port 8443.
    The VM sits behind the jump host, so run the curl over ssh.
    ```
    ssh -J <jump_host> <user>@<core mgmt address> \
-     "curl -fsS -o /dev/null -w '%{http_code}\n' http://localhost:8980/opennms/login.jsp"
+     "curl -fsS -o /dev/null -w '%{http_code}\n' -k https://localhost:8443/opennms/login.jsp"
    ```
 6. [ ] A second deployment comes up beside the first with disjoint addresses.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.

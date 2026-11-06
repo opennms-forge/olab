@@ -110,7 +110,7 @@ def test_traefik_routes_present(tmp_path):
         "opensim-assets",
     }
     svc = http["services"]
-    assert svc["opennms"]["loadBalancer"]["servers"][0]["url"] == "http://192.0.2.102:8980"
+    assert svc["opennms"]["loadBalancer"]["servers"][0]["url"] == "https://192.0.2.102:8443"
     assert svc["opensim"]["loadBalancer"]["servers"][0]["url"] == "http://192.0.2.104:8080"
     assert svc["grafana"]["loadBalancer"]["servers"][0]["url"] == "http://host.docker.internal:3000"
     assert set(http["middlewares"]) == {"pyroscope-strip", "opensim-strip"}
@@ -144,7 +144,9 @@ def test_datasources_uids(tmp_path):
     assert pg["url"] == "198.18.0.10:5432"
     assert pg["secureJsonData"]["password"] == "{{ opennms_datasource_db_password }}"
     for name in ("OpenNMS Performance", "OpenNMS Entity", "OpenNMS Flow"):
-        assert by_name[name]["url"] == "http://192.0.2.102:8980/opennms"
+        assert by_name[name]["url"] == "https://192.0.2.102:8443/opennms"
+        # The Core's certificate is self-signed.
+        assert by_name[name]["jsonData"] == {"tlsSkipVerify": True}
     assert "Elasticsearch" not in by_name
 
 
@@ -226,8 +228,12 @@ def test_monitor_traefik_routes_are_pinned(tmp_path):
         "opensim-strip": {"stripPrefix": {"prefixes": ["/nl6"]}},
     }
     assert http["services"]["opennms"] == {
-        "loadBalancer": {"servers": [{"url": "http://192.0.2.102:8980"}]}
+        "loadBalancer": {
+            "servers": [{"url": "https://192.0.2.102:8443"}],
+            "serversTransport": "opennms",
+        }
     }
+    assert http["serversTransports"] == {"opennms": {"insecureSkipVerify": True}}
     assert http["services"]["opensim"] == {
         "loadBalancer": {"servers": [{"url": "http://192.0.2.104:8080"}]}
     }

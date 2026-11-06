@@ -265,7 +265,7 @@ def test_ssh_wait_retries_then_fails(lab, capsys):
 def test_up_prints_endpoints_summary(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     out = capsys.readouterr().out
-    assert "core-single-core" in out and "192.0.2.101" in out and "8980" in out
+    assert "core-single-core" in out and "192.0.2.101" in out and "8443" in out
 
 
 def test_python_dash_m(lab):

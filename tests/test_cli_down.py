@@ -137,7 +137,7 @@ def test_show_name_prints_summary(lab, capsys):
     capsys.readouterr()
     assert cli.main(["show", "core-single"]) == 0
     out = capsys.readouterr().out
-    assert "core-single is up on proxmox" in out and "8980" in out
+    assert "core-single is up on proxmox" in out and "8443" in out
     assert cli.main(["show", "nope"]) == 2
 
 

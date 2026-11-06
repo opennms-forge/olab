@@ -86,3 +86,20 @@ def test_ansible_cfg_resolves_roles_path(tmp_path):
     ).stdout
     roles = next(e["value"] for e in json.loads(out) if e["name"] == "DEFAULT_ROLES_PATH")
     assert (root / "ansible" / "roles").resolve() in [Path(p).resolve() for p in roles]
+
+
+def test_every_collection_dependency_is_installed():
+    """The install runs with --no-deps, so requirements.yml must pin every dependency itself."""
+    root = Path(__file__).parent.parent / "build" / "collections" / "ansible_collections"
+    manifests = sorted(root.glob("*/*/MANIFEST.json"))
+    if not manifests:
+        pytest.skip("run `make setup` to install the pinned collections")
+    infos = [json.loads(m.read_text())["collection_info"] for m in manifests]
+    installed = {f"{i['namespace']}.{i['name']}" for i in infos}
+    missing = {
+        f"{i['namespace']}.{i['name']} needs {dep}"
+        for i in infos
+        for dep in i.get("dependencies") or {}
+        if dep not in installed
+    }
+    assert not missing

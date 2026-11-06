@@ -58,10 +58,11 @@ def test_gateway_only_lab_routes_opennms_to_the_core(tmp_path):
     core = next(n for n in alloc.nodes if spec.components[n.component].kind.name == "opennms-core")
     assert http["routers"]["opennms"]["service"] == "opennms"
     assert http["services"]["opennms"]["loadBalancer"]["servers"] == [
-        {"url": f"http://{core.mgmt}:8980"}
+        {"url": f"https://{core.mgmt}:8443"}
     ]
+    assert http["services"]["opennms"]["loadBalancer"]["serversTransport"] == "opennms"
     assert "monitor" not in http["services"]
-    assert "serversTransports" not in http
+    assert http["serversTransports"] == {"opennms": {"insecureSkipVerify": True}}
     assert "grafana" not in http["routers"]
 
 
@@ -80,7 +81,10 @@ def test_gateway_routes_monitor_apps_to_its_traefik(tmp_path):
     assert http["services"]["monitor"] == {
         "loadBalancer": {"servers": [{"url": f"https://{mon.mgmt}"}], "serversTransport": "monitor"}
     }
-    assert http["serversTransports"] == {"monitor": {"insecureSkipVerify": True}}
+    assert http["serversTransports"] == {
+        "monitor": {"insecureSkipVerify": True},
+        "opennms": {"insecureSkipVerify": True},
+    }
     assert list(http["middlewares"]) == ["opensim-strip"]
     assert http["routers"]["opensim"]["middlewares"] == ["opensim-strip"]
 

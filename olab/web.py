@@ -89,7 +89,7 @@ def _apps(components: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, An
         core = next((c for c in components.values() if c.get("kind") == "opennms-core"), None)
         host = ((core or {}).get("hosts") or [{}])[0].get("mgmt")
         port = ((core or {}).get("ports") or {}).get("web")
-        urls = {"opennms": f"http://{host}:{port}/opennms/"} if host and port else {}
+        urls = {"opennms": f"https://{host}:{port}/opennms/"} if host and port else {}
         via = {"kind": "mgmt", "address": None}
     else:
         urls = entry["urls"]

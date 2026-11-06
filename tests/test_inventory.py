@@ -60,7 +60,7 @@ def test_external_host_in_inventory(tmp_path):
 def test_endpoints_shape(tmp_path):
     spec, alloc, cfg = _setup(tmp_path)
     e = build_endpoints(spec, alloc, cfg)
-    assert e["components"]["core"]["ports"]["web"] == 8980
+    assert e["components"]["core"]["ports"]["web"] == 8443
     assert e["components"]["nl6"]["sim_network"] == "10.42.0.0/16"
     assert e["components"]["core"]["hosts"][0]["networks"]["db"] == "198.18.0.11"
     assert e["deployment"] == "core-single"

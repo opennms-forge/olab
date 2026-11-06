@@ -58,8 +58,9 @@ def gateway_traefik(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     routers: dict[str, Any] = {}
     middlewares: dict[str, Any] = {}
     services: dict[str, Any] = {}
+    transports: dict[str, Any] = {}
     http: dict[str, Any] = {"routers": routers, "middlewares": middlewares, "services": services}
-    _opennms_route(spec, alloc, routers, services)
+    _opennms_route(spec, alloc, routers, services, transports)
     _nl6_route(spec, alloc, routers, middlewares, services)
     mon = _monitor_node(spec, alloc)
     if mon is not None:
@@ -67,7 +68,9 @@ def gateway_traefik(spec: Spec, alloc: Allocation) -> dict[str, Any]:
             routers[app] = _router(f"PathPrefix(`/{app}`)", "monitor")
         services["monitor"] = _service(f"https://{mon.mgmt}")
         services["monitor"]["loadBalancer"]["serversTransport"] = "monitor"
-        http["serversTransports"] = {"monitor": {"insecureSkipVerify": True}}
+        transports["monitor"] = {"insecureSkipVerify": True}
+    if transports:
+        http["serversTransports"] = dict(sorted(transports.items()))
     return {"http": http}
 
 

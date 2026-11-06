@@ -271,7 +271,7 @@ A picker switches between deployments.
 
 Below the diagram, an Applications table lists the lab's web apps with their URL and login.
 The rows follow the URLs in the endpoints file, through the gateway or the monitoring VM.
-A lab without either lists OpenNMS on the Core's mgmt address, port 8980.
+A lab without either lists OpenNMS over HTTPS on the Core's mgmt address, port 8443, with a self-signed certificate.
 Passwords show as dots until you click Show or Copy.
 OpenNMS keeps its default `admin` password, and the Grafana and pgAdmin passwords come from the deployment's `secrets.json`.
 Open starts the app in a new tab.
