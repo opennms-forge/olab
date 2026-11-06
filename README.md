@@ -318,6 +318,21 @@ components:
       opennms_jvm_conf: {JAVA_HEAP_SIZE: 8192}
 ```
 
+Kafka downloads its release from archive.apache.org.
+olab retries the download for about six minutes, then fails with the URL.
+A re-run is safe, and a broker that already has Kafka downloads nothing.
+To use a mirror, set `kafka_url` on the Kafka component:
+
+```yaml
+  kafka:
+    kind: kafka
+    version: "4.4.0"
+    size: c2-m4
+    networks: [msgbus]
+    vars:
+      kafka_url: https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz
+```
+
 **Post-deploy playbooks** are your own playbooks.
 olab runs them after its own deployment, against the same inventory.
 Paths are relative to the spec file.

@@ -103,3 +103,21 @@ def test_every_collection_dependency_is_installed():
         if dep not in installed
     }
     assert not missing
+
+
+def test_kafka_play_downloads_with_retries():
+    # archive.apache.org drops connections for minutes at a time (#186). The play fetches
+    # kafka_url itself with retries, and the role extracts the cached file.
+    kafka = next(p for p in _plays() if p["hosts"] == "message_broker")
+    download = next(t for t in kafka["pre_tasks"] if "block" in t)
+    # A broker that has Kafka extracted downloads nothing, so a re-run survives an outage.
+    assert download["when"] == "not olab_kafka_extracted.stat.exists"
+    fetch = next(t for t in download["block"] if "ansible.builtin.get_url" in t)
+    assert fetch["ansible.builtin.get_url"]["url"] == "{{ kafka_url }}"
+    assert fetch["retries"] >= 10 and fetch["until"].startswith("olab_kafka_fetch is succeeded or ")
+    # A file left by an earlier run is fetched again, not reused.
+    assert fetch["ansible.builtin.get_url"]["force"] is True
+    pin = next(t for t in download["block"] if "ansible.builtin.set_fact" in t)
+    assert pin["ansible.builtin.set_fact"]["kafka_url"] == fetch["ansible.builtin.get_url"]["dest"]
+    cleanup = kafka["post_tasks"][0]["ansible.builtin.file"]
+    assert cleanup == {"path": fetch["ansible.builtin.get_url"]["dest"], "state": "absent"}

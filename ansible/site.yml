@@ -32,8 +32,48 @@
   hosts: message_broker
   gather_facts: true
   become: true
+  # stub_kafka extracts straight from kafka_url without a retry, and archive.apache.org
+  # drops connections for minutes at a time (#186). Fetch it here with retries and let
+  # the role extract the local copy. A kafka_url from component vars is fetched the same way.
+  pre_tasks:
+    - name: Check whether Kafka is extracted
+      ansible.builtin.stat:
+        # The role's `creates` path for its unarchive task.
+        path: /opt/kafka_{{ scala_version }}-{{ kafka_version }}/bin
+      register: olab_kafka_extracted
+
+    - name: Download Kafka
+      when: not olab_kafka_extracted.stat.exists
+      block:
+        - name: Create the download cache
+          ansible.builtin.file:
+            path: /var/cache/olab
+            state: directory
+            mode: "0755"
+
+        - name: Fetch the Kafka release
+          ansible.builtin.get_url:
+            url: "{{ kafka_url }}"
+            dest: /var/cache/olab/{{ kafka_url | basename }}
+            mode: "0644"
+            # A file left by an earlier run may be the cause of a failed extract.
+            force: true
+          register: olab_kafka_fetch
+          # A missing release does not come back; fail at once instead of after 6 minutes.
+          until: olab_kafka_fetch is succeeded or olab_kafka_fetch.status_code | default(0) == 404
+          retries: 12
+          delay: 30
+
+        - name: Extract Kafka from the download cache
+          ansible.builtin.set_fact:
+            kafka_url: /var/cache/olab/{{ kafka_url | basename }}
   roles:
     - indigo423.opennms.stub_kafka
+  post_tasks:
+    - name: Remove the downloaded Kafka release
+      ansible.builtin.file:
+        path: /var/cache/olab/{{ kafka_url | basename }}
+        state: absent
 
 - name: Deploy Elasticsearch
   hosts: elasticsearch
