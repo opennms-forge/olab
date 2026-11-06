@@ -102,6 +102,28 @@ The hypervisor host is the SSH jump host.
 It is named in the user's config (for example `root@pve.example.net`), and olab reaches every VM through it with an explicit `ProxyCommand` (`ssh -W %h:%p`) in the SSH arguments.
 This works the same on Proxmox and KVM and needs no bastion VM in the spec.
 The first lab therefore needs no monitoring host to be reachable.
+A lab with a gateway is reached through the gateway instead, see below.
+
+### Gateway and isolated mgmt network
+
+Decided for 0.7.0 (#149, #150).
+In 0.6.0 the `monitoring` kind had three jobs: observability, SSH jump host, and HTTPS entry on an outside network.
+That made the monitor multi-homed on the shared mgmt network and the outside network.
+A controller on the mgmt subnet reached the monitor's outside address through the router, and the monitor answered directly over mgmt.
+The router's stateful firewall saw one direction only and dropped idle connections, so Ansible sessions stalled and `olab up` failed.
+
+The jobs are split:
+
+- A `gateway` kind is the lab's only way in and out: outside NIC, NAT router and default gateway, DNS forwarder, SSH jump host, outside firewall and HTTPS entry (Traefik).
+- The `monitoring` kind is observability only, with no outside NIC.
+- A spec with a gateway gets its own isolated mgmt network, carved from `internal.cidr` like `db` and `msgbus`, with its own VLAN.
+  Nothing outside the lab sits on it, so every path into the lab is symmetric by construction.
+- A spec without a gateway keeps the provider's routed mgmt network and the provider's jump host, as before.
+- No VM other than the gateway may sit on both an isolated network and a routed one, because that would bring the asymmetric path back.
+
+Rejected for egress: an HTTP proxy (every role and tool would have to honour it), NAT on the hypervisor (different per provider, none on vSphere), a second uplink NIC per VM (multi-homing again), and no internet at all (pre-baked images per version).
+Inbound forwarding from outside into the lab is out of scope, because external hosts send no traps, flows or syslog into a lab.
+The gateway's Traefik routes OpenNMS and nl6 itself, and forwards the observability paths to the monitor's Traefik when the lab has one.
 
 ### Preparing a hypervisor
 
