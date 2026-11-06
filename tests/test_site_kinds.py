@@ -123,6 +123,15 @@ def test_kafka_play_downloads_with_retries():
     assert cleanup == {"path": fetch["ansible.builtin.get_url"]["dest"], "state": "absent"}
 
 
+def _docker_manager(root):
+    """The file patterns and match string of the one Renovate regex manager for images."""
+    renovate = json.loads((root / "renovate.json").read_text())
+    [manager] = [m for m in renovate["customManagers"] if m["datasourceTemplate"] == "docker"]
+    [match] = manager["matchStrings"]
+    # Renovate's named groups use the (?<name>...) syntax; Python spells it (?P<name>...).
+    return [f.strip("/") for f in manager["managerFilePatterns"]], match.replace("(?<", "(?P<")
+
+
 def test_traefik_is_pinned_once_and_tracked():
     # The gateway and the monitor run one Traefik image, and Renovate updates it (#188).
     root = Path(__file__).parent.parent
@@ -141,10 +150,28 @@ def test_traefik_is_pinned_once_and_tracked():
             (root / "ansible" / "roles" / role / "defaults" / "main.yml").read_text()
         )
         assert defaults[f"{role}_traefik_image"] == "{{ olab_traefik_image }}"
-    renovate = json.loads((root / "renovate.json").read_text())
-    manager = next(m for m in renovate["customManagers"] if m["datasourceTemplate"] == "docker")
-    # Renovate's named groups use the (?<name>...) syntax; Python spells it (?P<name>...).
-    pattern = manager["matchStrings"][0].replace("(?<", "(?P<")
+    files, pattern = _docker_manager(root)
     m = re.search(pattern, pins[0].read_text())
     assert m and m["depName"] == "docker.io/library/traefik" and m["currentValue"].startswith("v")
-    assert re.fullmatch(manager["managerFilePatterns"][0].strip("/"), "ansible/group_vars/all.yml")
+    assert any(re.fullmatch(f, "ansible/group_vars/all.yml") for f in files)
+
+
+def test_monitoring_images_are_tracked():
+    # Renovate updates every image the monitoring VM runs, by tag and digest (#198).
+    root = Path(__file__).parent.parent
+    path = "ansible/roles/olab_monitoring/defaults/main.yml"
+    defaults = yaml.safe_load((root / path).read_text())
+    images = {k: v for k, v in defaults.items() if k.endswith("_image") and not v.startswith("{{")}
+    assert set(images) == {
+        f"olab_monitoring_{n}_image"
+        for n in ("prometheus", "pyroscope", "grafana", "pgadmin", "kafbat")
+    }
+    files, pattern = _docker_manager(root)
+    assert any(re.fullmatch(f, path) for f in files)
+    found = [
+        f"{m['depName']}:{m['currentValue']}@{m['currentDigest']}"
+        for m in re.finditer(pattern, (root / path).read_text())
+    ]
+    assert sorted(found) == sorted(images.values())
+    # A commented-out pin is not a dependency.
+    assert not re.search(pattern, "# olab_x_image: docker.io/a/b:1@sha256:" + "0" * 64)

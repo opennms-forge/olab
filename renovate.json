@@ -30,13 +30,14 @@
       "datasourceTemplate": "github-tags"
     },
     {
-      "description": "The Traefik image of the gateway and the monitor: tag and digest, pinned once",
+      "description": "Container images of the gateway and the monitor: tag and digest. Traefik is pinned once, in group_vars",
       "customType": "regex",
       "managerFilePatterns": [
-        "/(^|/)ansible/group_vars/all\\.yml$/"
+        "/(^|/)ansible/group_vars/all\\.yml$/",
+        "/(^|/)ansible/roles/olab_monitoring/defaults/main\\.yml$/"
       ],
       "matchStrings": [
-        "olab_traefik_image: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+        "(?:^|\\n)\\w+_image: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
     }

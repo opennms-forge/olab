@@ -1,16 +1,14 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 ---
-# Images are pinned by digest. The tag names the release for a reader.
-# Prometheus, Pyroscope and Traefik use the benchmark's versions.
+# Images are pinned by tag and digest, and Renovate updates both (#198).
 # Traefik is pinned in ansible/group_vars/all.yml, for the gateway too.
-# pgAdmin and Kafbat use the benchmark's digests, which name no tag.
 olab_monitoring_prometheus_image: quay.io/prometheus/prometheus:v3.14.0@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0
 olab_monitoring_pyroscope_image: docker.io/grafana/pyroscope:2.3.0@sha256:881328cdbff0ef7601e23a0e7647fecb7099b4fe4c74fcdd204cb64722e2b2d0
 olab_monitoring_grafana_image: docker.io/grafana/grafana:12.4.13@sha256:41bbc1b5e04416f81891806076db2a2ff60a5d4da5f78d36a88b033a8c199185
 olab_monitoring_traefik_image: "{{ olab_traefik_image }}"
-olab_monitoring_pgadmin_image: docker.io/dpage/pgadmin4@sha256:2f4ce946ddf8360680d7eff4eaba1d91859eb6b4003e6623bad5c63a322c2f4d
-olab_monitoring_kafbat_image: ghcr.io/kafbat/kafka-ui@sha256:7cda86a33344160309fdb65146332e4da65db81a945614f2fe32e210803f6fd1
+olab_monitoring_pgadmin_image: docker.io/dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
+olab_monitoring_kafbat_image: ghcr.io/kafbat/kafka-ui:v1.5.0@sha256:7cda86a33344160309fdb65146332e4da65db81a945614f2fe32e210803f6fd1
 
 olab_monitoring_config_dir: /etc/olab-monitoring
 olab_monitoring_pyroscope_data_dir: /var/lib/pyroscope
