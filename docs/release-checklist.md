@@ -102,7 +102,22 @@ Use a copy of the spec with a different `name:` when `core-kafka-gateway` alread
    ```
    ping -c 3 -W 2 <mgmt address>
    ```
-6. [ ] `olab web core-kafka-gateway` draws the isolated mgmt network and a direct ssh line for the gateway.
+6. [ ] `olab web core-kafka-gateway` shows the gateway lab as recorded.
+   Open the URL it prints, `http://127.0.0.1:8480/#core-kafka-gateway`.
+   The wrapper listens on 127.0.0.1 only, so on a controller without a browser forward the port with `ssh -L 8480:127.0.0.1:8480 <controller>`.
+   Do not set `OLAB_WEB_BIND` for this, because the page serves the lab's passwords.
+   Check each item:
+   - [ ] The mgmt bar shows the lab's own mgmt network from `olab show core-kafka-gateway`, not the provider's mgmt subnet.
+   - [ ] Clicking the gateway card shows `ssh olab@<gateway outside address>`, with no `-J`.
+   - [ ] An outside bar above mgmt joins the gateway at its outside address and is labelled with the provider's `outside` bridge, network or port group.
+   - [ ] A dashed box labelled External Access frames the outside bar.
+   - [ ] A dashed box labelled Isolated Lab frames the VMs, the internal networks and mgmt.
+   - [ ] The line under the Applications heading reads "Through the gateway at <gateway outside address>", and every URL in the table uses that address.
+   - [ ] The table has one row for each URL `olab up` printed, in the order OpenNMS, Grafana, Prometheus, Pyroscope, nl6, Kafka UI, pgAdmin.
+   - [ ] OpenNMS shows login `admin`, Grafana `admin` and pgAdmin `admin@olab.lab`; every other row says no login.
+   - [ ] A password shows as dots. Show reveals it and turns into Hide; Grafana and pgAdmin never show "unavailable".
+   - [ ] Copy puts the password on the clipboard and reads Copied.
+   - [ ] Open starts the app in a new tab.
 7. [ ] Tear it down and check nothing is left.
    ```
    olab down core-kafka-gateway
