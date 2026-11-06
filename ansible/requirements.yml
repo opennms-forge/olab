@@ -29,4 +29,4 @@ collections:
     version: "1.1.5"
   # ansible-opennms >= 0.16.0 builds the Core web UI keystore with it.
   - name: community.crypto
-    version: "3.5.0"
+    version: "3.5.1"
