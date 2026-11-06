@@ -54,6 +54,13 @@ def build_endpoints(
     gateway = gateway_component(spec) if outside else None
     monitor = monitoring_component(spec)
     apps = optional_apps(spec, alloc)
+    # Without a gateway or monitor, OpenNMS answers on the first Core's mgmt address.
+    # A gateway lab whose outside address is unknown still has a front end.
+    core = None
+    if gateway_component(spec) is None and monitor is None:
+        core = next(
+            (c.name for c in spec.components.values() if c.kind.name == "opennms-core"), None
+        )
     components: dict[str, Any] = {}
     for name, comp in spec.components.items():
         is_gateway = gateway is not None and name == gateway.name
@@ -87,6 +94,9 @@ def build_endpoints(
             entry["logins"] = {"grafana": GRAFANA_USER}
             if "pgadmin" in apps:
                 entry["logins"]["pgadmin"] = PGADMIN_EMAIL
+        elif name == core and hosts:
+            port = comp.kind.ports["web"]
+            entry["urls"] = {"opennms": f"https://{hosts[0]['mgmt']}:{port}/opennms/"}
         components[name] = entry
     external = {}
     for n, e in spec.external.items():

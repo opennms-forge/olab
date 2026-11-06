@@ -266,6 +266,9 @@ def test_up_prints_endpoints_summary(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     out = capsys.readouterr().out
     assert "core-single-core" in out and "192.0.2.101" in out and "8443" in out
+    lines = out.splitlines()
+    core = next(i for i, line in enumerate(lines) if "core-single-core" in line)
+    assert lines[core + 1].strip() == "https://192.0.2.101:8443/opennms/"
 
 
 def test_python_dash_m(lab):

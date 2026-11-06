@@ -225,6 +225,7 @@ Internet access comes from the mgmt network, or from the gateway in a gateway la
 
 In a routed lab the endpoints file gives the monitor component a `urls` map and a `logins` map, with URLs on its mgmt address.
 In a gateway lab the `urls` map sits on the gateway component, with URLs on its outside address, and the monitor keeps the `logins` map.
+A lab without either gives the Core component a `urls` map with one entry, `opennms`, on its mgmt address and port 8443.
 `olab up` prints one URL per line.
 Log in to Grafana as `admin` and to pgAdmin as `admin@olab.lab`.
 Read their passwords from `grafana_admin_password` and `pgadmin_admin_password` in the deployment's `secrets.json`.

@@ -390,6 +390,13 @@ def test_monitor_entry_names_the_monitoring_vm(dep):
 
 
 def test_lab_without_proxy_lists_opennms_on_mgmt(dep):
+    # endpoints.json records the URL on the Core (#197); olab web does not build its own.
+    _edit(
+        dep / "endpoints.json",
+        lambda d: d["components"]["core"].update(
+            urls={"opennms": "https://192.0.2.100:8443/opennms/"}
+        ),
+    )
     model = build_model(dep, _proxmox())
     assert model["apps_via"] == {"kind": "mgmt", "address": None}
     assert model["apps"] == [
@@ -401,6 +408,12 @@ def test_lab_without_proxy_lists_opennms_on_mgmt(dep):
             "password": True,
         }
     ]
+
+
+def test_lab_without_recorded_urls_has_no_apps(dep):
+    model = build_model(dep, _proxmox())
+    assert model["apps_via"] == {"kind": "mgmt", "address": None}
+    assert model["apps"] == []
 
 
 def test_lab_without_proxy_or_core_has_no_apps(dep):

@@ -35,6 +35,9 @@
       ],
       "ports": {
         "web": 8443
+      },
+      "urls": {
+        "opennms": "https://192.0.2.101:8443/opennms/"
       }
     },
     "nl6": {

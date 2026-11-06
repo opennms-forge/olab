@@ -81,15 +81,12 @@ def _outside_rail(provider_cfg: ProviderConfig | None) -> dict[str, Any]:
 def _apps(components: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The lab's web apps and where they are published.
 
-    A gateway or monitoring VM publishes the URLs. Without either, OpenNMS answers on the
-    Core's mgmt address.
+    A gateway or monitoring VM publishes the URLs. Without either, the endpoints record
+    the OpenNMS URL on the Core, which answers on its mgmt address.
     """
     entry = next((c for c in components.values() if c.get("urls")), None)
-    if entry is None:
-        core = next((c for c in components.values() if c.get("kind") == "opennms-core"), None)
-        host = ((core or {}).get("hosts") or [{}])[0].get("mgmt")
-        port = ((core or {}).get("ports") or {}).get("web")
-        urls = {"opennms": f"https://{host}:{port}/opennms/"} if host and port else {}
+    if entry is None or entry.get("kind") == "opennms-core":
+        urls = (entry or {}).get("urls") or {}
         via = {"kind": "mgmt", "address": None}
     else:
         urls = entry["urls"]

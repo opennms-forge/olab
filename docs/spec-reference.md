@@ -267,6 +267,7 @@ External hosts in a gateway lab keep the provider `jump_host`.
 Lab VMs reach them through NAT with the gateway's outside address as source, and they cannot reach lab VMs.
 In a gateway lab the `urls` map sits on the gateway component, and every URL is on the gateway's outside address.
 In a routed lab with a monitor, the `urls` map sits on the monitor component, with URLs on its mgmt address.
+In a lab with neither, the `urls` map sits on the first `opennms-core` component and holds only `opennms`, as `https://<mgmt>:8443/opennms/`.
 `urls` has `grafana`, `prometheus` and `pyroscope` when the lab has a monitor, and `opennms`, `nl6`, `kafka` and `pgadmin` when the lab has them.
 `logins` sits on the monitor in both cases and gives the Grafana user `admin` and, when the lab has PostgreSQL, the pgAdmin user `admin@olab.lab`.
 Their passwords `grafana_admin_password` and `pgadmin_admin_password` are in `secrets.json`.

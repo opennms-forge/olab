@@ -52,10 +52,10 @@ Run every step with `--provider $P` if it is not your default.
 5. [ ] The OpenNMS URL a user gets answers with 200.
    `core-single` has no gateway or monitoring VM, so OpenNMS answers on the Core's mgmt address over HTTPS with a self-signed certificate.
    Set `NAME` to the lab's name, `core-single` or your renamed copy.
-   Build the URL from the endpoints the way `olab web` does, from the `opennms-core` component.
+   The `olab up` summary prints the URL under the Core line, and the endpoints record it on the `opennms-core` component.
    ```
    NAME=core-single
-   URL=$(olab endpoints $NAME | jq -r '.components[] | select(.kind == "opennms-core") | "https://\(.hosts[0].mgmt):\(.ports.web)/opennms/"')
+   URL=$(olab endpoints $NAME | jq -r '.components[] | select(.kind == "opennms-core") | .urls.opennms')
    echo "$URL"
    curl -fsSk -o /dev/null -w '%{http_code}\n' "${URL:?}login.jsp"
    ```

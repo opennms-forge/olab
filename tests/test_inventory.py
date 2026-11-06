@@ -124,7 +124,8 @@ def test_inventory_without_monitoring_unchanged(tmp_path):
     assert json.dumps(inv, indent=2) + "\n" == want
 
 
-def test_endpoints_without_monitoring_unchanged(tmp_path):
+def test_endpoints_without_monitoring(tmp_path):
+    # Without a gateway or monitor, the Core carries the OpenNMS URL on its mgmt address (#197).
     spec, alloc, cfg = _setup(tmp_path)
     e = build_endpoints(spec, alloc, cfg)
     e["olab"] = "VERSION"
@@ -153,6 +154,11 @@ def test_endpoints_gateway_urls(tmp_path):
     assert e["external"]["loadgen"]["jump_host"] == "root@pve.example.net"
 
 
+def test_endpoints_gateway_lab_without_outside_gives_core_no_url(tmp_path):
+    spec, alloc, cfg = _gateway(tmp_path, FIXTURE)
+    assert "urls" not in build_endpoints(spec, alloc, cfg)["components"]["core"]
+
+
 def test_endpoints_routed_lab_monitor_carries_urls(tmp_path):
     spec, alloc, cfg = _monitoring(tmp_path)
     mon = build_endpoints(spec, alloc, cfg)["components"]["monitor"]
@@ -162,6 +168,7 @@ def test_endpoints_routed_lab_monitor_carries_urls(tmp_path):
         for p in ("grafana", "prometheus", "pyroscope", "opennms", "nl6", "kafka", "pgadmin")
     }
     assert mon["logins"] == {"grafana": "admin", "pgadmin": "admin@olab.lab"}
+    assert "urls" not in build_endpoints(spec, alloc, cfg)["components"]["core"]
 
 
 def test_endpoints_gateway_urls_follow_the_spec(tmp_path):
