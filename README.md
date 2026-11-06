@@ -279,6 +279,7 @@ Open starts the app in a new tab.
 Open the URL it prints, by default `http://127.0.0.1:8480/`.
 The wrapper publishes the port on `127.0.0.1` only.
 Anyone who can reach the port can read the lab's passwords, so set `OLAB_WEB_BIND` to another address only on a network you trust.
+olab web answers only requests addressed to an IP address, `localhost` or the machine's host name, and refuses other names with 403, so a page on another domain cannot read it through DNS rebinding.
 Press Ctrl-C to stop it.
 
 The page draws what olab recorded at `olab up`, from the files in the deployment's state directory.

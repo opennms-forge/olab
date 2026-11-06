@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -439,3 +440,43 @@ def test_page_opens_apps_in_a_new_tab(server):
     page = _get(server + "/")[2].decode()
     assert 'target = "_blank"' in page
     assert 'rel = "noopener noreferrer"' in page
+
+
+def _status_as(url, host):
+    req = urllib.request.Request(url, headers={"Host": host})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+@pytest.mark.parametrize("path", ["/", "/api/deployments", f"/api/deployments/{NAME}"])
+def test_server_refuses_a_foreign_host_name(server, path):
+    port = server.rsplit(":", 1)[1]
+    assert _status_as(server + path, f"attacker.example:{port}") == 403
+
+
+def test_server_refuses_password_for_a_foreign_host_name(server, dep):
+    _published(dep, "core", "192.0.2.100", ["grafana"])
+    url = f"{server}/api/deployments/{NAME}/password/grafana"
+    assert _status_as(url, "attacker.example") == 403
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1:8480", "localhost:8480", "LOCALHOST", "[::1]:8480", "192.0.2.7"]
+)
+def test_server_accepts_ip_literals_and_localhost(server, host):
+    assert _status_as(server + "/api/deployments", host) == 200
+
+
+def test_server_accepts_its_own_host_name(server, monkeypatch):
+    monkeypatch.setattr("olab.web.socket.gethostname", lambda: "Lab-Box")
+    assert _status_as(server + "/api/deployments", "lab-box:8480") == 200
+
+
+def test_server_refuses_a_request_without_host(server):
+    host, port = server.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port))) as c:
+        c.sendall(b"GET /api/deployments HTTP/1.0\r\n\r\n")
+        assert c.recv(64).split(b"\r\n")[0].endswith(b"403 Forbidden")

@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -257,6 +259,29 @@ def _page() -> bytes:
     return resources.files("olab").joinpath("static/web.html").read_bytes()
 
 
+def trusted_host(header: str | None) -> bool:
+    """Whether a request's Host header names olab web rather than some other site.
+
+    A page on another domain that re-resolves to this address (DNS rebinding) sends its own
+    host name, and could otherwise read the deployments and their passwords. IP literals,
+    localhost and this machine's host name cannot be rebound by such a page.
+    """
+    if not header:
+        return False
+    try:
+        name = urlsplit(f"//{header}").hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    return name in ("localhost", socket.gethostname().lower())
+
+
 class Handler(BaseHTTPRequestHandler):
     server: WebServer
 
@@ -278,6 +303,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.NOT_FOUND, b"not found\n", "text/plain; charset=utf-8")
 
     def do_GET(self) -> None:  # noqa: N802
+        if not trusted_host(self.headers.get("Host")):
+            return self._send(
+                HTTPStatus.FORBIDDEN, b"unexpected Host header\n", "text/plain; charset=utf-8"
+            )
         path = urlsplit(self.path).path
         root = self.server.root
         if path == "/":
