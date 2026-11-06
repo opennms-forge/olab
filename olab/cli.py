@@ -252,6 +252,10 @@ def _summary(data: dict) -> str:
     return "\n".join(lines)
 
 
+# The gateway's outside address, kept for `olab down`; DHCP may hand out a different one each time.
+OUTSIDE_FILE = "outside"
+
+
 def _existing_dir(name: str) -> Path:
     d = state_root() / "deployments" / name
     if "/" in name or name.startswith(".") or not d.is_dir():
@@ -263,6 +267,14 @@ def _read_alloc(d: Path) -> Allocation | None:
     try:
         return Allocation.from_json(json.loads((d / "allocation.json").read_text()))
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _recorded_outside(d: Path) -> IPv4Address | None:
+    """The gateway's outside address `up` recorded, or None without one."""
+    try:
+        return IPv4Address((d / OUTSIDE_FILE).read_text().strip())
+    except (OSError, ValueError):
         return None
 
 
@@ -298,7 +310,7 @@ def cmd_down(args, runner: Runner) -> int:
                 f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
             ) from None
     if alloc is not None and cfg is not None:
-        _forget_host_keys(runner, alloc, _base_env(cfg))
+        _forget_host_keys(runner, alloc, _base_env(cfg), _recorded_outside(d))
     # Remove the directory first: a failed rmtree must not leave a freed allocation behind.
     shutil.rmtree(d)
     if alloc is not None:
@@ -468,6 +480,10 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
         node = next(n for n in alloc.nodes if n.component == gw.name)
         runner.run([*apply, f"-target={_vm_resource(pcfg.name, node.key)}"], env=tofu_env)
         outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
+        # Recorded before the first ssh adds its key, so `olab down` can forget it even
+        # when this `up` fails before it writes the endpoints (#187).
+        if outside_ip is not None:
+            _atomic(d / OUTSIDE_FILE, f"{outside_ip}\n")
         _forget_host_keys(runner, alloc, plain_env, outside_ip)
         _wait_for_gateway(runner, node.hostname, outside_ip, cfg.ssh_private_key, plain_env)
     runner.run(apply, env=tofu_env)

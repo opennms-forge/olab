@@ -5,7 +5,8 @@ import json
 import yaml
 
 from olab import cli
-from tests.helpers import FIXTURE, TOKEN, FakeRunner, _spec
+from olab.run import RunError
+from tests.helpers import FIXTURE, TOKEN, FakeRunner, _gateway_up, _spec
 
 
 def _dep(lab, name="core-single"):
@@ -64,6 +65,46 @@ def test_down_forgets_host_keys(lab):
         ["ssh-keygen", "-R", addr, "-f", str(known)]
         for addr in ("192.0.2.100", "192.0.2.101", "192.0.2.102")
     ]
+
+
+def test_down_forgets_outside_host_key(lab):
+    # up drops the gateway's outside key, so down must too (#187).
+    spec, r = _gateway_up(lab)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 0
+    known = lab["state"] / "known_hosts"
+    known.write_text("")
+    r = FakeRunner()
+    assert cli.main(["down", "lab"], runner=r) == 0
+    removed = [a[2] for a, _, _ in r.calls if a[0] == "ssh-keygen"]
+    assert "203.0.113.77" in removed
+    assert len(removed) == len(set(removed))
+
+
+class _FailFullApply(FakeRunner):
+    """Applies the gateway, then fails the apply of the rest of the lab."""
+
+    def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
+        if (
+            argv[0] == "tofu"
+            and "apply" in argv
+            and not any(a.startswith("-target=") for a in argv)
+        ):
+            self.calls.append((list(argv), env, cwd))
+            raise RunError(argv, 1)
+        return super().run(argv, env, cwd, quiet=quiet, capture=capture)
+
+
+def test_down_forgets_outside_key_after_failed_up(lab):
+    # The gateway's key is added before the endpoints are written, so a failed up
+    # must still leave down the outside address (#187).
+    spec, _ = _gateway_up(lab)
+    _, r = _gateway_up(lab, runner_cls=_FailFullApply)
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 1
+    assert not (_dep(lab, "lab") / "endpoints.json").exists()
+    (lab["state"] / "known_hosts").write_text("")
+    r = FakeRunner()
+    assert cli.main(["down", "lab"], runner=r) == 0
+    assert "203.0.113.77" in [a[2] for a, _, _ in r.calls if a[0] == "ssh-keygen"]
 
 
 def test_down_destroy_failure_keeps_dir(lab, capsys):

@@ -17,7 +17,7 @@ from olab.config import ConfigError
 from olab.run import RunError
 from olab.secrets import KEYS
 from olab.spec import load_spec
-from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _spec, gateway_spec_file
+from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _gateway_up, _spec, gateway_spec_file
 
 
 def test_up_call_order(lab):
@@ -362,15 +362,6 @@ def test_up_with_monitoring_adds_monitoring_secrets(lab):
         "grafana_admin_password",
         "pgadmin_admin_password",
     }
-
-
-def _gateway_up(lab, outside=None, runner_cls=FakeRunner):
-    """A gateway lab on Proxmox with an outside network; tofu reports 203.0.113.77 on ens19."""
-    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
-    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    spec = gateway_spec_file(lab["tmp"], outside)
-    r = runner_cls(stdout={"tofu": json.dumps({"gw": {"ens19": ["203.0.113.77"]}})})
-    return spec, r
 
 
 def _applies(r):

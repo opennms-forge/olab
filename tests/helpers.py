@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared helpers for the CLI tests."""
 
+import json
 from pathlib import Path
 
 import yaml
@@ -93,3 +94,12 @@ def gateway_spec_file(tmp_path, outside=None, base=FIXTURE, name="lab") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data))
     return path
+
+
+def _gateway_up(lab, outside=None, runner_cls=FakeRunner):
+    """A gateway lab on Proxmox with an outside network; tofu reports 203.0.113.77 on ens19."""
+    lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    spec = gateway_spec_file(lab["tmp"], outside)
+    r = runner_cls(stdout={"tofu": json.dumps({"gw": {"ens19": ["203.0.113.77"]}})})
+    return spec, r
