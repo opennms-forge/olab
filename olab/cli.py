@@ -550,7 +550,9 @@ def _prepare_vars(pcfg: ProviderConfig) -> dict:
         "olab_mgmt_network": mgmt.network,
         # olab + 7 hex digits, like the internal bridges in providers/kvm/main.tf (#199).
         "olab_mgmt_bridge_name": (
-            "olab" + hashlib.sha1(mgmt.network.encode()).hexdigest()[:7]
+            # SHA-1 only derives a name and must match the HCL sha1(). It secures nothing.
+            # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+            "olab" + hashlib.sha1(mgmt.network.encode(), usedforsecurity=False).hexdigest()[:7]
             if mgmt.network is not None
             else None
         ),
