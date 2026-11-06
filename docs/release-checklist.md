@@ -12,6 +12,7 @@ Record each run in the History table at the end.
 - [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
 - [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, and `PROXMOX_VE_API_TOKEN` is exported for Proxmox.
+- [ ] `jq` is installed on the controller, for step 5.
 
 ## Per provider
 
@@ -48,12 +49,25 @@ Run every step with `--provider $P` if it is not your default.
    ```
    ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
    ```
-5. [ ] The Core web UI answers over HTTPS on port 8443.
-   The VM sits behind the jump host, so run the curl over ssh.
+5. [ ] The OpenNMS URL a user gets answers with 200.
+   `core-single` has no gateway or monitoring VM, so OpenNMS answers on the Core's mgmt address over HTTPS with a self-signed certificate.
+   Set `NAME` to the lab's name, `core-single` or your renamed copy.
+   Build the URL from the endpoints the way `olab web` does, from the `opennms-core` component.
    ```
-   ssh -J <jump_host> <user>@<core mgmt address> \
-     "curl -fsS -o /dev/null -w '%{http_code}\n' -k https://localhost:8443/opennms/login.jsp"
+   NAME=core-single
+   URL=$(olab endpoints $NAME | jq -r '.components[] | select(.kind == "opennms-core") | "https://\(.hosts[0].mgmt):\(.ports.web)/opennms/"')
+   echo "$URL"
+   curl -fsSk -o /dev/null -w '%{http_code}\n' "${URL:?}login.jsp"
    ```
+   Run the curl from a controller on the provider's mgmt subnet.
+   From anywhere else, run it on the jump host, which needs curl and a route to mgmt.
+   ```
+   ssh <jump_host> "curl -fsSk -o /dev/null -w '%{http_code}\n' ${URL:?}login.jsp"
+   ```
+   Then run `olab web $NAME` and open the URL it prints.
+   On a controller without a browser, forward the port as in gateway step 6.
+   The Applications table has one row, OpenNMS, with `$URL` and login `admin`.
+   In a browser that reaches the mgmt subnet, Open loads the OpenNMS login page once the browser accepts the certificate.
 6. [ ] A second deployment comes up beside the first with disjoint addresses.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
@@ -153,3 +167,5 @@ Use a copy of the spec with a different `name:` when `core-kafka-gateway` alread
 | 2026-11-05 | 0.7.0 (main 119579c, local image) | proxmox | pass | Steps 1-7 and gateway steps 1-7 from a controller on the mgmt subnet. The two `core-single` labs were disjoint in mgmt, VM ids and VLANs. The gateway took its outside address on `vmbr0` by DHCP, and the lab got its own mgmt /24 and VLAN from `internal.cidr`. A second `up` after 120 s idle finished. Every VM reached the internet through the gateway, all seven URLs answered, and the OpenNMS page carried an https base (#152). mgmt addresses timed out from the controller and from another LAN host. Teardown left no VMs, snippets or VLANs. The local image was used because `preview` failed on a GitHub 504 (#166). |
 | 2026-11-05 | 0.7.0 (main 119579c, local image) | kvm | pass | Steps 1-7 and gateway steps 1-7, in parallel with the Proxmox run. Each `core-single` lab got its own libvirt networks. The gateway took its outside address on `br0` by DHCP, and the lab got the isolated mgmt network 198.18.0.0/24. Gateway steps 2-5 passed as on Proxmox. Teardown left no domains, networks or volumes, including the isolated mgmt network. |
 | 2026-11-06 | 0.7.0 (main 7beda05, local image) | kvm | pass | Gateway steps 1, 4 and 7 with ansible-opennms v0.16.0 and nl6 0.40.0, plus the Core HTTPS checks. `/opennms` through the gateway returned 200 with an https base; Core listened on 8443 and on 8980 only on loopback; the monitor got 200 from `rest/info` on 8443 and was refused on 8980; the three Grafana OpenNMS data sources answered through Grafana's proxy; all seven URLs answered. The first `up` failed at the Kafka download because archive.apache.org was unreachable from the whole site for a few minutes; the second `up` finished. A third `up` moved nl6 from 0.39.0 to 0.40.0 and changed nothing else. Teardown left no domains, networks or volumes. Proxmox was not rerun after 119579c. |
+| 2026-11-06 | 0.7.0 (released image) | kvm | pass | Steps 2, 5 and 7 for #190, the first `core-single` run since the Core moved to HTTPS on 8443 (#180). The URL built from `olab endpoints`, `https://<core mgmt>:8443/opennms/`, returned 200 for `login.jsp` from the controller on the mgmt subnet and from the jump host. `olab web` listed one OpenNMS row with that URL and login `admin`. Teardown left no domains, networks or volumes. |
+| 2026-11-06 | 0.7.0 (released image) | proxmox | pass | Steps 2, 5 and 7 for #190 with `core-single` renamed `core-single-pve`, in parallel with the kvm run. Same results as on kvm. Teardown left no VMs. |
