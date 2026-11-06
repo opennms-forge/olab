@@ -302,7 +302,7 @@ def test_gateway_lab_puts_mgmt_on_the_isolated_network(tmp_path, provider):
     assert v["networks"]["mgmt"] == {"cidr": "198.18.0.0/24"}
     assert gw["nics"][0]["gateway"] is None and gw["nics"][0]["address"] == "198.18.0.1"
     assert gw["nics"][1]["network"] == "outside"
-    assert set(gw["gateway_boot"]) == {"nft", "resolved", "sysctl"}
+    assert set(gw["gateway_boot"]) == {"packages", "files", "runcmd"}
     assert gw["dns"] == [str(d) for d in cfg.mgmt.dns]
     assert all("gateway_boot" not in n for k, n in v["nodes"].items() if k != "gw")
     nic = core["nics"][0]

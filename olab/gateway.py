@@ -35,17 +35,59 @@ table inet olab_gateway {{
 """
 
 
-def gateway_boot(alloc: Allocation, provider: str) -> dict[str, str]:
-    """Files the gateway writes on first boot, keyed nft, resolved and sysctl."""
+NFT_PATH = "/etc/olab/gateway.nft"
+RESOLVED_PATH = "/etc/systemd/resolved.conf.d/olab-gateway.conf"
+SYSCTL_PATH = "/etc/sysctl.d/90-olab-forward.conf"
+UNIT_NAME = "olab-gateway.service"
+UNIT_PATH = f"/etc/systemd/system/{UNIT_NAME}"
+
+# Reloads olab's nft table on every boot. It loads only that table, which the nft text
+# deletes and recreates, and never flushes the ruleset.
+_UNIT = f"""\
+[Unit]
+Description=olab gateway NAT and forward rules
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {NFT_PATH}
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def gateway_boot(alloc: Allocation, provider: str) -> dict[str, Any]:
+    """Packages, files and commands that make the gateway route mgmt to outside from first boot.
+
+    cloud-init writes files and installs packages before it runs commands.
+    So runcmd can apply the files, and the unit finds nft from the nftables package.
+    Every provider root places these as they are.
+    """
     assert alloc.gateway_address is not None, "not a gateway lab"
+    nft = _NFT.format(
+        cidr=alloc.networks["mgmt"].cidr,
+        mgmt=nic_name(provider, 0),
+        out=nic_name(provider, 1),
+    )
     return {
-        "nft": _NFT.format(
-            cidr=alloc.networks["mgmt"].cidr,
-            mgmt=nic_name(provider, 0),
-            out=nic_name(provider, 1),
-        ),
-        "resolved": f"[Resolve]\nDNSStubListenerExtra={alloc.gateway_address}\n",
-        "sysctl": "net.ipv4.ip_forward = 1\n",
+        "packages": ["nftables"],
+        "files": [
+            {"path": NFT_PATH, "content": nft},
+            {
+                "path": RESOLVED_PATH,
+                "content": f"[Resolve]\nDNSStubListenerExtra={alloc.gateway_address}\n",
+            },
+            {"path": SYSCTL_PATH, "content": "net.ipv4.ip_forward = 1\n"},
+            {"path": UNIT_PATH, "content": _UNIT},
+        ],
+        "runcmd": [
+            ["sysctl", "--system"],
+            ["systemctl", "daemon-reload"],
+            ["systemctl", "enable", "--now", UNIT_NAME],
+            ["systemctl", "restart", "systemd-resolved"],
+        ],
     }
 
 

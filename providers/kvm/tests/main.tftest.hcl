@@ -174,19 +174,9 @@ run "plan_gateway" {
   assert {
     condition = (
       { for f in yamldecode(libvirt_cloudinit_disk.ci["gw"].user_data).write_files : f.path => f.content if f.path != "/etc/apt/apt.conf.d/99olab-no-periodic" }
-      == {
-        "/etc/olab/gateway.nft"                          = var.nodes["gw"].gateway_boot.nft
-        "/etc/systemd/resolved.conf.d/olab-gateway.conf" = var.nodes["gw"].gateway_boot.resolved
-        "/etc/sysctl.d/90-olab-forward.conf"             = var.nodes["gw"].gateway_boot.sysctl
-        "/etc/systemd/system/olab-gateway.service"       = local.gateway_unit
-      }
+      == { for f in var.nodes["gw"].gateway_boot.files : f.path => f.content }
     )
-    error_message = "the gateway writes its nft, resolved and sysctl config and the unit that loads the nft table"
-  }
-
-  assert {
-    condition     = strcontains(local.gateway_unit, "ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft") && !strcontains(local.gateway_unit, "flush ruleset")
-    error_message = "the unit loads only olab's table, never flushing the ruleset"
+    error_message = "the gateway writes exactly the files olab rendered in gateway_boot"
   }
 
   assert {

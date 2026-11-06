@@ -121,3 +121,30 @@ def test_kafka_play_downloads_with_retries():
     assert pin["ansible.builtin.set_fact"]["kafka_url"] == fetch["ansible.builtin.get_url"]["dest"]
     cleanup = kafka["post_tasks"][0]["ansible.builtin.file"]
     assert cleanup == {"path": fetch["ansible.builtin.get_url"]["dest"], "state": "absent"}
+
+
+def test_traefik_is_pinned_once_and_tracked():
+    # The gateway and the monitor run one Traefik image, and Renovate updates it (#188).
+    root = Path(__file__).parent.parent
+    image = re.compile(r"\btraefik(:v?\d|@sha256:)")
+    pins = [
+        p
+        for d in ("ansible", "olab", "providers")
+        for p in sorted((root / d).rglob("*"))
+        if p.is_file()
+        and ".terraform" not in p.parts
+        and image.search(p.read_text(errors="ignore"))
+    ]
+    assert pins == [root / "ansible" / "group_vars" / "all.yml"]
+    for role in ("olab_gateway", "olab_monitoring"):
+        defaults = yaml.safe_load(
+            (root / "ansible" / "roles" / role / "defaults" / "main.yml").read_text()
+        )
+        assert defaults[f"{role}_traefik_image"] == "{{ olab_traefik_image }}"
+    renovate = json.loads((root / "renovate.json").read_text())
+    manager = next(m for m in renovate["customManagers"] if m["datasourceTemplate"] == "docker")
+    # Renovate's named groups use the (?<name>...) syntax; Python spells it (?P<name>...).
+    pattern = manager["matchStrings"][0].replace("(?<", "(?P<")
+    m = re.search(pattern, pins[0].read_text())
+    assert m and m["depName"] == "docker.io/library/traefik" and m["currentValue"].startswith("v")
+    assert re.fullmatch(manager["managerFilePatterns"][0].strip("/"), "ansible/group_vars/all.yml")

@@ -30,8 +30,13 @@ variable "nodes" {
     routes       = list(object({ to = string, via = string }))
     dns          = list(string)
     outside_dhcp = optional(bool, false)
-    # Only on a gateway: config files that make it route mgmt to outside from first boot.
-    gateway_boot = optional(object({ nft = string, resolved = string, sysctl = string }))
+    # Only on a gateway: cloud-init packages, files and commands, rendered by olab, that make it
+    # route mgmt to outside from first boot.
+    gateway_boot = optional(object({
+      packages = list(string)
+      files    = list(object({ path = string, content = string }))
+      runcmd   = list(list(string))
+    }))
   }))
   description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order, then a gateway's outside NIC."
 }

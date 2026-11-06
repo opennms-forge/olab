@@ -77,40 +77,6 @@ locals {
     { for name, g in vsphere_distributed_port_group.internal : name => g.id },
   )
 
-  # A gateway routes the isolated mgmt network to outside from first boot. cloud-init
-  # writes files before it installs packages and runs commands, so runcmd can apply them.
-  # The unit reloads olab's nft table on every boot. It loads only that table, which the
-  # nft text deletes and recreates, and never flushes the ruleset.
-  gateway_unit = <<-EOT
-    [Unit]
-    Description=olab gateway NAT and forward rules
-    After=nftables.service
-
-    [Service]
-    Type=oneshot
-    RemainAfterExit=yes
-    ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft
-
-    [Install]
-    WantedBy=multi-user.target
-  EOT
-
-  gateway_files = {
-    for key, n in var.nodes : key => n.gateway_boot == null ? [] : [
-      { path = "/etc/olab/gateway.nft", content = n.gateway_boot.nft },
-      { path = "/etc/systemd/resolved.conf.d/olab-gateway.conf", content = n.gateway_boot.resolved },
-      { path = "/etc/sysctl.d/90-olab-forward.conf", content = n.gateway_boot.sysctl },
-      { path = "/etc/systemd/system/olab-gateway.service", content = local.gateway_unit },
-    ]
-  }
-
-  gateway_runcmd = [
-    ["sysctl", "--system"],
-    ["systemctl", "daemon-reload"],
-    ["systemctl", "enable", "--now", "olab-gateway.service"],
-    ["systemctl", "restart", "systemd-resolved"],
-  ]
-
   user_data = {
     for key, n in var.nodes : key => join("\n", ["#cloud-config", yamlencode(merge({
       hostname         = n.hostname
@@ -123,12 +89,12 @@ locals {
         ssh_authorized_keys = [var.ssh_public_key]
       }]
       package_update = true
-      packages       = concat(["open-vm-tools"], n.gateway_boot == null ? [] : ["nftables"])
+      packages       = concat(["open-vm-tools"], n.gateway_boot == null ? [] : n.gateway_boot.packages)
       write_files = concat([{
         path    = "/etc/apt/apt.conf.d/99olab-no-periodic"
         content = "APT::Periodic::Update-Package-Lists \"0\";\nAPT::Periodic::Unattended-Upgrade \"0\";\n"
-      }], local.gateway_files[key])
-    }, n.gateway_boot == null ? {} : { runcmd = local.gateway_runcmd }))])
+      }], n.gateway_boot == null ? [] : n.gateway_boot.files)
+    }, n.gateway_boot == null ? {} : { runcmd = n.gateway_boot.runcmd }))])
   }
 
   # The default route and DNS go on the NIC with a gateway. That is mgmt, except on a

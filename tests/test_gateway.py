@@ -3,7 +3,14 @@
 from pathlib import Path
 
 from olab.allocate import allocate
-from olab.gateway import gateway_boot, gateway_traefik
+from olab.gateway import (
+    NFT_PATH,
+    RESOLVED_PATH,
+    SYSCTL_PATH,
+    UNIT_PATH,
+    gateway_boot,
+    gateway_traefik,
+)
 from olab.nics import nic_name
 from olab.spec import load_spec
 from olab.wiring import host_vars
@@ -17,15 +24,21 @@ def gateway_alloc(tmp_path):
     return allocate(_gateway_spec(tmp_path), _pve(), tmp_path)
 
 
+def _files(tmp_path, provider="proxmox"):
+    return {
+        f["path"]: f["content"] for f in gateway_boot(gateway_alloc(tmp_path), provider)["files"]
+    }
+
+
 def test_nat_masquerades_mgmt_out_the_outside_nic(tmp_path):
-    boot = gateway_boot(gateway_alloc(tmp_path), "proxmox")
+    nft = _files(tmp_path)[NFT_PATH]
     out = nic_name("proxmox", 1)
-    assert "table inet olab_gateway" in boot["nft"]
-    assert f'ip saddr 198.18.0.0/24 oifname "{out}" masquerade' in boot["nft"]
+    assert "table inet olab_gateway" in nft
+    assert f'ip saddr 198.18.0.0/24 oifname "{out}" masquerade' in nft
 
 
 def test_forward_allows_mgmt_out_and_replies_only(tmp_path):
-    nft = gateway_boot(gateway_alloc(tmp_path), "proxmox")["nft"]
+    nft = _files(tmp_path)[NFT_PATH]
     mgmt, out = nic_name("proxmox", 0), nic_name("proxmox", 1)
     assert "type filter hook forward priority 0; policy drop;" in nft
     assert "ct state established,related accept" in nft
@@ -34,19 +47,37 @@ def test_forward_allows_mgmt_out_and_replies_only(tmp_path):
 
 
 def test_reload_replaces_only_the_gateway_table(tmp_path):
-    nft = gateway_boot(gateway_alloc(tmp_path), "proxmox")["nft"]
+    nft = _files(tmp_path)[NFT_PATH]
     assert nft.index("delete table inet olab_gateway") < nft.rindex("table inet olab_gateway {")
     assert "flush ruleset" not in nft
 
 
 def test_dns_listens_on_the_gateway_mgmt_address(tmp_path):
+    files = _files(tmp_path)
+    assert files[RESOLVED_PATH] == "[Resolve]\nDNSStubListenerExtra=198.18.0.1\n"
+    assert files[SYSCTL_PATH] == "net.ipv4.ip_forward = 1\n"
+
+
+def test_unit_loads_only_the_gateway_table(tmp_path):
+    unit = _files(tmp_path)[UNIT_PATH]
+    assert "ExecStart=/usr/sbin/nft -f /etc/olab/gateway.nft" in unit
+    assert "flush ruleset" not in unit
+
+
+def test_boot_commands_apply_the_files(tmp_path):
     boot = gateway_boot(gateway_alloc(tmp_path), "proxmox")
-    assert boot["resolved"] == "[Resolve]\nDNSStubListenerExtra=198.18.0.1\n"
-    assert boot["sysctl"] == "net.ipv4.ip_forward = 1\n"
+    assert boot["packages"] == ["nftables"]
+    assert [f["path"] for f in boot["files"]] == [NFT_PATH, RESOLVED_PATH, SYSCTL_PATH, UNIT_PATH]
+    assert [" ".join(c) for c in boot["runcmd"]] == [
+        "sysctl --system",
+        "systemctl daemon-reload",
+        "systemctl enable --now olab-gateway.service",
+        "systemctl restart systemd-resolved",
+    ]
 
 
 def test_nic_names_follow_the_provider(tmp_path):
-    nft = gateway_boot(gateway_alloc(tmp_path), "vmware")["nft"]
+    nft = _files(tmp_path, "vmware")[NFT_PATH]
     assert f'"{nic_name("vmware", 0)}"' in nft  # mgmt
     assert f'"{nic_name("vmware", 1)}"' in nft  # outside
 

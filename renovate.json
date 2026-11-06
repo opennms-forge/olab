@@ -28,6 +28,17 @@
         "- name: https://github\\.com/(?<depName>[^/\\s]+/[^/.#\\s]+)(\\.git)?(#\\S*)?\\s+type: git\\s+version: (?<currentDigest>[0-9a-f]{40})\\s+# (?<currentValue>v\\S+)"
       ],
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "description": "The Traefik image of the gateway and the monitor: tag and digest, pinned once",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)ansible/group_vars/all\\.yml$/"
+      ],
+      "matchStrings": [
+        "olab_traefik_image: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
