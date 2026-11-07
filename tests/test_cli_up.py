@@ -570,46 +570,59 @@ def test_gateway_target_per_provider(provider, address):
     assert cli._vm_resource(provider, "gw") == address
 
 
+PASSWORD = "r00t-pass-not-real"
+
+
 def _numa_lab(lab, provider="proxmox"):
-    lab["cfg"]["providers"][provider]["numa"] = [
+    pcfg = lab["cfg"]["providers"][provider]
+    pcfg["numa"] = [
         {"cpus": "0-3", "memory_gib": 32},
         {"cpus": "4-7", "memory_gib": 32},
     ]
+    if provider == "proxmox":
+        del pcfg["api_token_env"]
+        pcfg["password_env"] = "PROXMOX_VE_PASSWORD"
     lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
 
 
-def test_up_numa_rejects_non_root_token(lab, monkeypatch, capsys):
+def test_up_numa_passes_password_to_tofu(lab, monkeypatch, capsys):
     _numa_lab(lab)
-    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "olab@pve!olab=00000000-0000-0000-0000-000000000000")
+    monkeypatch.setenv("PROXMOX_VE_PASSWORD", PASSWORD)
+    # The token from the usual setup is still exported; bpg would read it before the password.
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    monkeypatch.setenv("PROXMOX_VE_USERNAME", "olab@pve")
     r = FakeRunner()
-    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
-    assert r.calls == []
-    err = capsys.readouterr().err
-    assert "root@pam" in err and "providers.proxmox.api_token_env" in err and "olab@pve" in err
-    assert not (lab["state"] / "deployments").exists()
-
-
-def test_up_numa_rejects_token_without_bang(lab, monkeypatch, capsys):
-    _numa_lab(lab)
-    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "not-a-token")
-    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 2
-    err = capsys.readouterr().err
-    assert "root@pam" in err
-    assert "not-a-token" not in err
-
-
-def test_up_numa_root_token_passes_and_prints_placement(lab, monkeypatch, capsys):
-    _numa_lab(lab)
-    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "root@pam!olab=00000000-0000-0000-0000-000000000000")
-    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
     out = capsys.readouterr().out
     assert "core-single-core" in out and "numa node 1  cpus 4-7" in out
     assert "core-single-database" in out and "numa node 0  cpus 0-3" in out
     tfvars = json.loads(next(lab["state"].rglob("olab.auto.tfvars.json")).read_text())
     assert tfvars["nodes"]["core"]["numa"] == {"host_node": 1, "cpus": "4-7"}
+    for f in lab["state"].rglob("*"):
+        if f.is_file():
+            assert PASSWORD.encode() not in f.read_bytes(), f
+    for argv, env, _ in r.calls:
+        assert all(PASSWORD not in a for a in argv)
+        assert env is not None and "PROXMOX_VE_PASSWORD" not in env
+        if argv[0] == "tofu":
+            assert env["TF_VAR_proxmox_password"] == PASSWORD
+            assert "TF_VAR_proxmox_api_token" not in env
+            assert "PROXMOX_VE_API_TOKEN" not in env and "PROXMOX_VE_USERNAME" not in env
+        else:
+            assert PASSWORD not in json.dumps(env)
 
 
-def test_up_kvm_numa_needs_no_token_check(lab, capsys):
+def test_up_numa_missing_password_env_exit_2(lab, monkeypatch, capsys):
+    _numa_lab(lab)
+    monkeypatch.delenv("PROXMOX_VE_PASSWORD", raising=False)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
+    assert r.calls == []
+    assert "PROXMOX_VE_PASSWORD" in capsys.readouterr().err
+    assert not (lab["state"] / "deployments").exists()
+
+
+def test_up_kvm_numa_needs_no_password(lab, capsys):
     _numa_lab(lab, "kvm")
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=FakeRunner()) == 0
     assert "numa node" in capsys.readouterr().out

@@ -85,15 +85,23 @@ def _provider(cfg: Config, name: str | None) -> ProviderConfig:
     return cfg.provider(name)
 
 
+# Variables the bpg/proxmox provider reads on its own when the tofu root leaves the matching
+# argument null. A stray token would win over the root@pam password a numa lab needs.
+BPG_ENV = ("PROXMOX_VE_API_TOKEN", "PROXMOX_VE_USERNAME", "PROXMOX_VE_PASSWORD")
+
+
 def _base_env(cfg: Config) -> dict[str, str]:
-    """The inherited environment without any provider token variable."""
+    """The inherited environment without any provider credential variable."""
     names = {p.secret_env for p in cfg.providers.values() if p.secret_env}
+    names.update(BPG_ENV)
     return {k: v for k, v in os.environ.items() if k not in names}
 
 
 def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
     env = _base_env(cfg)
-    if pcfg.name == "proxmox":
+    if pcfg.name == "proxmox" and pcfg.password_env:
+        env["TF_VAR_proxmox_password"] = pcfg.secret()
+    elif pcfg.name == "proxmox":
         env["TF_VAR_proxmox_api_token"] = pcfg.secret()
     elif pcfg.name == "vmware":
         env["TF_VAR_vsphere_password"] = pcfg.secret()
@@ -370,7 +378,6 @@ def cmd_up(args, runner: Runner) -> int:
             f"providers.{pcfg.name}.outside",
         )
     _check_outside_address(spec, pcfg)
-    _check_affinity_token(pcfg)
     if pcfg.name == "proxmox" and pcfg.template_vm_id is None:
         raise ConfigError(
             "template_vm_id is not set, run `olab prepare` and set it in the config",
@@ -402,26 +409,6 @@ def cmd_up(args, runner: Runner) -> int:
             f"re-run `olab up` or run `olab down {spec.name}`"
         ) from None
     return 0
-
-
-def _check_affinity_token(pcfg: ProviderConfig) -> None:
-    """Proxmox VE lets only root@pam set a VM's CPU affinity, so refuse any other token."""
-    if pcfg.name != "proxmox" or pcfg.numa is None:
-        return
-    secret = pcfg.secret()
-    if "!" not in secret:
-        raise ConfigError(
-            "the API token is not in user@realm!tokenid=secret form, "
-            "it must belong to root@pam to set CPU affinity for NUMA placement",
-            "providers.proxmox.api_token_env",
-        )
-    user = secret.split("!", 1)[0]
-    if user != "root@pam":
-        raise ConfigError(
-            "the API token must belong to root@pam to set CPU affinity for NUMA placement, "
-            f"this one is {user}",
-            "providers.proxmox.api_token_env",
-        )
 
 
 def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:

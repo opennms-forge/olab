@@ -67,7 +67,15 @@ variable "proxmox_endpoint" {
 variable "proxmox_api_token" {
   type        = string
   sensitive   = true
-  description = "Proxmox VE API token. Passed as TF_VAR_proxmox_api_token, never written to a file."
+  default     = null
+  description = "Proxmox VE API token. Passed as TF_VAR_proxmox_api_token, never written to a file. Unset when proxmox_password is used."
+}
+
+variable "proxmox_password" {
+  type        = string
+  sensitive   = true
+  default     = null
+  description = "Password of root@pam, needed for CPU affinity. Passed as TF_VAR_proxmox_password, never written to a file."
 }
 
 variable "proxmox_insecure" {

@@ -184,6 +184,8 @@ run "plan_numa" {
     storage                 = jsondecode(file("tests/numa.tfvars.json")).storage
     snippets_datastore      = jsondecode(file("tests/numa.tfvars.json")).snippets_datastore
     template_vm_id          = jsondecode(file("tests/numa.tfvars.json")).template_vm_id
+    proxmox_api_token       = null
+    proxmox_password        = "mock-password" # gitleaks:allow
     proxmox_ssh_private_key = "tests/placeholder-private-key"
   }
 

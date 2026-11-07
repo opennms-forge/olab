@@ -4,7 +4,11 @@
 provider "proxmox" {
   endpoint  = var.proxmox_endpoint
   api_token = var.proxmox_api_token
-  insecure  = var.proxmox_insecure
+  # CPU affinity is root-only and Proxmox VE refuses it from any API token, so a lab with
+  # NUMA placement logs in as root@pam with a password instead.
+  username = var.proxmox_password == null ? null : "root@pam"
+  password = var.proxmox_password
+  insecure = var.proxmox_insecure
 
   ssh {
     # olab runs tofu in a container without an ssh-agent. Only the private key is mounted.
@@ -123,7 +127,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
     cores   = each.value.vcpu
     sockets = 1
     type    = "host"
-    # CPU affinity needs a root@pam token.
+    # CPU affinity needs the root@pam password login, see the provider block.
     affinity = each.value.numa == null ? null : each.value.numa.cpus
     numa     = each.value.numa == null ? null : true
   }

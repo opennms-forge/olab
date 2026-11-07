@@ -65,6 +65,9 @@ It never holds the Proxmox token itself.
 export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 ```
 
+A lab with NUMA placement logs in as `root@pam` with a password instead, see below.
+`password_env` names the environment variable that holds it, and replaces `api_token_env`.
+
 Internal lab networks get their addresses from `internal.cidr`, which defaults to `198.18.0.0/16`.
 Each lab network takes the next `/24` of that block, so the first one is `198.18.0.0/24`.
 Set a different block when `198.18.0.0/16` already exists on your network.
@@ -96,7 +99,15 @@ A VM with more vCPUs or memory than one node is refused before anything is creat
 Placement is fixed at the first `olab up`.
 A changed `numa` list does nothing to a lab that is up.
 Run `olab down` and `olab up` to place it again.
-On Proxmox, the API token must belong to `root@pam`, because Proxmox VE lets only that user set CPU affinity.
+On Proxmox, Proxmox VE lets only `root@pam` set CPU affinity and refuses it from every API token, so a config with `numa` needs `password_env` instead of `api_token_env`:
+
+```yaml
+providers:
+  proxmox:
+    password_env: PROXMOX_VE_PASSWORD   # the root@pam password, name of env var only
+```
+
+olab reads the password from the environment when tofu runs and never writes it to a file.
 `olab up` and `olab show` print a `numa node` line per VM.
 
 ## Prepare the host

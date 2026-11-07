@@ -163,6 +163,18 @@ def test_no_token_in_vars(tmp_path, monkeypatch):
     assert token not in json.dumps(_render(tmp_path))
 
 
+def test_no_password_in_vars(tmp_path, monkeypatch):
+    password = "r00t-pass-not-real"
+    monkeypatch.setenv("PROXMOX_VE_PASSWORD", password)
+    cfg = dataclasses.replace(
+        load_config(EXAMPLE).provider("proxmox"),
+        api_token_env=None,
+        password_env="PROXMOX_VE_PASSWORD",
+        numa=(NumaNode(cpus="0-7", cpu_count=8, memory_mib=65536),),
+    )
+    assert password not in json.dumps(_render(tmp_path, cfg=cfg))
+
+
 def test_proxmox_tofu_fixture_matches_render(tmp_path):
     """The tofu test inputs are exactly what render_vars produces for the first lab."""
     fixture = ROOT / "providers" / "proxmox" / "tests" / "core-single.tfvars.json"
