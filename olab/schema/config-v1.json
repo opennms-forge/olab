@@ -172,6 +172,9 @@
         },
         "outside": {
           "$ref": "#/$defs/outside"
+        },
+        "numa": {
+          "$ref": "#/$defs/numa"
         }
       }
     },
@@ -212,6 +215,9 @@
         },
         "outside": {
           "$ref": "#/$defs/outside"
+        },
+        "numa": {
+          "$ref": "#/$defs/numa"
         }
       }
     },
@@ -332,6 +338,27 @@
         "portgroup": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "numa": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cpus",
+          "memory_gib"
+        ],
+        "properties": {
+          "cpus": {
+            "type": "string"
+          },
+          "memory_gib": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     }

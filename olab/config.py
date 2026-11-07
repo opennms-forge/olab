@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 # olab requires Python >= 3.13, so the Python 3.7 compatibility rule does not apply.
@@ -58,6 +59,13 @@ class OutsideNet:
 
 
 @dataclass(frozen=True)
+class NumaNode:
+    cpus: str
+    cpu_count: int
+    memory_mib: int
+
+
+@dataclass(frozen=True)
 class ProviderConfig:
     name: str
     jump_host: str
@@ -75,6 +83,8 @@ class ProviderConfig:
     vm_id_range: tuple[int, int] | None = None
     internal_bridge: str | None = None
     vlan_range: tuple[int, int] | None = None
+    # proxmox and kvm
+    numa: tuple[NumaNode, ...] | None = None
     # kvm
     uri: str | None = None
     storage_pool: str | None = None
@@ -177,6 +187,36 @@ def _int_range(value: str, path: str) -> tuple[int, int]:
     if lo > hi:
         raise ConfigError(f"start {lo} is greater than end {hi}", path)
     return lo, hi
+
+
+_CPUSET = re.compile(r"[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*")
+
+
+def parse_cpuset(value: str, path: str) -> list[int]:
+    if not _CPUSET.fullmatch(value):
+        raise ConfigError(f"{value!r} is not a cpu list, use for example 0-3,8", path)
+    ids: set[int] = set()
+    for part in value.split(","):
+        if "-" in part:
+            lo, hi = _int_range(part, path)
+            ids.update(range(lo, hi + 1))
+        else:
+            ids.add(int(part))
+    return sorted(ids)
+
+
+def _numa(raw: list, base: str) -> tuple[NumaNode, ...]:
+    seen: set[int] = set()
+    nodes = []
+    for i, item in enumerate(raw):
+        path = f"{base}[{i}].cpus"
+        ids = parse_cpuset(item["cpus"], path)
+        dup = sorted(seen & set(ids))
+        if dup:
+            raise ConfigError(f"cpu {dup[0]} is already in an earlier numa node", path)
+        seen.update(ids)
+        nodes.append(NumaNode(item["cpus"], len(ids), item["memory_gib"] * 1024))
+    return tuple(nodes)
 
 
 def _addr(value: str, path: str) -> IPv4Address:
@@ -286,6 +326,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
             vm_id_range=_int_range(raw["vm_id_range"], f"{base}.vm_id_range"),
             internal_bridge=raw["internal"]["bridge"],
             vlan_range=_int_range(raw["internal"]["vlan_range"], f"{base}.internal.vlan_range"),
+            numa=_numa(raw["numa"], f"{base}.numa") if "numa" in raw else None,
         )
     if name == "vmware":
         return ProviderConfig(
@@ -315,6 +356,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
         outside=outside,
         uri=raw["uri"],
         storage_pool=raw["storage_pool"],
+        numa=_numa(raw["numa"], f"{base}.numa") if "numa" in raw else None,
     )
 
 

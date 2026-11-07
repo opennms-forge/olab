@@ -71,6 +71,11 @@ run "plan_core_single" {
     condition     = alltrue([for d in libvirt_cloudinit_disk.ci : strcontains(d.user_data, "/etc/apt/apt.conf.d/99olab-no-periodic")])
     error_message = "every node's cloud-init user data must turn off apt's periodic jobs (#79)"
   }
+
+  assert {
+    condition     = alltrue([for d in libvirt_domain.vm : d.vcpu_cpuset == null && d.numa_tune == null])
+    error_message = "without numa in the config no domain is pinned"
+  }
 }
 
 run "plan_mgmt_libvirt_network" {
@@ -205,5 +210,36 @@ run "plan_gateway" {
       && length(yamldecode(libvirt_cloudinit_disk.ci["core"].user_data).write_files) == 1
     )
     error_message = "a node without gateway_boot keeps its plain user data"
+  }
+}
+
+run "plan_numa" {
+  command = plan
+
+  variables {
+    # A lab with NUMA placement, kept in sync by tests/test_tofu.py.
+    deployment     = jsondecode(file("tests/numa.tfvars.json")).deployment
+    nodes          = jsondecode(file("tests/numa.tfvars.json")).nodes
+    networks       = jsondecode(file("tests/numa.tfvars.json")).networks
+    ssh_public_key = jsondecode(file("tests/numa.tfvars.json")).ssh_public_key
+    admin_user     = jsondecode(file("tests/numa.tfvars.json")).admin_user
+    libvirt_uri    = jsondecode(file("tests/numa.tfvars.json")).libvirt_uri
+    storage_pool   = jsondecode(file("tests/numa.tfvars.json")).storage_pool
+    base_volume    = jsondecode(file("tests/numa.tfvars.json")).base_volume
+  }
+
+  assert {
+    condition     = libvirt_domain.vm["core"].vcpu_cpuset == "4-7"
+    error_message = "core's vCPUs are pinned to host node 1's CPUs"
+  }
+
+  assert {
+    condition     = libvirt_domain.vm["core"].numa_tune.memory.mode == "strict" && libvirt_domain.vm["core"].numa_tune.memory.nodeset == "1"
+    error_message = "core's memory is bound to host node 1"
+  }
+
+  assert {
+    condition     = libvirt_domain.vm["database"].vcpu_cpuset == "0-3" && libvirt_domain.vm["database"].numa_tune.memory.nodeset == "0"
+    error_message = "database sits on host node 0"
   }
 }

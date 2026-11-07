@@ -60,6 +60,11 @@ run "plan_core_single" {
     condition     = alltrue([for f in proxmox_virtual_environment_file.user_data : strcontains(f.source_raw[0].data, "/etc/apt/apt.conf.d/99olab-no-periodic")])
     error_message = "every node's cloud-init user data must turn off apt's periodic jobs (#79)"
   }
+
+  assert {
+    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : length(vm.numa) == 0 && (vm.cpu[0].affinity == null || vm.cpu[0].affinity == "")])
+    error_message = "without numa in the config no VM is pinned"
+  }
 }
 
 run "plan_gateway" {
@@ -159,5 +164,47 @@ run "plan_gateway" {
       && length(yamldecode(proxmox_virtual_environment_file.user_data["core"].source_raw[0].data).write_files) == 1
     )
     error_message = "a node without gateway_boot keeps its plain user data"
+  }
+}
+
+run "plan_numa" {
+  command = plan
+
+  variables {
+    # A lab with NUMA placement, kept in sync by tests/test_tofu.py.
+    deployment              = jsondecode(file("tests/numa.tfvars.json")).deployment
+    nodes                   = jsondecode(file("tests/numa.tfvars.json")).nodes
+    networks                = jsondecode(file("tests/numa.tfvars.json")).networks
+    ssh_public_key          = jsondecode(file("tests/numa.tfvars.json")).ssh_public_key
+    admin_user              = jsondecode(file("tests/numa.tfvars.json")).admin_user
+    proxmox_endpoint        = jsondecode(file("tests/numa.tfvars.json")).proxmox_endpoint
+    proxmox_insecure        = jsondecode(file("tests/numa.tfvars.json")).proxmox_insecure
+    proxmox_ssh_username    = jsondecode(file("tests/numa.tfvars.json")).proxmox_ssh_username
+    proxmox_node            = jsondecode(file("tests/numa.tfvars.json")).proxmox_node
+    storage                 = jsondecode(file("tests/numa.tfvars.json")).storage
+    snippets_datastore      = jsondecode(file("tests/numa.tfvars.json")).snippets_datastore
+    template_vm_id          = jsondecode(file("tests/numa.tfvars.json")).template_vm_id
+    proxmox_ssh_private_key = "tests/placeholder-private-key"
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.vm["core"].cpu[0].affinity == "4-7" && proxmox_virtual_environment_vm.vm["core"].cpu[0].numa == true
+    error_message = "core's vCPUs are pinned to host node 1's CPUs"
+  }
+
+  assert {
+    condition = (
+      proxmox_virtual_environment_vm.vm["core"].numa[0].device == "numa0"
+      && proxmox_virtual_environment_vm.vm["core"].numa[0].cpus == "0-3"
+      && proxmox_virtual_environment_vm.vm["core"].numa[0].memory == 16384
+      && proxmox_virtual_environment_vm.vm["core"].numa[0].hostnodes == "1"
+      && proxmox_virtual_environment_vm.vm["core"].numa[0].policy == "bind"
+    )
+    error_message = "core's guest NUMA node binds all its memory to host node 1"
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.vm["database"].cpu[0].affinity == "0-3" && proxmox_virtual_environment_vm.vm["database"].numa[0].hostnodes == "0"
+    error_message = "database sits on host node 0"
   }
 }

@@ -238,7 +238,7 @@ def _write_inventory(
     return path
 
 
-def _summary(data: dict) -> str:
+def _summary(data: dict, alloc: Allocation | None = None) -> str:
     lines = [
         f"{data['deployment']} is up on {data['provider']} (jump host {data['jump_host']})",
     ]
@@ -250,6 +250,9 @@ def _summary(data: dict) -> str:
             lines.append(f"  {name:<12} {h['name']:<28} {addr:<16} {ports}")
         for url in comp.get("urls", {}).values():
             lines.append(f"    {url}")
+    for n in alloc.nodes if alloc else []:
+        if n.numa is not None:
+            lines.append(f"  {n.hostname:<28} numa node {n.numa.host_node}  cpus {n.numa.cpus}")
     return "\n".join(lines)
 
 
@@ -323,7 +326,7 @@ def cmd_down(args, runner: Runner) -> int:
 def cmd_show(args, runner: Runner) -> int:
     if args.name:
         d = _existing_dir(args.name)
-        print(_summary(_load_endpoints(d, args.name)))
+        print(_summary(_load_endpoints(d, args.name), _read_alloc(d)))
         return 0
     base = state_root() / "deployments"
     for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
@@ -367,6 +370,7 @@ def cmd_up(args, runner: Runner) -> int:
             f"providers.{pcfg.name}.outside",
         )
     _check_outside_address(spec, pcfg)
+    _check_affinity_token(pcfg)
     if pcfg.name == "proxmox" and pcfg.template_vm_id is None:
         raise ConfigError(
             "template_vm_id is not set, run `olab prepare` and set it in the config",
@@ -398,6 +402,26 @@ def cmd_up(args, runner: Runner) -> int:
             f"re-run `olab up` or run `olab down {spec.name}`"
         ) from None
     return 0
+
+
+def _check_affinity_token(pcfg: ProviderConfig) -> None:
+    """Proxmox VE lets only root@pam set a VM's CPU affinity, so refuse any other token."""
+    if pcfg.name != "proxmox" or pcfg.numa is None:
+        return
+    secret = pcfg.secret()
+    if "!" not in secret:
+        raise ConfigError(
+            "the API token is not in user@realm!tokenid=secret form, "
+            "it must belong to root@pam to set CPU affinity for NUMA placement",
+            "providers.proxmox.api_token_env",
+        )
+    user = secret.split("!", 1)[0]
+    if user != "root@pam":
+        raise ConfigError(
+            "the API token must belong to root@pam to set CPU affinity for NUMA placement, "
+            f"this one is {user}",
+            "providers.proxmox.api_token_env",
+        )
 
 
 def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
@@ -510,7 +534,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
             env=env,
         )  # fmt: skip
 
-    print(_summary(endpoints))
+    print(_summary(endpoints, alloc))
 
 
 def _prepare_vars(pcfg: ProviderConfig) -> dict:

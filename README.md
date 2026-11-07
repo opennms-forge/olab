@@ -73,6 +73,32 @@ It must be a `/24` or shorter.
 A changed block applies to new labs only.
 Run `olab down` and `olab up` to move a lab that already exists.
 
+## NUMA placement
+
+Use this on a multi-socket host when you want repeatable benchmark runs.
+olab then pins each VM to the CPUs and memory of one host NUMA node.
+Add a `numa` list to the Proxmox or KVM provider config.
+The position in the list is the host node id, and `memory_gib` is the memory of that node:
+
+```yaml
+providers:
+  proxmox:
+    numa:
+      - {cpus: "0-3", memory_gib: 32}
+      - {cpus: "4-7", memory_gib: 32}
+```
+
+`olab prepare` prints the lines to copy from the host.
+The VMs of a lab spread over the nodes.
+A node whose free memory still fits the VM is preferred, then the node with the most free vCPUs.
+Labs already up on the same host count against the nodes they use.
+A VM with more vCPUs or memory than one node is refused before anything is created.
+Placement is fixed at the first `olab up`.
+A changed `numa` list does nothing to a lab that is up.
+Run `olab down` and `olab up` to place it again.
+On Proxmox, the API token must belong to `root@pam`, because Proxmox VE lets only that user set CPU affinity.
+`olab up` and `olab show` print a `numa node` line per VM.
+
 ## Prepare the host
 
 Run this once per hypervisor:
@@ -383,6 +409,8 @@ echo 0.1.0 > .olab-version
 - The wrapper always uses `~/.config/olab` and `~/.local/share/olab`.
   It ignores `OLAB_CONFIG` and `OLAB_STATE_DIR` set on the host.
 - `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
+- A VM larger than one NUMA node cannot be pinned.
+  olab refuses it instead of splitting it.
 
 ## Development
 

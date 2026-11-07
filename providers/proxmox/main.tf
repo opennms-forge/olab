@@ -123,6 +123,22 @@ resource "proxmox_virtual_environment_vm" "vm" {
     cores   = each.value.vcpu
     sockets = 1
     type    = "host"
+    # CPU affinity needs a root@pam token.
+    affinity = each.value.numa == null ? null : each.value.numa.cpus
+    numa     = each.value.numa == null ? null : true
+  }
+
+  # One guest node with all vCPUs and memory, bound to the host node. Bind keeps the memory on the
+  # node under pressure and away from numa_balancing.
+  dynamic "numa" {
+    for_each = each.value.numa == null ? [] : [each.value.numa]
+    content {
+      device    = "numa0"
+      cpus      = "0-${each.value.vcpu - 1}"
+      memory    = each.value.memory_mib
+      hostnodes = tostring(numa.value.host_node)
+      policy    = "bind"
+    }
   }
 
   memory {

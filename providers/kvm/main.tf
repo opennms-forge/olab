@@ -142,6 +142,10 @@ resource "libvirt_domain" "vm" {
   memory_unit = "MiB"
   vcpu        = each.value.vcpu
 
+  # One cpuset for all vCPUs matches the Proxmox affinity string.
+  vcpu_cpuset = each.value.numa == null ? null : each.value.numa.cpus
+  numa_tune   = each.value.numa == null ? null : { memory = { mode = "strict", nodeset = tostring(each.value.numa.host_node) } }
+
   # The libvirt default is qemu64, a baseline CPU without SSE4.2 or AVX.
   cpu = {
     mode = "host-passthrough"

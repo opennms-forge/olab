@@ -36,6 +36,8 @@ variable "nodes" {
       files    = list(object({ path = string, content = string }))
       runcmd   = list(list(string))
     }))
+    # Set by the placement step: the host NUMA node and the CPU list of that node.
+    numa = optional(object({ host_node = number, cpus = string }))
   }))
   description = "One entry per VM. NIC 0 is mgmt, then the component's networks in spec order, then a gateway's outside NIC."
 }

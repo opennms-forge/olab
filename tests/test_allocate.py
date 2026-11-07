@@ -7,8 +7,18 @@ from pathlib import Path
 import pytest
 
 from olab import state
-from olab.allocate import FIRST_HOST, AllocationError, allocate, release, used
-from olab.config import load_config
+from olab.allocate import (
+    FIRST_HOST,
+    Allocation,
+    AllocationError,
+    Placement,
+    allocate,
+    node_load,
+    release,
+    used,
+)
+from olab.config import NumaNode, load_config, parse_cpuset
+from olab.sizes import parse_size
 from olab.spec import load_spec
 from tests.helpers import write_modified
 
@@ -321,3 +331,124 @@ def test_gateway_labs_on_different_providers_get_distinct_mgmt_networks(tmp_path
     b = allocate(_gateway_spec(tmp_path, "lab-b"), _pve(), tmp_path)
     assert a.networks["mgmt"].cidr != b.networks["mgmt"].cidr
     assert not _mgmt_addrs(a) & _mgmt_addrs(b)
+
+
+def _numa_cfg(provider="proxmox", nodes=(("0-3", 32), ("4-7", 32))):
+    cfg = load_config(EXAMPLE).provider(provider)
+    return replace(
+        cfg, numa=tuple(NumaNode(c, len(parse_cpuset(c, "x")), g * 1024) for c, g in nodes)
+    )
+
+
+def test_nodes_record_size(tmp_path):
+    by = {n.key: n for n in allocate(_spec(), _pve(), tmp_path).nodes}
+    assert (by["core"].vcpu, by["core"].memory_mib, by["core"].numa) == (4, 16384, None)
+
+
+def test_numa_spreads_least_loaded(tmp_path):
+    # planned order: database c2-m4, core c4-m16, nl6 c2-m4
+    a = allocate(_spec(), _numa_cfg(), tmp_path)
+    assert [n.numa for n in a.nodes] == [
+        Placement(0, "0-3"),
+        Placement(1, "4-7"),
+        Placement(0, "0-3"),
+    ]
+
+
+def test_numa_count_expands_and_spreads(tmp_path):
+    a = allocate(_spec(count=2), _numa_cfg(), tmp_path)
+    cores = [n.numa.host_node for n in a.nodes if n.component == "core"]
+    assert sorted(cores) == [0, 1]
+
+
+def test_numa_counts_sibling_lab(tmp_path):
+    allocate(_spec("first"), _numa_cfg(), tmp_path)  # loads node0 by 4 vCPU, node1 by 4
+    assert node_load(tmp_path, "second", "proxmox") == {0: (4, 8192), 1: (4, 16384)}
+    b = allocate(_spec("second"), _numa_cfg(), tmp_path)
+    assert b.nodes[0].numa.host_node == 0  # tie on vCPU, node 0 has more free memory
+
+
+def test_numa_ignores_other_provider_sibling(tmp_path):
+    allocate(_spec("first"), _numa_cfg("kvm"), tmp_path)
+    assert node_load(tmp_path, "second", "proxmox") == {}
+
+
+def test_numa_json_round_trip(tmp_path):
+    a = allocate(_spec(), _numa_cfg(), tmp_path)
+    assert Allocation.from_json(a.to_json()) == a
+    assert a.to_json()["nodes"][1]["numa"] == {"host_node": 1, "cpus": "4-7"}
+
+
+def test_from_json_tolerates_pre_numa_file(tmp_path):
+    data = allocate(_spec(), _pve(), tmp_path).to_json()
+    for n in data["nodes"]:
+        for k in ("vcpu", "memory_mib", "numa"):
+            del n[k]
+    a = Allocation.from_json(data)
+    assert (a.nodes[0].vcpu, a.nodes[0].memory_mib, a.nodes[0].numa) == (0, 0, None)
+
+
+def test_node_load_ignores_pre_numa_sibling(tmp_path):
+    allocate(_spec("old"), _pve(), tmp_path)
+    assert node_load(tmp_path, "new", "proxmox") == {}
+    assert allocate(_spec("new"), _numa_cfg(), tmp_path).nodes[0].numa.host_node == 0
+
+
+def test_numa_refuses_oversized_vm(tmp_path):
+    spec = _spec()
+    spec.components["core"].size = parse_size("c8-m16")
+    with pytest.raises(AllocationError, match=r"components\.core\.size: 8 vCPUs and 16 GiB") as ei:
+        allocate(spec, _numa_cfg(), tmp_path)
+    assert "largest node: 4 CPUs, 32 GiB" in str(ei.value)
+    assert not (tmp_path / "deployments" / "core-single").exists()
+
+
+def test_numa_refuses_oversized_vm_on_reup(tmp_path):
+    allocate(_spec(), _numa_cfg(), tmp_path)
+    spec = _spec()
+    spec.components["core"].size = parse_size("c8-m16")
+    with pytest.raises(AllocationError, match=r"components\.core\.size: 8 vCPUs"):
+        allocate(spec, _numa_cfg(), tmp_path)
+
+
+def test_numa_refuses_oversized_memory(tmp_path):
+    spec = _spec()
+    spec.components["core"].size = parse_size("c4-m64")
+    with pytest.raises(AllocationError, match=r"components\.core\.size: 4 vCPUs and 64 GiB") as ei:
+        allocate(spec, _numa_cfg(), tmp_path)
+    assert "largest node: 4 CPUs, 32 GiB" in str(ei.value)
+
+
+def test_numa_prefers_node_where_memory_fits(tmp_path):
+    # node 0: 4 CPUs, 2 GiB; node 1: 3 CPUs, 60 GiB. A c2-m16 VM must go to node 1.
+    cfg = _numa_cfg(nodes=(("0-3", 2), ("4-6", 60)))
+    spec = _spec()
+    spec.components["database"].size = parse_size("c2-m16")
+    a = allocate(spec, cfg, tmp_path)
+    assert next(n for n in a.nodes if n.key == "database").numa.host_node == 1
+
+
+def test_numa_overcommit_allowed(tmp_path):
+    spec = _spec(count=4)  # 4 cores of 4 vCPU on two 4-CPU nodes
+    a = allocate(spec, _numa_cfg(), tmp_path)
+    assert all(n.numa is not None for n in a.nodes)
+
+
+def test_numa_placement_kept_on_reup(tmp_path):
+    first = allocate(_spec(), _numa_cfg(), tmp_path)
+    moved = _numa_cfg(nodes=(("8-11", 32), ("12-15", 32)))
+    assert allocate(_spec(), moved, tmp_path) == first
+
+
+def test_existing_pinned_lab_refused_without_numa(tmp_path):
+    allocate(_spec(), _numa_cfg(), tmp_path)
+    with pytest.raises(
+        AllocationError, match="is pinned to NUMA nodes; restore providers.proxmox.numa"
+    ):
+        allocate(_spec(), _pve(), tmp_path)
+
+
+def test_existing_unplaced_lab_refused_when_numa_added(tmp_path):
+    allocate(_spec(), _pve(), tmp_path)
+    with pytest.raises(AllocationError, match="was created without NUMA placement"):
+        allocate(_spec(), _numa_cfg(), tmp_path)

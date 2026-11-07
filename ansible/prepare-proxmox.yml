@@ -56,6 +56,26 @@
           nothing on the host.
         quiet: true
 
+    - name: Read the NUMA topology
+      ansible.builtin.command: lscpu
+      register: olab_lscpu
+      changed_when: false
+
+    - name: Read the memory of each NUMA node
+      ansible.builtin.command:
+        argv: [grep, MemTotal, "/sys/devices/system/node/node{{ item }}/meminfo"]
+      loop: "{{ olab_lscpu.stdout | regex_findall('^NUMA node(\\d+) CPU', multiline=True) }}"
+      register: olab_numa_mem
+      changed_when: false
+
+    - name: Show the NUMA topology
+      ansible.builtin.debug:
+        msg: >-
+          {{ olab_lscpu.stdout_lines | select('match', '^NUMA node\d+ CPU') | list }}
+          {{ olab_numa_mem.results | map(attribute='stdout') | list }}
+          Copy them into providers.proxmox.numa, one entry per node in node order,
+          as cpus (the CPU(s) list) and memory_gib (MemTotal in kB divided by 1048576).
+
     - name: List the VMs in the cluster
       ansible.builtin.command:
         argv: [pvesh, get, /cluster/resources, --type, vm, --output-format, json]

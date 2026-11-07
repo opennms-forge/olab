@@ -207,3 +207,12 @@ def test_prepare_vmware_needs_the_password(lab, monkeypatch, capsys):
 def test_ova_matches_the_base_image_release():
     assert BASE_IMAGE.ova_url.rsplit("/", 1)[0] == BASE_IMAGE.url.rsplit("/", 1)[0]
     assert BASE_IMAGE.ova_url.endswith(".ova") and len(BASE_IMAGE.ova_sha256) == 64
+
+
+@pytest.mark.parametrize("path", PLAYBOOKS[:2], ids=lambda p: p.name)
+def test_prepare_prints_numa_topology(path):
+    names = [t.get("name") for t in _tasks(path)]
+    assert "Read the NUMA topology" in names and "Show the NUMA topology" in names
+    read = next(t for t in _tasks(path) if t.get("name") == "Read the NUMA topology")
+    assert "lscpu" in json.dumps(read)
+    assert read["changed_when"] is False

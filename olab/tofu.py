@@ -218,6 +218,8 @@ def render_vars(
             "routes": [{"to": to, "via": via} for to, via in node_routes[node.hostname]],
             "dns": [str(d) for d in _dns(comp, provider_cfg)],
         }
+        if node.numa is not None:
+            nodes[node.key]["numa"] = {"host_node": node.numa.host_node, "cpus": node.numa.cpus}
         if gateway:
             nodes[node.key]["outside_dhcp"] = bool(comp.outside and comp.outside.dhcp)
             if comp.outside:

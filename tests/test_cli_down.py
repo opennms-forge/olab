@@ -182,6 +182,19 @@ def test_show_name_prints_summary(lab, capsys):
     assert cli.main(["show", "nope"]) == 2
 
 
+def test_show_prints_placement(lab, monkeypatch, capsys):
+    lab["cfg"]["providers"]["proxmox"]["numa"] = [
+        {"cpus": "0-3", "memory_gib": 32},
+        {"cpus": "4-7", "memory_gib": 32},
+    ]
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", "root@pam!olab=00000000-0000-0000-0000-000000000000")
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    capsys.readouterr()
+    assert cli.main(["show", "core-single"]) == 0
+    assert "numa node 1  cpus 4-7" in capsys.readouterr().out
+
+
 def test_endpoints_formats(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     capsys.readouterr()

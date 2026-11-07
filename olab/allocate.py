@@ -31,6 +31,14 @@ class Network:
 
 
 @dataclass(frozen=True)
+class Placement:
+    """The host NUMA node a VM is pinned to and that node's CPU set."""
+
+    host_node: int
+    cpus: str
+
+
+@dataclass(frozen=True)
 class Node:
     """One VM.
 
@@ -44,6 +52,9 @@ class Node:
     mgmt: IPv4Address
     internal: dict[str, IPv4Address] = field(default_factory=dict)
     vm_id: int | None = None
+    vcpu: int = 0
+    memory_mib: int = 0
+    numa: Placement | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +91,13 @@ class Allocation:
                     "mgmt": str(n.mgmt),
                     "internal": {k: str(v) for k, v in n.internal.items()},
                     "vm_id": n.vm_id,
+                    "vcpu": n.vcpu,
+                    "memory_mib": n.memory_mib,
+                    "numa": (
+                        {"host_node": n.numa.host_node, "cpus": n.numa.cpus}
+                        if n.numa is not None
+                        else None
+                    ),
                 }
                 for n in self.nodes
             ],
@@ -103,6 +121,13 @@ class Allocation:
                     mgmt=IPv4Address(n["mgmt"]),
                     internal={k: IPv4Address(v) for k, v in n["internal"].items()},
                     vm_id=n["vm_id"],
+                    vcpu=n.get("vcpu", 0),
+                    memory_mib=n.get("memory_mib", 0),
+                    numa=(
+                        Placement(n["numa"]["host_node"], n["numa"]["cpus"])
+                        if n.get("numa") is not None
+                        else None
+                    ),
                 )
                 for n in data["nodes"]
             ],
@@ -153,6 +178,66 @@ def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
         for net in alloc.networks.values():
             if net.vlan is not None:
                 out.add((alloc.provider, "vlan", net.vlan))
+    return out
+
+
+def node_load(state_root: Path, exclude: str, provider: str) -> dict[int, tuple[int, int]]:
+    """Return the (vCPU, memory MiB) that sibling deployments pin to each host NUMA node."""
+    out: dict[int, tuple[int, int]] = {}
+    base = Path(state_root) / "deployments"
+    if not base.is_dir():
+        return out
+    for d in sorted(base.iterdir()):
+        if d.name == exclude or not d.is_dir():
+            continue
+        alloc = _load(d / FILE)
+        if alloc is None or alloc.provider != provider:
+            continue
+        for n in alloc.nodes:
+            if n.numa is not None:
+                cpu, mem = out.get(n.numa.host_node, (0, 0))
+                out[n.numa.host_node] = (cpu + n.vcpu, mem + n.memory_mib)
+    return out
+
+
+def _check_fit(spec: Spec, cfg: ProviderConfig) -> None:
+    """Refuse a VM that cannot fit the largest host NUMA node."""
+    if cfg.numa is None:
+        return
+    max_cpus = max(n.cpu_count for n in cfg.numa)
+    max_mem = max(n.memory_mib for n in cfg.numa)
+    for comp in spec.components.values():
+        size = comp.size
+        if size.vcpu > max_cpus or size.memory_mib > max_mem:
+            raise AllocationError(
+                f"components.{comp.name}.size: {size.vcpu} vCPUs and "
+                f"{size.memory_mib // 1024} GiB do not fit one NUMA node of "
+                f"providers.{cfg.name}.numa (largest node: {max_cpus} CPUs, "
+                f"{max_mem // 1024} GiB); shrink the size or remove providers.{cfg.name}.numa"
+            )
+
+
+def _place(
+    spec: Spec, planned: list, cfg: ProviderConfig, load: dict[int, tuple[int, int]]
+) -> list[Placement | None]:
+    """Spread the planned VMs over the host NUMA nodes, memory fit, then most free vCPU first."""
+    if cfg.numa is None:
+        return [None] * len(planned)
+    free = {
+        i: (node.cpu_count - load.get(i, (0, 0))[0], node.memory_mib - load.get(i, (0, 0))[1])
+        for i, node in enumerate(cfg.numa)
+    }
+    out: list[Placement | None] = []
+    for _, comp_name, _ in planned:
+        size = spec.components[comp_name].size
+        # Memory fit comes first: with bind/strict policies a VM whose memory does not
+        # fit its node is OOM-killed or fails to allocate, while CPU over-commit only costs time.
+        i = max(
+            free,
+            key=lambda k: (free[k][1] >= size.memory_mib, free[k][0], free[k][1], -k),
+        )
+        free[i] = (free[i][0] - size.vcpu, free[i][1] - size.memory_mib)
+        out.append(Placement(i, cfg.numa[i].cpus))
     return out
 
 
@@ -238,6 +323,7 @@ def _internal_subnets(
 def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allocation:
     path = _path(state_root, spec.name)
     planned = _expand(spec)
+    _check_fit(spec, provider_cfg)
     existing = _load(path)
     if existing is not None:
         if existing.provider != provider_cfg.name:
@@ -246,6 +332,17 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
                 f"run `olab down {spec.name}` first"
             )
         if _matches(existing, spec, planned):
+            if existing.nodes[0].numa is not None and provider_cfg.numa is None:
+                raise AllocationError(
+                    f"deployment {spec.name} is pinned to NUMA nodes; "
+                    f"restore providers.{provider_cfg.name}.numa "
+                    f"or run `olab down {spec.name}`"
+                )
+            if existing.nodes[0].numa is None and provider_cfg.numa is not None:
+                raise AllocationError(
+                    f"deployment {spec.name} was created without NUMA placement; "
+                    f"run `olab down {spec.name}` and `olab up` to pin it"
+                )
             return existing
         raise AllocationError(
             f"deployment {spec.name} exists with a different shape; "
@@ -296,6 +393,7 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
             "VLAN ids",
         )
 
+    placements = _place(spec, planned, provider_cfg, node_load(state_root, spec.name, pname))
     networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(net_names)}
     nodes = []
     for i, (key, comp_name, index) in enumerate(planned):
@@ -320,6 +418,9 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
                     for net in comp.networks
                 },
                 vm_id=vm_ids[i],
+                vcpu=comp.size.vcpu,
+                memory_mib=comp.size.memory_mib,
+                numa=placements[i],
             )
         )
     alloc = Allocation(pname, spec.name, nodes, networks)

@@ -68,7 +68,17 @@ Run every step with `--provider $P` if it is not your default.
    On a controller without a browser, forward the port as in gateway step 6.
    The Applications table has one row, OpenNMS, with `$URL` and login `admin`.
    In a browser that reaches the mgmt subnet, Open loads the OpenNMS login page once the browser accepts the certificate.
-6. [ ] A second deployment comes up beside the first with disjoint addresses.
+6. [ ] On Proxmox and KVM only, VMs are pinned to a NUMA node.
+   Add a `numa` list to the provider config first, then bring up a fresh `core-single`.
+   `olab up` prints a `numa node` line per VM.
+   On the host, run these for each VM's QEMU pid.
+   `numastat` shows at least 95% of the memory on the printed node.
+   `taskset` shows the printed cpuset.
+   ```
+   numastat -p <pid>
+   taskset -pc <pid>
+   ```
+7. [ ] A second deployment comes up beside the first with disjoint addresses.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
    mkdir -p scratch
@@ -78,7 +88,7 @@ Run every step with `--provider $P` if it is not your default.
    ```
    Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show core-single` and `olab show core-single-b`.
    The raw values are in `allocation.json` under `~/.local/share/olab/deployments/<name>/`.
-7. [ ] Tear down both and check nothing is left.
+8. [ ] Tear down both and check nothing is left.
    ```
    olab down core-single
    olab down core-single-b

@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from olab.allocate import allocate
-from olab.config import OutsideNet, load_config
+from olab.config import NumaNode, OutsideNet, load_config
 from olab.image import BASE_IMAGE
 from olab.spec import load_spec
 from olab.tofu import render_vars
@@ -353,3 +353,28 @@ def test_no_gateway_keys_without_gateway(tmp_path, provider):
 def test_gateway_tofu_fixture_matches_render(tmp_path, provider):
     fixture = ROOT / "providers" / provider / "tests" / "gateway.tfvars.json"
     assert json.loads(fixture.read_text()) == _mon_render(tmp_path, provider)
+
+
+def _numa_cfg(provider):
+    cfg = load_config(EXAMPLE).provider(provider)
+    return dataclasses.replace(cfg, numa=(NumaNode("0-3", 4, 32768), NumaNode("4-7", 4, 32768)))
+
+
+@pytest.mark.parametrize("provider", ["proxmox", "kvm"])
+def test_render_numa(tmp_path, provider):
+    nodes = _render(tmp_path, cfg=_numa_cfg(provider))["nodes"]
+    assert nodes["database"]["numa"] == {"host_node": 0, "cpus": "0-3"}
+    assert nodes["core"]["numa"] == {"host_node": 1, "cpus": "4-7"}
+    assert nodes["nl6"]["numa"] == {"host_node": 0, "cpus": "0-3"}
+
+
+@PROVIDERS
+def test_no_numa_key_without_numa(tmp_path, provider):
+    cfg = load_config(EXAMPLE).provider(provider)
+    assert all("numa" not in n for n in _render(tmp_path, cfg=cfg)["nodes"].values())
+
+
+@pytest.mark.parametrize("provider", ["proxmox", "kvm"])
+def test_numa_tofu_fixture_matches_render(tmp_path, provider):
+    fixture = ROOT / "providers" / provider / "tests" / "numa.tfvars.json"
+    assert json.loads(fixture.read_text()) == _render(tmp_path, cfg=_numa_cfg(provider))

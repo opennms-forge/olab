@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from olab.config import ConfigError, load_config
+from olab.config import ConfigError, NumaNode, load_config, parse_cpuset
 
 EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
 
@@ -313,3 +313,52 @@ def test_outside_vmware_portgroup_only(tmp_path):
         d["providers"]["vmware"]["outside"] = {"portgroup": "PG-LAB-OUT"}
 
     assert _load_modified(tmp_path, ok).provider("vmware").outside.portgroup == "PG-LAB-OUT"
+
+
+def test_numa_parsed(tmp_path):
+    def mutate(d):
+        d["providers"]["proxmox"]["numa"] = [
+            {"cpus": "0-3", "memory_gib": 32},
+            {"cpus": "4,5,6-7", "memory_gib": 16},
+        ]
+
+    pve = _load_modified(tmp_path, mutate).provider("proxmox")
+    assert pve.numa == (NumaNode("0-3", 4, 32768), NumaNode("4,5,6-7", 4, 16384))
+    assert load_config(EXAMPLE).provider("proxmox").numa is None
+
+
+@pytest.mark.parametrize("cpus", ["0-3, 8", "0-3,", "7-4", "a-b", ""])
+def test_numa_cpus_rejects_malformed(tmp_path, cpus):
+    def mutate(d):
+        d["providers"]["kvm"]["numa"] = [{"cpus": cpus, "memory_gib": 8}]
+
+    assert _error(tmp_path, mutate).path == "providers.kvm.numa[0].cpus"
+
+
+def test_numa_cpus_rejects_overlap(tmp_path):
+    def mutate(d):
+        d["providers"]["kvm"]["numa"] = [
+            {"cpus": "0-3", "memory_gib": 8},
+            {"cpus": "3-7", "memory_gib": 8},
+        ]
+
+    err = _error(tmp_path, mutate)
+    assert err.path == "providers.kvm.numa[1].cpus" and "3" in err.message
+
+
+def test_numa_empty_list_rejected(tmp_path):
+    def mutate(d):
+        d["providers"]["kvm"]["numa"] = []
+
+    assert _error(tmp_path, mutate).path == "providers.kvm.numa"
+
+
+def test_numa_not_a_vmware_key(tmp_path):
+    def mutate(d):
+        d["providers"]["vmware"]["numa"] = [{"cpus": "0-3", "memory_gib": 8}]
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.numa"
+
+
+def test_parse_cpuset():
+    assert parse_cpuset("4,5,6-7,0", "x") == [0, 4, 5, 6, 7]
