@@ -304,34 +304,12 @@ def _internal_cidr(raw: dict, base: str) -> IPv4Network:
     return cidr
 
 
-def _proxmox_credential(raw: dict, base: str) -> None:
-    """Exactly one of api_token_env and password_env, and numa needs the password.
-
-    Proxmox VE lets only root@pam set a VM's CPU affinity, and an API token authenticates as
-    root@pam!<tokenid>, which it refuses. So a config with numa must log in with a password.
-    """
-    path = f"{base}.password_env"
-    has_token = "api_token_env" in raw
-    has_password = "password_env" in raw
-    if not has_token and not has_password:
-        raise ConfigError("set api_token_env or password_env", path)
-    if has_token and has_password:
-        raise ConfigError("set only one of api_token_env and password_env", path)
-    if "numa" in raw and not has_password:
-        raise ConfigError(
-            "numa needs password_env, Proxmox VE lets only root@pam with a password "
-            "set CPU affinity",
-            path,
-        )
-
-
 def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
     mgmt = _mgmt(raw["mgmt"], name)
     internal_cidr = _internal_cidr(raw, base)
     outside = _outside(raw["outside"], name) if "outside" in raw else None
     if name == "proxmox":
-        _proxmox_credential(raw, base)
         return ProviderConfig(
             name=name,
             jump_host=raw["jump_host"],
@@ -339,8 +317,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
             internal_cidr=internal_cidr,
             outside=outside,
             endpoint=raw["endpoint"],
-            api_token_env=raw.get("api_token_env"),
-            password_env=raw.get("password_env"),
+            api_token_env=raw["api_token_env"],
             insecure=raw.get("insecure", False),
             node=raw["node"],
             storage=raw["storage"],

@@ -62,7 +62,7 @@ run "plan_core_single" {
   }
 
   assert {
-    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : length(vm.numa) == 0 && (vm.cpu[0].affinity == null || vm.cpu[0].affinity == "")])
+    condition     = alltrue([for vm in proxmox_virtual_environment_vm.vm : length(vm.numa) == 0 && vm.cpu[0].numa != true])
     error_message = "without numa in the config no VM is pinned"
   }
 }
@@ -184,14 +184,12 @@ run "plan_numa" {
     storage                 = jsondecode(file("tests/numa.tfvars.json")).storage
     snippets_datastore      = jsondecode(file("tests/numa.tfvars.json")).snippets_datastore
     template_vm_id          = jsondecode(file("tests/numa.tfvars.json")).template_vm_id
-    proxmox_api_token       = null
-    proxmox_password        = "mock-password" # gitleaks:allow
     proxmox_ssh_private_key = "tests/placeholder-private-key"
   }
 
   assert {
-    condition     = proxmox_virtual_environment_vm.vm["core"].cpu[0].affinity == "4-7" && proxmox_virtual_environment_vm.vm["core"].cpu[0].numa == true
-    error_message = "core's vCPUs are pinned to host node 1's CPUs"
+    condition     = (proxmox_virtual_environment_vm.vm["core"].cpu[0].affinity == null || proxmox_virtual_environment_vm.vm["core"].cpu[0].affinity == "") && proxmox_virtual_environment_vm.vm["core"].cpu[0].numa == true
+    error_message = "core has a guest NUMA topology and no affinity, which only root@pam could set"
   }
 
   assert {
@@ -206,7 +204,7 @@ run "plan_numa" {
   }
 
   assert {
-    condition     = proxmox_virtual_environment_vm.vm["database"].cpu[0].affinity == "0-3" && proxmox_virtual_environment_vm.vm["database"].numa[0].hostnodes == "0"
+    condition     = proxmox_virtual_environment_vm.vm["database"].numa[0].hostnodes == "0"
     error_message = "database sits on host node 0"
   }
 }

@@ -142,7 +142,7 @@ resource "libvirt_domain" "vm" {
   memory_unit = "MiB"
   vcpu        = each.value.vcpu
 
-  # One cpuset for all vCPUs matches the Proxmox affinity string.
+  # One cpuset for all vCPUs, the same string olab passes to taskset on Proxmox.
   vcpu_cpuset = each.value.numa == null ? null : each.value.numa.cpus
   numa_tune   = each.value.numa == null ? null : { memory = { mode = "strict", nodeset = tostring(each.value.numa.host_node) } }
 

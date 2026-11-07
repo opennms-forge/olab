@@ -182,16 +182,12 @@ def test_show_name_prints_summary(lab, capsys):
     assert cli.main(["show", "nope"]) == 2
 
 
-def test_show_prints_placement(lab, monkeypatch, capsys):
-    pve = lab["cfg"]["providers"]["proxmox"]
-    pve["numa"] = [
+def test_show_prints_placement(lab, capsys):
+    lab["cfg"]["providers"]["proxmox"]["numa"] = [
         {"cpus": "0-3", "memory_gib": 32},
         {"cpus": "4-7", "memory_gib": 32},
     ]
-    del pve["api_token_env"]
-    pve["password_env"] = "PROXMOX_VE_PASSWORD"
     lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
-    monkeypatch.setenv("PROXMOX_VE_PASSWORD", "r00t-pass-not-real")
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     capsys.readouterr()
     assert cli.main(["show", "core-single"]) == 0

@@ -78,6 +78,7 @@ Run every step with `--provider $P` if it is not your default.
    numastat -p <pid>
    taskset -pc <pid>
    ```
+   On Proxmox the pid is in `/var/run/qemu-server/<vmid>.pid`, and `qm config` shows no `affinity`: olab pins from the host, not through the VM config.
 7. [ ] A second deployment comes up beside the first with disjoint addresses.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```

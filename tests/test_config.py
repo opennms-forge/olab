@@ -317,7 +317,6 @@ def test_outside_vmware_portgroup_only(tmp_path):
 
 def test_numa_parsed(tmp_path):
     def mutate(d):
-        _password_proxmox(d)
         d["providers"]["proxmox"]["numa"] = [
             {"cpus": "0-3", "memory_gib": 32},
             {"cpus": "4,5,6-7", "memory_gib": 16},
@@ -365,41 +364,10 @@ def test_parse_cpuset():
     assert parse_cpuset("4,5,6-7,0", "x") == [0, 4, 5, 6, 7]
 
 
-def _password_proxmox(d):
-    pve = d["providers"]["proxmox"]
-    del pve["api_token_env"]
-    pve["password_env"] = "PROXMOX_VE_PASSWORD"
-
-
-def test_proxmox_password_env(tmp_path):
-    pve = _load_modified(tmp_path, _password_proxmox).provider("proxmox")
-    assert pve.password_env == "PROXMOX_VE_PASSWORD"
-    assert pve.api_token_env is None
-    assert pve.secret_env == "PROXMOX_VE_PASSWORD"
-
-
-def test_proxmox_needs_one_credential(tmp_path):
-    def mutate(d):
-        del d["providers"]["proxmox"]["api_token_env"]
-
-    err = _error(tmp_path, mutate)
-    assert err.path == "providers.proxmox.password_env"
-    assert "api_token_env or password_env" in str(err)
-
-
-def test_proxmox_refuses_both_credentials(tmp_path):
+def test_proxmox_password_env_is_unknown(tmp_path):
     def mutate(d):
         d["providers"]["proxmox"]["password_env"] = "PROXMOX_VE_PASSWORD"
 
     err = _error(tmp_path, mutate)
     assert err.path == "providers.proxmox.password_env"
-    assert "only one" in str(err)
-
-
-def test_proxmox_numa_needs_password_env(tmp_path):
-    def mutate(d):
-        d["providers"]["proxmox"]["numa"] = [{"cpus": "0-3", "memory_gib": 32}]
-
-    err = _error(tmp_path, mutate)
-    assert err.path == "providers.proxmox.password_env"
-    assert "root@pam" in str(err)
+    assert "not a known key" in str(err)

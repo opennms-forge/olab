@@ -85,23 +85,15 @@ def _provider(cfg: Config, name: str | None) -> ProviderConfig:
     return cfg.provider(name)
 
 
-# Variables the bpg/proxmox provider reads on its own when the tofu root leaves the matching
-# argument null. A stray token would win over the root@pam password a numa lab needs.
-BPG_ENV = ("PROXMOX_VE_API_TOKEN", "PROXMOX_VE_USERNAME", "PROXMOX_VE_PASSWORD")
-
-
 def _base_env(cfg: Config) -> dict[str, str]:
-    """The inherited environment without any provider credential variable."""
+    """The inherited environment without any provider token variable."""
     names = {p.secret_env for p in cfg.providers.values() if p.secret_env}
-    names.update(BPG_ENV)
     return {k: v for k, v in os.environ.items() if k not in names}
 
 
 def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
     env = _base_env(cfg)
-    if pcfg.name == "proxmox" and pcfg.password_env:
-        env["TF_VAR_proxmox_password"] = pcfg.secret()
-    elif pcfg.name == "proxmox":
+    if pcfg.name == "proxmox":
         env["TF_VAR_proxmox_api_token"] = pcfg.secret()
     elif pcfg.name == "vmware":
         env["TF_VAR_vsphere_password"] = pcfg.secret()
@@ -499,6 +491,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
         _forget_host_keys(runner, alloc, plain_env, outside_ip)
         _wait_for_gateway(runner, node.hostname, outside_ip, cfg.ssh_private_key, plain_env)
     runner.run(apply, env=tofu_env)
+    _pin_numa(runner, alloc, pcfg, cfg)
 
     inventory = _write_inventory(spec, alloc, pcfg, cfg, d, outside_ip)
     endpoints = build_endpoints(spec, alloc, pcfg, outside_ip)
@@ -522,6 +515,29 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
         )  # fmt: skip
 
     print(_summary(endpoints, alloc))
+
+
+def _pin_numa(runner: Runner, alloc: Allocation, pcfg: ProviderConfig, cfg: Config) -> None:
+    """Pin each placed Proxmox VM's threads to its node's CPUs, from the host.
+
+    Proxmox VE accepts the affinity option only from root@pam with a password, never from an
+    API token, so olab runs the same taskset Proxmox would run, over the jump host it already
+    has. The guest memory is bound by the numa block in the tofu root. A VM stopped and
+    started from the Proxmox side loses the pinning until the next `olab up`.
+    """
+    if pcfg.name != "proxmox":
+        return
+    host, port = split_port(pcfg.jump_host)
+    argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, _known_hosts())]
+    if port:
+        argv += ["-p", port]
+    env = _base_env(cfg)
+    for node in alloc.nodes:
+        if node.numa is None or node.vm_id is None:
+            continue
+        pid = f'"$(cat /var/run/qemu-server/{node.vm_id}.pid)"'
+        command = f"taskset --cpu-list --all-tasks --pid {node.numa.cpus} {pid}"
+        runner.run([*argv, host, command], env=env, quiet=True)
 
 
 def _prepare_vars(pcfg: ProviderConfig) -> dict:

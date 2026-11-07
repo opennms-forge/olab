@@ -65,9 +65,6 @@ It never holds the Proxmox token itself.
 export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 ```
 
-A lab with NUMA placement logs in as `root@pam` with a password instead, see below.
-`password_env` names the environment variable that holds it, and replaces `api_token_env`.
-
 Internal lab networks get their addresses from `internal.cidr`, which defaults to `198.18.0.0/16`.
 Each lab network takes the next `/24` of that block, so the first one is `198.18.0.0/24`.
 Set a different block when `198.18.0.0/16` already exists on your network.
@@ -99,15 +96,9 @@ A VM with more vCPUs or memory than one node is refused before anything is creat
 Placement is fixed at the first `olab up`.
 A changed `numa` list does nothing to a lab that is up.
 Run `olab down` and `olab up` to place it again.
-On Proxmox, Proxmox VE lets only `root@pam` set CPU affinity and refuses it from every API token, so a config with `numa` needs `password_env` instead of `api_token_env`:
-
-```yaml
-providers:
-  proxmox:
-    password_env: PROXMOX_VE_PASSWORD   # the root@pam password, name of env var only
-```
-
-olab reads the password from the environment when tofu runs and never writes it to a file.
+On KVM the pinning is part of the domain definition.
+On Proxmox the VM's memory is bound to the node by its guest NUMA topology, and `olab up` pins the vCPU threads from the host with `taskset` over the jump host after the VMs are created, because Proxmox VE accepts its own `affinity` option only from `root@pam` with a password.
+That pinning is not in the VM config: a VM stopped and started from the Proxmox side runs unpinned until the next `olab up`, which pins it again.
 `olab up` and `olab show` print a `numa node` line per VM.
 
 ## Prepare the host

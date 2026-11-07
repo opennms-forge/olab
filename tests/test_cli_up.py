@@ -570,62 +570,66 @@ def test_gateway_target_per_provider(provider, address):
     assert cli._vm_resource(provider, "gw") == address
 
 
-PASSWORD = "r00t-pass-not-real"
-
-
 def _numa_lab(lab, provider="proxmox"):
-    pcfg = lab["cfg"]["providers"][provider]
-    pcfg["numa"] = [
+    lab["cfg"]["providers"][provider]["numa"] = [
         {"cpus": "0-3", "memory_gib": 32},
         {"cpus": "4-7", "memory_gib": 32},
     ]
-    if provider == "proxmox":
-        del pcfg["api_token_env"]
-        pcfg["password_env"] = "PROXMOX_VE_PASSWORD"
     lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
 
 
-def test_up_numa_passes_password_to_tofu(lab, monkeypatch, capsys):
+def _taskset_calls(r):
+    return [(a, env) for a, env, _ in r.calls if a[0] == "ssh" and "taskset" in a[-1]]
+
+
+def test_up_numa_pins_each_vm_over_jump_host(lab, capsys):
     _numa_lab(lab)
-    monkeypatch.setenv("PROXMOX_VE_PASSWORD", PASSWORD)
-    # The token from the usual setup is still exported; bpg would read it before the password.
-    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
-    monkeypatch.setenv("PROXMOX_VE_USERNAME", "olab@pve")
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
     out = capsys.readouterr().out
     assert "core-single-core" in out and "numa node 1  cpus 4-7" in out
-    assert "core-single-database" in out and "numa node 0  cpus 0-3" in out
-    tfvars = json.loads(next(lab["state"].rglob("olab.auto.tfvars.json")).read_text())
-    assert tfvars["nodes"]["core"]["numa"] == {"host_node": 1, "cpus": "4-7"}
-    for f in lab["state"].rglob("*"):
-        if f.is_file():
-            assert PASSWORD.encode() not in f.read_bytes(), f
-    for argv, env, _ in r.calls:
-        assert all(PASSWORD not in a for a in argv)
-        assert env is not None and "PROXMOX_VE_PASSWORD" not in env
-        if argv[0] == "tofu":
-            assert env["TF_VAR_proxmox_password"] == PASSWORD
-            assert "TF_VAR_proxmox_api_token" not in env
-            assert "PROXMOX_VE_API_TOKEN" not in env and "PROXMOX_VE_USERNAME" not in env
-        else:
-            assert PASSWORD not in json.dumps(env)
+    alloc = json.loads(next(lab["state"].rglob("allocation.json")).read_text())
+    by_key = {n["key"]: n for n in alloc["nodes"]}
+    pins = _taskset_calls(r)
+    assert len(pins) == len(by_key)
+    for argv, env in pins:
+        assert argv[-2] == "root@pve.example.net"
+        assert "PROXMOX_VE_API_TOKEN" not in env and TOKEN not in json.dumps(env)
+    core = by_key["core"]
+    assert any(
+        a[-1]
+        == (
+            "taskset --cpu-list --all-tasks --pid 4-7 "
+            f'"$(cat /var/run/qemu-server/{core["vm_id"]}.pid)"'
+        )
+        for a, _ in pins
+    )
+    order = [a for a, _, _ in r.calls]
+    last_apply = max(i for i, a in enumerate(order) if a[0] == "tofu" and "apply" in a)
+    first_pin = min(i for i, a in enumerate(order) if a[0] == "ssh" and "taskset" in a[-1])
+    first_play = min(i for i, a in enumerate(order) if a[0] == "ansible-playbook")
+    assert last_apply < first_pin < first_play
 
 
-def test_up_numa_missing_password_env_exit_2(lab, monkeypatch, capsys):
+def test_up_numa_pin_failure_is_partial(lab, capsys):
     _numa_lab(lab)
-    monkeypatch.delenv("PROXMOX_VE_PASSWORD", raising=False)
+    r = FakeRunner(fail_on="ssh")
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 1
+    assert "partially created" in capsys.readouterr().err
+
+
+def test_up_without_numa_runs_no_taskset(lab):
     r = FakeRunner()
-    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
-    assert r.calls == []
-    assert "PROXMOX_VE_PASSWORD" in capsys.readouterr().err
-    assert not (lab["state"] / "deployments").exists()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
+    assert _taskset_calls(r) == []
 
 
-def test_up_kvm_numa_needs_no_password(lab, capsys):
+def test_up_kvm_numa_runs_no_taskset(lab, capsys):
     _numa_lab(lab, "kvm")
-    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=FakeRunner()) == 0
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
     assert "numa node" in capsys.readouterr().out
+    assert _taskset_calls(r) == []
 
 
 def test_up_without_numa_prints_no_placement(lab, capsys):

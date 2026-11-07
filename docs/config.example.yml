@@ -5,7 +5,6 @@ providers:
   proxmox:
     endpoint: https://pve.example.net:8006/
     api_token_env: PROXMOX_VE_API_TOKEN   # name of env var, never the token
-    # password_env: PROXMOX_VE_PASSWORD   # root@pam password instead of the token; needed with numa
     insecure: false
     node: pve
     jump_host: root@pve.example.net

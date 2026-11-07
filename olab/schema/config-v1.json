@@ -99,6 +99,7 @@
       "additionalProperties": false,
       "required": [
         "endpoint",
+        "api_token_env",
         "node",
         "jump_host",
         "storage",
@@ -113,10 +114,6 @@
           "minLength": 1
         },
         "api_token_env": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-        },
-        "password_env": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
