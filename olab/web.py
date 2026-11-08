@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 from olab import setup
 from olab.checks import STEPS, check_step, choices, find_template
-from olab.config import ConfigError, ProviderConfig, load_config
+from olab.config import Config, ConfigError, ProviderConfig, load_config
 from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
 from olab.proxmox import ApiError
 from olab.run import Runner, SubprocessRunner
@@ -69,10 +69,12 @@ def _read(path: Path) -> Any:
         return None
 
 
-def _ssh(jump_host: str | None, user: str, address: str) -> str | None:
+def _ssh(jump_host: str | None, user: str, address: str, key: str | None = None) -> str | None:
+    """The ssh line for a VM. `key` is the config's private key, which the VMs trust."""
     if not jump_host:
         return None
-    return f"ssh -J {jump_host} {user}@{address}"
+    identity = f"-i {key} " if key else ""
+    return f"ssh {identity}-J {jump_host} {user}@{address}"
 
 
 def _gib(mib: Any) -> int | float | None:
@@ -135,11 +137,14 @@ def app_password(d: Path, app: str) -> str | None:
     return found if isinstance(found, str) else None
 
 
-def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
+def build_model(
+    d: Path, provider_cfg: ProviderConfig | None, ssh_key: str | None = None
+) -> dict[str, Any]:
     """Return the page model for the deployment in `d`.
 
     A missing or unreadable endpoints or tfvars file is listed in `missing` and its values
-    are None. An unreadable allocation raises UnreadableError.
+    are None. An unreadable allocation raises UnreadableError. `ssh_key` is the config's
+    private key path; the VM ssh lines carry it, because the VMs trust that key only.
     """
     alloc = _read(d / ALLOCATION)
     try:
@@ -180,9 +185,10 @@ def build_model(d: Path, provider_cfg: ProviderConfig | None) -> dict[str, Any]:
         size = sizes.get(n.get("key")) or {}
         mgmt = n.get("mgmt")
         out = outside.get(n.get("hostname"))
-        ssh = _ssh(jump_host, ADMIN_USER, mgmt) if mgmt else None
+        ssh = _ssh(jump_host, ADMIN_USER, mgmt, ssh_key) if mgmt else None
         if out:
-            ssh = f"ssh {ADMIN_USER}@{out}"
+            identity = f"-i {ssh_key} " if ssh_key else ""
+            ssh = f"ssh {identity}{ADMIN_USER}@{out}"
         vms.append(
             {
                 "key": n.get("key"),
@@ -256,9 +262,9 @@ def deployment_path(root: Path, name: str) -> Path | None:
     return d if d.is_dir() else None
 
 
-def _provider_cfg(provider: str) -> ProviderConfig | None:
+def _config() -> Config | None:
     try:
-        return load_config().providers.get(provider)
+        return load_config()
     except ConfigError:
         return None
 
@@ -378,7 +384,9 @@ class Handler(BaseHTTPRequestHandler):
             alloc = _read(d / ALLOCATION)
             provider = alloc.get("provider") if isinstance(alloc, dict) else None
             try:
-                model = build_model(d, _provider_cfg(provider) if provider else None)
+                cfg = _config()
+                pcfg = cfg.providers.get(provider) if cfg and provider else None
+                model = build_model(d, pcfg, str(cfg.ssh_private_key) if cfg else None)
             except UnreadableError:
                 return self._not_found()
             self._json(model)

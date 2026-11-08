@@ -363,7 +363,8 @@ olab endpoints core-single --format yaml
 ```
 
 The endpoints file lists every host with its management address, its internal network addresses and its ports.
-The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -J root@pve.example.net olab@192.0.2.101`.
+The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config, for example `ssh -i ~/.ssh/id_ed25519 -J root@pve.example.net olab@192.0.2.101`.
+The `-i` names `ssh_private_key` from the config: the VMs trust that key only, so without it ssh offers your default identities and the VM answers `Permission denied (publickey)`.
 `jump_host` must be the Proxmox node named in `node`.
 In a gateway lab the jump host is the gateway instead, see [Gateway](#gateway).
 The template is built where `prepare` connects, and clones use local storage.

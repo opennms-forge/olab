@@ -47,6 +47,30 @@ def _proxmox():
     return load_config(EXAMPLE).provider("proxmox")
 
 
+def test_ssh_line_carries_the_config_key(dep):
+    """Without -i ssh offers the default identities, which the VMs do not know (#224)."""
+    model = build_model(dep, _proxmox(), "~/.ssh/olab_ed25519")
+    core = _vm(model, "core")
+    assert core["ssh"] == "ssh -i ~/.ssh/olab_ed25519 -J root@pve.example.net olab@192.0.2.100"
+    # External hosts are the user's own machines; their key is not olab's to know.
+    assert model["external"][0]["ssh"] == "ssh -J root@pve.example.net ubuntu@192.0.2.50"
+
+
+def test_gateway_ssh_line_carries_the_config_key(dep):
+    def outside(d):
+        d["components"]["core"]["hosts"][0]["outside"] = "203.0.113.77"
+
+    _edit(dep / "endpoints.json", outside)
+    core = _vm(build_model(dep, _proxmox(), "~/.ssh/olab_ed25519"), "core")
+    assert core["ssh"] == "ssh -i ~/.ssh/olab_ed25519 olab@203.0.113.77"
+
+
+def test_server_model_ssh_line_uses_the_config_key(server):
+    _, _, body = _get(f"{server}/api/deployments/{NAME}")
+    core = _vm(json.loads(body), "core")
+    assert core["ssh"].startswith("ssh -i ") and "/.ssh/id_ed25519 -J " in core["ssh"]
+
+
 def _vm(model, key):
     return next(v for v in model["vms"] if v["key"] == key)
 
