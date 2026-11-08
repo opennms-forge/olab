@@ -66,6 +66,16 @@ def test_endpoints_shape(tmp_path):
     assert e["deployment"] == "core-single"
 
 
+def test_endpoints_record_nl6_url_on_its_mgmt_address(tmp_path):
+    """Without a gateway or monitor, nl6 is listed next to OpenNMS (#226)."""
+    spec, alloc, cfg = _setup(tmp_path)
+    e = build_endpoints(spec, alloc, cfg)
+    nl6 = e["components"]["nl6"]
+    assert nl6["urls"] == {"nl6": f"http://{nl6['hosts'][0]['mgmt']}:8080/"}
+    assert "urls" in e["components"]["core"]
+    assert "urls" not in e["components"]["database"]
+
+
 def test_write_endpoints(tmp_path):
     spec, alloc, cfg = _setup(tmp_path)
     e = build_endpoints(spec, alloc, cfg)

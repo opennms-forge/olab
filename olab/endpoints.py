@@ -97,6 +97,10 @@ def build_endpoints(
         elif name == core and hosts:
             port = comp.kind.ports["web"]
             entry["urls"] = {"opennms": f"https://{hosts[0]['mgmt']}:{port}/opennms/"}
+        elif core is not None and comp.kind.name == "nl6" and hosts:
+            # Without a gateway or monitor, nl6 answers on its own mgmt address (#226).
+            port = comp.kind.ports["api"]
+            entry["urls"] = {"nl6": f"http://{hosts[0]['mgmt']}:{port}/"}
         components[name] = entry
     external = {}
     for n, e in spec.external.items():

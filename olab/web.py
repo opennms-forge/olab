@@ -95,11 +95,12 @@ def _apps(components: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, An
     """The lab's web apps and where they are published.
 
     A gateway or monitoring VM publishes the URLs. Without either, the endpoints record
-    the OpenNMS URL on the Core, which answers on its mgmt address.
+    a URL on each component that answers on its mgmt address (the Core, nl6).
     """
-    entry = next((c for c in components.values() if c.get("urls")), None)
-    if entry is None or entry.get("kind") == "opennms-core":
-        urls = (entry or {}).get("urls") or {}
+    published = [c for c in components.values() if c.get("urls")]
+    entry = next((c for c in published if c.get("kind") in ("gateway", "monitoring")), None)
+    if entry is None:
+        urls = {p: u for c in published for p, u in c["urls"].items()}
         via = {"kind": "mgmt", "address": None}
     else:
         urls = entry["urls"]
