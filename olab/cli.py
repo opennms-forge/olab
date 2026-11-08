@@ -22,7 +22,8 @@ import yaml
 
 import olab
 from olab.allocate import Allocation, AllocationError, allocate, release
-from olab.config import Config, ConfigError, ProviderConfig, load_config
+from olab.checks import check_step, failed, gate
+from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory, lab_jump_host
@@ -34,7 +35,7 @@ from olab.spec import Spec, SpecError, gateway_component, load_spec, monitoring_
 from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, state_root
 from olab.tofu import ADMIN_USER, render_vars
-from olab.web import DEFAULT_PORT, WebServer
+from olab.web import DEFAULT_PORT, WebServer, list_deployments
 
 DEFAULT_HOME = Path("/opt/olab")
 TFVARS = "olab.auto.tfvars.json"
@@ -380,6 +381,8 @@ def cmd_up(args, runner: Runner) -> int:
             "template is not set, run `olab prepare` and set it in the config",
             "providers.vmware.template",
         )
+    if bad := failed(gate(cfg, pcfg, runner, _known_hosts(), _base_env(cfg))):
+        raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
@@ -401,6 +404,36 @@ def cmd_up(args, runner: Runner) -> int:
             f"re-run `olab up` or run `olab down {spec.name}`"
         ) from None
     return 0
+
+
+_STATUS = {"pass": "ok", "warn": "warn", "fail": "FAIL"}
+
+
+def cmd_check(args, runner: Runner) -> int:
+    cfg = load_config()
+    pcfg = _provider(cfg, args.provider)
+    if pcfg.name != "proxmox":
+        print(f"check: no checks for {pcfg.name} yet")
+        return 0
+    try:
+        token = pcfg.secret()
+    except ConfigError:
+        # The gate prints the fail line that names the variable.
+        token = None
+    env = _base_env(cfg)
+    results = gate(cfg, pcfg, runner, _known_hosts(), env)
+    raw = yaml.safe_load(
+        Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG).expanduser().read_text()
+    )
+    for step in ("networks", "vm_ids") if token else ():
+        results += [
+            r
+            for r in check_step(step, raw, token, runner, _known_hosts(), env)
+            if r.status == "warn"
+        ]
+    for r in results:
+        print(f"{_STATUS[r.status]:<5} {r.key}  {r.message}")
+    return 1 if failed(results) else 0
 
 
 def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
@@ -625,12 +658,23 @@ def _stop(signum, frame):
     raise KeyboardInterrupt
 
 
+def _needs_setup() -> bool:
+    """Whether olab web should open the setup page: no usable config, or no deployment yet."""
+    try:
+        load_config()
+    except ConfigError:
+        return True
+    return not list_deployments(state_root())
+
+
 def cmd_web(args, runner: Runner) -> int:
     if args.name:
         _existing_dir(args.name)
-    server = WebServer(args.bind, args.port, state_root())
-    anchor = f"#{args.name}" if args.name else ""
-    print(f"olab web: http://127.0.0.1:{server.server_address[1]}/{anchor}", flush=True)
+        page = f"/#{args.name}"
+    else:
+        page = "/setup" if _needs_setup() else "/"
+    server = WebServer(args.bind, args.port, state_root(), runner=runner)
+    print(f"olab web: http://127.0.0.1:{server.server_address[1]}{page}", flush=True)
     # olab is PID 1 in the container, where SIGTERM has no default action.
     signal.signal(signal.SIGTERM, _stop)
     try:
@@ -655,6 +699,10 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("-f", "--file", required=True, help="spec file")
     u.add_argument("--provider", help="provider from the config (default: default_provider)")
     u.set_defaults(func=cmd_up)
+
+    c = sub.add_parser("check", help="check the provider config against the host")
+    c.add_argument("--provider", help="provider from the config (default: default_provider)")
+    c.set_defaults(func=cmd_check)
 
     pr = sub.add_parser("prepare", help="ready a hypervisor once: base image, template, mgmt")
     pr.add_argument("--provider", help="provider from the config (default: default_provider)")

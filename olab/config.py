@@ -306,6 +306,9 @@ def _internal_cidr(raw: dict, base: str) -> IPv4Network:
 
 def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
+    if str(raw["jump_host"]).startswith("-"):
+        # ssh would read it as an option.
+        raise ConfigError(f"{raw['jump_host']} is not a host name", f"{base}.jump_host")
     mgmt = _mgmt(raw["mgmt"], name)
     internal_cidr = _internal_cidr(raw, base)
     outside = _outside(raw["outside"], name) if "outside" in raw else None

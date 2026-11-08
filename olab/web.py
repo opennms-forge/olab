@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
 import json
+import os
 import socket
+import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -17,9 +20,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from olab import setup
+from olab.checks import STEPS, check_step, choices, find_template
 from olab.config import ConfigError, ProviderConfig, load_config
 from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
+from olab.proxmox import ApiError
+from olab.run import Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS
+from olab.state import state_root
 from olab.tofu import ADMIN_USER
 
 ALLOCATION = "allocation.json"
@@ -27,6 +35,9 @@ ENDPOINTS = "endpoints.json"
 TFVARS = "tofu/olab.auto.tfvars.json"
 DEFAULT_PORT = 8480
 API = "/api/deployments"
+SETUP_API = "/api/setup"
+DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN"
+MAX_BODY = 1024 * 1024
 
 # The apps a lab publishes, in table order, by their URL path.
 APP_NAMES = {
@@ -252,8 +263,37 @@ def _provider_cfg(provider: str) -> ProviderConfig | None:
         return None
 
 
-def _page() -> bytes:
-    return resources.files("olab").joinpath("static/web.html").read_bytes()
+def _page(name: str = "web.html") -> bytes:
+    return resources.files("olab").joinpath(f"static/{name}").read_bytes()
+
+
+def _proxmox_value(config: Path, key: str) -> str | None:
+    """The string the config holds at providers.proxmox.<key>, or None."""
+    try:
+        value = setup.current(config)["raw"]["providers"]["proxmox"][key]
+    except (KeyError, TypeError):
+        value = None
+    return value if isinstance(value, str) and value else None
+
+
+def _token_env(config: Path) -> str:
+    """The token variable the config names, or the Proxmox default."""
+    return _proxmox_value(config, "api_token_env") or DEFAULT_TOKEN_ENV
+
+
+def _endpoint(raw: dict) -> Any:
+    """The endpoint a request's raw config names, or None."""
+    pve = (raw.get("providers") or {}).get("proxmox") if isinstance(raw, dict) else None
+    return pve.get("endpoint") if isinstance(pve, dict) else None
+
+
+def _same_endpoint(a: Any, b: Any) -> bool:
+    return isinstance(a, str) and isinstance(b, str) and a.rstrip("/") == b.rstrip("/")
+
+
+def _env_without(names: set[str]) -> dict[str, str]:
+    """The inherited environment without any of the token variables in `names`."""
+    return {k: v for k, v in os.environ.items() if k not in names}
 
 
 def trusted_host(header: str | None) -> bool:
@@ -293,8 +333,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, data: Any) -> None:
-        self._send(HTTPStatus.OK, json.dumps(data).encode(), "application/json")
+    def _json(self, data: Any, status: int = HTTPStatus.OK) -> None:
+        self._send(status, json.dumps(data).encode(), "application/json")
+
+    def _error(self, status: int, message: Any) -> None:
+        self._json({"error": message}, status)
 
     def _not_found(self) -> None:
         self._send(HTTPStatus.NOT_FOUND, b"not found\n", "text/plain; charset=utf-8")
@@ -308,6 +351,17 @@ class Handler(BaseHTTPRequestHandler):
         root = self.server.root
         if path == "/":
             self._send(HTTPStatus.OK, _page(), "text/html; charset=utf-8")
+        elif path == "/setup":
+            self._send(HTTPStatus.OK, _page("setup.html"), "text/html; charset=utf-8")
+        elif path == SETUP_API:
+            srv = self.server
+            extra = {
+                "path": str(srv.config),
+                "token_set": bool(srv.token),
+                "token_endpoint": srv.token_endpoint,
+                "steps": list(STEPS),
+            }
+            self._json(setup.current(srv.config) | extra)
         elif path == API:
             self._json(list_deployments(root))
         elif path.startswith(API + "/"):
@@ -331,10 +385,127 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._not_found()
 
+    def _body(self) -> dict | None:
+        """Read the JSON object a POST carries, or answer with an error and return None."""
+        ctype = self.headers.get("Content-Type") or ""
+        if not ctype.startswith("application/json"):
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json")
+            return None
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length > MAX_BODY:
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body is larger than 1 MiB")
+            return None
+        try:
+            body = json.loads(self.rfile.read(length)) if length > 0 else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._error(HTTPStatus.BAD_REQUEST, "body must be a JSON object")
+            return None
+        return body
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not trusted_host(self.headers.get("Host")):
+            return self._error(HTTPStatus.FORBIDDEN, "unexpected Host header")
+        path = urlsplit(self.path).path
+        try:
+            return self._setup_post(path)
+        except Exception as exc:
+            # The type and route only: a message or body could carry the token.
+            print(f"olab web: {type(exc).__name__} in POST {path}", file=sys.stderr, flush=True)
+            return self._error(
+                HTTPStatus.INTERNAL_SERVER_ERROR, "internal error, see the olab web terminal"
+            )
+
+    def _token_for(self, endpoint: Any) -> str | None:
+        """The held token, only for the endpoint it was given for; a page cannot send it on."""
+        srv = self.server
+        return srv.token if _same_endpoint(endpoint, srv.token_endpoint) else None
+
+    def _setup_post(self, path: str) -> None:
+        if not path.startswith(SETUP_API + "/"):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        what = path[len(SETUP_API) + 1 :]
+        if what not in ("token", "check", "choices", "save", "template", "rehearse"):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        body = self._body()
+        if body is None:
+            return None
+        srv = self.server
+        if what == "token":
+            token, name = body.get("token"), body.get("api_token_env")
+            endpoint = body.get("endpoint")
+            if not all(isinstance(v, str) and v for v in (token, name, endpoint)):
+                return self._error(
+                    HTTPStatus.BAD_REQUEST, "token, api_token_env and endpoint are required"
+                )
+            srv.token, srv.token_env, srv.token_endpoint = token, name, endpoint
+            srv.token_names.add(name)
+            srv.env = _env_without(srv.token_names)
+            return self._json({"ok": True})
+        if what == "rehearse":
+            if not srv.token:
+                return self._error(HTTPStatus.CONFLICT, "paste the token first")
+            try:
+                cfg = load_config(srv.config)
+                pcfg = cfg.provider("proxmox")
+            except ConfigError:
+                return self._error(HTTPStatus.CONFLICT, "save the config first")
+            # tofu sends the token to the saved endpoint.
+            if (token := self._token_for(pcfg.endpoint)) is None:
+                return self._error(HTTPStatus.CONFLICT, "paste the token first")
+            result = setup.rehearse(cfg, pcfg, token, srv.runner)
+            return self._json(dataclasses.asdict(result))
+        raw = body.get("raw")
+        if not isinstance(raw, dict):
+            return self._error(HTTPStatus.BAD_REQUEST, "raw must be a JSON object")
+        token = self._token_for(_endpoint(raw))
+        if what == "check":
+            step = body.get("step")
+            if step not in STEPS:
+                return self._error(HTTPStatus.BAD_REQUEST, f"unknown step {step}")
+            results = check_step(step, raw, token, srv.runner, srv.known_hosts, env=srv.env)
+            return self._json({"results": [dataclasses.asdict(r) for r in results]})
+        if what == "choices":
+            try:
+                return self._json(choices(str(body.get("step")), raw, token))
+            except ApiError as exc:
+                return self._json({"error": str(exc)})
+        if what == "template":
+            return self._json(find_template(raw, token))
+        if body.get("dry_run"):
+            return self._json(setup.plan_save(srv.config, raw))
+        try:
+            return self._json(setup.save(srv.config, raw))
+        except ConfigError as exc:
+            return self._error(
+                HTTPStatus.UNPROCESSABLE_ENTITY, {"path": exc.path, "message": exc.message}
+            )
+
 
 class WebServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, bind: str, port: int, root: Path) -> None:
+    def __init__(
+        self,
+        bind: str,
+        port: int,
+        root: Path,
+        runner: Runner | None = None,
+        config: Path | None = None,
+    ) -> None:
         self.root = root
+        self.runner = runner or SubprocessRunner()
+        self.config = config or setup.config_file()
+        self.token_env = _token_env(self.config)
+        self.token: str | None = os.environ.get(self.token_env)
+        # The endpoint the token may go to: a pasted token's own, or the config's.
+        self.token_endpoint = _proxmox_value(self.config, "endpoint") if self.token else None
+        # Every token variable name seen, so none returns to the ssh environment.
+        self.token_names = {self.token_env}
+        self.env = _env_without(self.token_names)
+        self.known_hosts = state_root() / "known_hosts"
         super().__init__((bind, port), Handler)

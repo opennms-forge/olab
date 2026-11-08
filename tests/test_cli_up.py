@@ -17,7 +17,18 @@ from olab.config import ConfigError
 from olab.run import RunError
 from olab.secrets import KEYS
 from olab.spec import load_spec
-from tests.helpers import FIXTURE, ROOT, TOKEN, FakeRunner, _gateway_up, _spec, gateway_spec_file
+from tests.helpers import (
+    EXAMPLE_API,
+    FIXTURE,
+    OUTSIDE_API,
+    ROOT,
+    TOKEN,
+    FakeRunner,
+    _gateway_up,
+    _spec,
+    gateway_spec_file,
+    is_gate_probe,
+)
 
 
 def test_up_call_order(lab):
@@ -28,7 +39,7 @@ def test_up_call_order(lab):
     assert "init" in init and "apply" in apply and "-auto-approve" in apply
     assert str(ROOT / "ansible" / "site.yml") in play
     # SSH is awaited on every host after apply and before Ansible.
-    order = [a[0] for a, _, _ in r.calls]
+    order = [a[0] for a, _, _ in r.after_gate()]
     ssh_idx = [i for i, a in enumerate(order) if a == "ssh"]
     assert len(ssh_idx) == 3
     assert order.index("tofu") < ssh_idx[0] and ssh_idx[-1] < order.index("ansible-playbook")
@@ -161,7 +172,7 @@ def test_ansible_env_and_known_hosts(lab):
     play_env = r.non_ssh()[2][1]
     assert play_env["ANSIBLE_CONFIG"] == str(ROOT / "ansible" / "ansible.cfg")
     assert play_env["ANSIBLE_COLLECTIONS_PATH"] == str(ROOT / "collections")
-    ssh = [a for a, _, _ in r.calls if a[0] == "ssh"][0]
+    ssh = [a for a, _, _ in r.after_gate() if a[0] == "ssh"][0]
     assert f"UserKnownHostsFile={known}" in ssh
     proxy = [a for a in ssh if a.startswith("ProxyCommand=")][0]
     assert f"UserKnownHostsFile={known}" in proxy
@@ -181,7 +192,7 @@ def test_stale_host_keys_removed_before_probe(lab):
     known.write_text("")
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
-    order = [a for a, _, _ in r.calls]
+    order = [a for a, _, _ in r.after_gate()]
     first_ssh = next(i for i, a in enumerate(order) if a[0] == "ssh")
     removed = [a for a in order[:first_ssh] if a[0] == "ssh-keygen"]
     assert removed == [
@@ -201,7 +212,7 @@ def test_wrong_olab_home_allocates_nothing(lab, monkeypatch, capsys):
     monkeypatch.setenv("OLAB_HOME", str(lab["tmp"] / "nowhere"))
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
-    assert r.calls == []
+    assert r.non_ssh() == []
     assert not (lab["state"] / "deployments" / "core-single" / "allocation.json").exists()
     assert "OLAB_HOME" in capsys.readouterr().err
 
@@ -221,7 +232,7 @@ def test_corrupt_secrets_exit_2(lab, capsys):
     (d / "secrets.json").write_text("{not json")
     r = FakeRunner()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
-    assert r.calls == []
+    assert r.non_ssh() == []
     err = capsys.readouterr().err
     assert str(d / "secrets.json") in err and "Traceback" not in err
 
@@ -249,13 +260,13 @@ def test_ssh_wait_retries_then_fails(lab, capsys):
     class SshDown(FakeRunner):
         def run(self, argv, env=None, cwd=None, *, quiet=False):
             super().run(argv, env, cwd, quiet=quiet)
-            if argv[0] == "ssh":
+            if argv[0] == "ssh" and not is_gate_probe(argv):
                 assert quiet
                 raise RunError(argv, 255, output="kex\nssh: connect to host port 22: refused")
 
     r = SshDown()
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 1
-    assert len([a for a, _, _ in r.calls if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
+    assert len([a for a, _, _ in r.after_gate() if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
     assert "ansible-playbook" not in r.argv0s()
     err = capsys.readouterr().err
     assert "core-single-database" in err and "connect to host port 22: refused" in err
@@ -357,6 +368,7 @@ def test_up_vmware_needs_password_before_tofu(lab, monkeypatch, capsys):
 def test_up_with_monitoring_adds_monitoring_secrets(lab):
     lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
     lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    lab["api"](OUTSIDE_API)
     spec = ROOT / "tests" / "fixtures" / "core-kafka-monitor.yml"
     addrs = json.dumps({"monitor": {"ens21": ["203.0.113.77"]}})
     assert cli.main(["up", "-f", str(spec)], runner=FakeRunner(stdout={"tofu": addrs})) == 0
@@ -397,7 +409,7 @@ def test_up_waits_for_gateway_nat_before_the_full_apply(lab):
     known.write_text("")
     spec, r = _gateway_up(lab)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 0
-    calls = [a for a, _, _ in r.calls]
+    calls = [a for a, _, _ in r.after_gate()]
     target = next(i for i, a in enumerate(calls) if any(x.startswith("-target") for x in a))
     lookup = next(i for i, a in enumerate(calls) if a[:1] == ["tofu"] and "output" in a)
     forget = calls.index(["ssh-keygen", "-R", "203.0.113.77", "-f", str(known)])
@@ -415,13 +427,13 @@ def test_up_gateway_nat_never_up_is_partial(lab, capsys):
     class NatDown(FakeRunner):
         def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
             out = super().run(argv, env, cwd, quiet=quiet, capture=capture)
-            if argv[0] == "ssh":
+            if argv[0] == "ssh" and not is_gate_probe(argv):
                 raise RunError(argv, 3, output="inactive")
             return out
 
     spec, r = _gateway_up(lab, runner_cls=NatDown)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 1
-    assert len([a for a, _, _ in r.calls if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
+    assert len([a for a, _, _ in r.after_gate() if a[0] == "ssh"]) == cli.SSH_ATTEMPTS
     assert len(_applies(r)) == 1
     assert "ansible-playbook" not in r.argv0s()
     err = capsys.readouterr().err
@@ -458,7 +470,7 @@ def test_up_waits_for_gateway_first(lab, capsys):
     spec, r = _gateway_up(lab)
     assert cli.main(["up", "-f", str(spec)], runner=r) == 0
     # The NAT readiness probe, then the gateway, then three lab VMs behind it.
-    waits = [a for a, _, _ in r.calls if a[0] == "ssh"]
+    waits = [a for a, _, _ in r.after_gate() if a[0] == "ssh"]
     assert len(waits) == 5
     for argv in waits[:2]:
         assert "olab@203.0.113.77" in argv
@@ -613,7 +625,7 @@ def test_up_numa_pins_each_vm_over_jump_host(lab, capsys):
 
 def test_up_numa_pin_failure_is_partial(lab, capsys):
     _numa_lab(lab)
-    r = FakeRunner(fail_on="ssh")
+    r = FakeRunner(fail_on=lambda a: a[0] == "ssh" and not is_gate_probe(a))
     assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 1
     assert "partially created" in capsys.readouterr().err
 
@@ -635,3 +647,29 @@ def test_up_kvm_numa_runs_no_taskset(lab, capsys):
 def test_up_without_numa_prints_no_placement(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     assert "numa node" not in capsys.readouterr().out
+
+
+def test_up_gate_stops_before_tofu_on_wrong_storage(lab, capsys):
+    storages = [s for s in EXAMPLE_API["nodes/pve/storage"] if s["storage"] != "local-lvm"]
+    lab["api"]({**EXAMPLE_API, "nodes/pve/storage": storages})
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
+    assert "tofu" not in r.argv0s()
+    err = capsys.readouterr().err
+    assert "check failed: storage local-lvm not found on pve" in err
+    assert "providers.proxmox.storage" in err
+
+
+def test_up_kvm_runs_no_gate(lab):
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=FakeRunner()) == 0
+    assert lab["api"].calls == []
+
+
+def test_up_gate_ssh_env_has_no_token(lab):
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
+    probes = r.gate_probes()
+    assert len(probes) == 2
+    for _, env, _ in probes:
+        assert env is not None and "PROXMOX_VE_API_TOKEN" not in env
+        assert TOKEN not in json.dumps(env)

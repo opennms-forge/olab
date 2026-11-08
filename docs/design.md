@@ -168,6 +168,34 @@ It is not part of every lab, and the first lab does not include it.
 
 Provider endpoint, API token, jump host, storage pool, bridges, VLANs, SSH keys and vault material live outside both repositories, under the user's config directory (for example `~/.config/olab/`), and are passed into the container.
 
+### One check module, three callers
+
+Decided for the config wizard (2026-11-08).
+`olab/checks.py` holds the checks of a Proxmox host against the config.
+Each check names the config key it covers and returns pass, warning or failure with a one-line message that says what to fix.
+It runs with the same token and SSH arguments the real run uses.
+Three callers share it:
+
+- The wizard page of `olab web` runs the checks of one step.
+- `olab check` runs all of them, prints one line each and exits 1 on a failure. A warning never fails it.
+- `olab up` runs the gate set before OpenTofu and stops with the failing check's message and key.
+
+The gate runs on every `olab up`.
+No "last good" state is kept, because the host can change under an unchanged config.
+It holds only the deterministic checks: API reachable, token privileges, SSH to the jump host and the node, node and storage, snippets enabled, bridges, and the template VM.
+The free-address sweep and the VM id listing are left out, because a second lab on the same host owns addresses and ids in the range on purpose.
+The tofu rehearsal is left out because it is slow.
+For KVM and vSphere there are no checks yet, so the gate and `olab check` do nothing and say so.
+
+The token stays in the environment.
+The config names the variable, never the value.
+The wizard takes the token once, keeps it in process memory for the session, and never writes, logs or returns it.
+Its save step prints the `export` line with a placeholder.
+
+The wrapper changes its mounts for `web` only: the config directory is writable so the wizard can save, `~/.ssh` is read-only so the SSH checks use the caller's key, and `PROXMOX_VE_API_TOKEN` is forwarded.
+Every other command keeps the read-only config mount.
+The wizard rewrites the config through PyYAML, so comments are lost; the diff before Save shows that, and the old file is kept as a timestamped backup.
+
 ### CI, releases and testing
 
 Builder's calls, not discussed in detail with the author:

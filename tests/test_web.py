@@ -13,13 +13,18 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from olab import cli
+from olab import cli, setup
+from olab.allocate import AllocationError
 from olab.config import OutsideNet, load_config
+from olab.setup import SSH_DIR_MESSAGE
+from olab.state import state_root
 from olab.web import UnreadableError, WebServer, build_model, list_deployments
-from tests.helpers import EXAMPLE, ROOT
+from tests.helpers import EXAMPLE, EXAMPLE_API, ROOT, TOKEN, FakeRunner
 
 FIXTURE_STATE = Path(__file__).parent / "fixtures" / "state"
 NAME = "core-minion-kafka"
@@ -493,3 +498,388 @@ def test_server_refuses_a_request_without_host(server):
     with socket.create_connection((host, int(port))) as c:
         c.sendall(b"GET /api/deployments HTTP/1.0\r\n\r\n")
         assert c.recv(64).split(b"\r\n")[0].endswith(b"403 Forbidden")
+
+
+def _setup_config(tmp_path, monkeypatch) -> Path:
+    """A copy of the example config, with its keys under tmp_path/.ssh."""
+    ssh = tmp_path / ".ssh"
+    ssh.mkdir()
+    pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey olab@example.net\n"
+    (ssh / "id_ed25519.pub").write_text(pub)
+    (ssh / "id_ed25519").write_text("not a real key\n")
+    config = tmp_path / "config.yml"
+    shutil.copy(EXAMPLE, config)
+    monkeypatch.setenv("OLAB_HOST_HOME", str(tmp_path))
+    return config
+
+
+def _serve(state, config, runner):
+    srv = WebServer("127.0.0.1", 0, state, runner=runner, config=config)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+@pytest.fixture
+def setup_server(state, tmp_path, monkeypatch, fake_api):
+    """olab web on a copy of the example config, with its keys under tmp_path/.ssh."""
+    config = _setup_config(tmp_path, monkeypatch)
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
+    runner = FakeRunner()
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield SimpleNamespace(url=url, config=config, runner=runner)
+    srv.shutdown()
+    srv.server_close()
+
+
+def _post(url, data, ctype="application/json", headers=None):
+    """POST `data` (JSON-encoded unless bytes) and return (status, decoded JSON body)."""
+    body = data if isinstance(data, bytes) else json.dumps(data).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST", headers={"Content-Type": ctype, **(headers or {})}
+    )
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def _example_raw():
+    return yaml.safe_load(EXAMPLE.read_text())
+
+
+ENDPOINT = "https://pve.example.net:8006/"
+OTHER_ENDPOINT = "https://kvm.example.net:8006/"
+
+
+def _token_body(endpoint=ENDPOINT):
+    return {"token": TOKEN, "api_token_env": "PROXMOX_VE_API_TOKEN", "endpoint": endpoint}
+
+
+def _paste_token(url, endpoint=ENDPOINT):
+    """Hand olab web the token, as the page does in the API token step."""
+    assert _post(url + "/api/setup/token", _token_body(endpoint)) == (200, {"ok": True})
+
+
+def _raw_for(endpoint):
+    raw = _example_raw()
+    raw["providers"]["proxmox"]["endpoint"] = endpoint
+    return raw
+
+
+def test_setup_page_served(server):
+    status, headers, body = _get(server + "/setup")
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/html")
+    assert b"<title>olab setup</title>" in body
+
+
+def test_setup_page_lists_the_seven_steps(server):
+    _, _, body = _get(server + "/setup")
+    for label in ("Host", "API token", "SSH access", "Node", "Networks", "VM ids", "Save"):
+        assert label.encode() in body
+    assert b"http://" not in body and b"https://" not in body.replace(b"https://<", b"")
+
+
+def test_setup_state_has_no_token(setup_server):
+    state = json.loads(_get(setup_server.url + "/api/setup")[2])
+    assert state["path"] == str(setup_server.config)
+    assert state["exists"] is True
+    assert state["error"] is None
+    assert state["token_set"] is False
+    assert state["token_endpoint"] is None
+    assert state["steps"] == ["host", "token", "ssh", "node", "networks", "vm_ids", "save"]
+    assert state["raw"]["providers"]["proxmox"]["node"] == "pve"
+    assert _post(setup_server.url + "/api/setup/token", _token_body()) == (200, {"ok": True})
+    _, _, text = _get(setup_server.url + "/api/setup")
+    assert json.loads(text)["token_set"] is True
+    assert json.loads(text)["token_endpoint"] == ENDPOINT
+    assert TOKEN.encode() not in text
+
+
+def test_setup_post_requires_json_content_type(server):
+    status, body = _post(server + "/api/setup/check", b"step=host", ctype="text/plain")
+    assert status == 415
+    assert "error" in body
+
+
+def test_setup_post_rejects_large_body(server):
+    big = {"Content-Length": str(1024 * 1024 + 1)}
+    status, body = _post(server + "/api/setup/check", b"{}", headers=big)
+    assert status == 413
+    assert "error" in body
+
+
+@pytest.mark.parametrize("data", [b"[1, 2]", b"{not json", b""])
+def test_setup_post_rejects_a_body_that_is_not_an_object(server, data):
+    assert _post(server + "/api/setup/check", data)[0] == 400
+
+
+def test_setup_post_refuses_a_foreign_host_name(server):
+    port = server.rsplit(":", 1)[1]
+    status, _ = _post(
+        server + "/api/setup/token",
+        {"token": TOKEN, "api_token_env": "PROXMOX_VE_API_TOKEN"},
+        headers={"Host": f"attacker.example:{port}"},
+    )
+    assert status == 403
+
+
+def test_setup_token_then_check_uses_it(setup_server, fake_api):
+    url = setup_server.url + "/api/setup"
+    raw = _example_raw()
+    before = _post(url + "/check", {"step": "token", "raw": raw})[1]["results"]
+    assert before[0]["status"] == "fail"
+    assert "PROXMOX_VE_API_TOKEN" in before[0]["message"]
+    assert (
+        _post(url + "/token", {"token": "", "api_token_env": "X", "endpoint": ENDPOINT})[0] == 400
+    )
+    assert _post(url + "/token", {"token": TOKEN, "api_token_env": "X"})[0] == 400
+    assert _post(url + "/token", _token_body()) == (200, {"ok": True})
+    status, after = _post(url + "/check", {"step": "token", "raw": raw})
+    assert status == 200
+    assert {r["status"] for r in after["results"]} == {"pass"}
+    assert fake_api.calls[-1] == ("https://pve.example.net:8006/", TOKEN, False)
+    assert TOKEN not in json.dumps(after)
+
+
+def test_setup_check_returns_results(setup_server, fake_api):
+    url = setup_server.url + "/api/setup/check"
+    status, body = _post(url, {"step": "host", "raw": _example_raw()})
+    assert status == 200
+    endpoint = {"key": "providers.proxmox.endpoint", "status": "pass"}
+    assert body == {"results": [endpoint | {"message": "Proxmox API answers"}]}
+    assert _post(url, {"step": "nosuch", "raw": _example_raw()})[0] == 400
+
+
+def test_setup_choices_lists_nodes_and_storages(setup_server, fake_api):
+    _paste_token(setup_server.url)
+    status, body = _post(
+        setup_server.url + "/api/setup/choices", {"step": "node", "raw": _example_raw()}
+    )
+    assert status == 200
+    assert body["nodes"] == ["pve"]
+    assert [s["name"] for s in body["storages"]] == ["local-lvm", "local"]
+
+
+def _insecure(raw):
+    raw["providers"]["proxmox"]["insecure"] = True
+    return raw
+
+
+def test_setup_save_dry_run_returns_diff(setup_server):
+    before = setup_server.config.read_text()
+    status, body = _post(
+        setup_server.url + "/api/setup/save", {"raw": _insecure(_example_raw()), "dry_run": True}
+    )
+    assert status == 200
+    assert body["changed"] is True
+    assert body["error"] is None
+    assert "+    insecure: true" in body["diff"]
+    assert setup_server.config.read_text() == before
+
+
+def test_setup_save_writes_and_backs_up(setup_server):
+    before = setup_server.config.read_text()
+    status, body = _post(
+        setup_server.url + "/api/setup/save", {"raw": _insecure(_example_raw()), "dry_run": False}
+    )
+    assert status == 200
+    assert body["written"] is True
+    assert Path(body["backup"]).read_text() == before
+    saved = yaml.safe_load(setup_server.config.read_text())
+    assert saved["providers"]["proxmox"]["insecure"] is True
+
+
+def test_setup_save_invalid_is_422_with_path(setup_server):
+    before = setup_server.config.read_text()
+    raw = _example_raw()
+    raw["ssh_private_key"] = "/etc/olab/id_ed25519"
+    status, body = _post(setup_server.url + "/api/setup/save", {"raw": raw, "dry_run": False})
+    assert status == 422
+    assert body == {"error": {"path": "ssh_private_key", "message": SSH_DIR_MESSAGE}}
+    assert setup_server.config.read_text() == before
+
+
+def test_setup_template_fills_id(setup_server, fake_api):
+    _paste_token(setup_server.url)
+    url = setup_server.url + "/api/setup/template"
+    assert _post(url, {"raw": _example_raw()}) == (
+        200,
+        {"template_vm_id": 9100, "message": "template VM 9100"},
+    )
+
+
+@pytest.mark.parametrize(
+    "resources, message",
+    [
+        ([], "no template VM on pve, run olab prepare"),
+        (
+            [
+                {"type": "qemu", "vmid": 9100, "node": "pve", "template": 1},
+                {"type": "qemu", "vmid": 9101, "node": "pve", "template": 1},
+            ],
+            "several templates on pve: 9100, 9101, set template_vm_id by hand",
+        ),
+    ],
+)
+def test_setup_template_none_or_several(setup_server, fake_api, resources, message):
+    fake_api({**EXAMPLE_API, "cluster/resources": resources})
+    _paste_token(setup_server.url)
+    body = _post(setup_server.url + "/api/setup/template", {"raw": _example_raw()})[1]
+    assert body == {"template_vm_id": None, "message": message}
+
+
+def test_web_opens_setup_without_config(lab, capsys, monkeypatch):
+    lab["cfg_path"].unlink()
+    monkeypatch.setattr(WebServer, "serve_forever", lambda self: None)
+    monkeypatch.setattr("olab.cli.signal.signal", lambda *a: None)
+    assert cli.main(["web", "--port", "0"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert re.fullmatch(r"olab web: http://127\.0\.0\.1:\d+/setup", line), line
+
+
+def test_setup_check_host_without_endpoint_fails(setup_server):
+    raw = _example_raw()
+    del raw["providers"]["proxmox"]["endpoint"]
+    status, body = _post(setup_server.url + "/api/setup/check", {"step": "host", "raw": raw})
+    assert status == 200
+    assert body == {
+        "results": [{"key": "providers.proxmox.endpoint", "status": "fail", "message": "missing"}]
+    }
+
+
+def test_setup_template_without_endpoint(setup_server):
+    status, body = _post(setup_server.url + "/api/setup/template", {"raw": {}})
+    assert status == 200
+    assert body == {"template_vm_id": None, "message": "providers.proxmox.endpoint is missing"}
+
+
+def test_setup_post_unexpected_error_is_500(setup_server, monkeypatch, capsys):
+    def boom(raw, token):
+        raise RuntimeError(f"secret detail {TOKEN}")
+
+    monkeypatch.setattr("olab.web.find_template", boom)
+    status, body = _post(setup_server.url + "/api/setup/template", {"raw": _example_raw()})
+    assert status == 500
+    assert body == {"error": "internal error, see the olab web terminal"}
+    err = capsys.readouterr().err
+    assert "RuntimeError" in err
+    assert "/api/setup/template" in err
+    assert TOKEN not in err
+    assert "secret detail" not in err
+
+
+def test_setup_token_names_stay_out_of_ssh_env(state, tmp_path, monkeypatch, fake_api):
+    config = _setup_config(tmp_path, monkeypatch)
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    monkeypatch.setenv("OTHER_TOKEN", TOKEN)
+    runner = FakeRunner()
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/api/setup"
+    try:
+        body = {"token": TOKEN, "api_token_env": "OTHER_TOKEN", "endpoint": ENDPOINT}
+        assert _post(url + "/token", body) == (200, {"ok": True})
+        assert _post(url + "/check", {"step": "ssh", "raw": _example_raw()})[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    envs = [env for argv, env, _ in runner.calls if argv[0] == "ssh"]
+    assert envs
+    for env in envs:
+        assert "PROXMOX_VE_API_TOKEN" not in env
+        assert "OTHER_TOKEN" not in env
+
+
+def test_rehearse_endpoint_409_without_token(setup_server):
+    status, body = _post(setup_server.url + "/api/setup/rehearse", {})
+    assert (status, body) == (409, {"error": "paste the token first"})
+
+
+def test_rehearse_endpoint_runs_plan(setup_server, monkeypatch):
+    monkeypatch.setenv("OLAB_HOME", str(ROOT))
+    _paste_token(setup_server.url)
+    status, result = _post(setup_server.url + "/api/setup/rehearse", {})
+    assert status == 200
+    assert result["status"] == "pass"
+    assert TOKEN not in json.dumps(result)
+    assert "plan" in [c[0][2] for c in setup_server.runner.non_ssh()]
+
+
+def test_rehearse_endpoint_returns_allocation_failure(setup_server, monkeypatch):
+    def no_fit(spec, pcfg, state_root):
+        raise AllocationError("no numa node fits probe")
+
+    monkeypatch.setattr(setup, "allocate", no_fit)
+    _paste_token(setup_server.url)
+    status, result = _post(setup_server.url + "/api/setup/rehearse", {})
+    assert (status, result) == (
+        200,
+        {"key": "providers.proxmox", "status": "fail", "message": "no numa node fits probe"},
+    )
+
+
+def _token_for(url, fake_api, endpoint):
+    """The token the API client got for a node check posted with `endpoint`."""
+    _post(url + "/api/setup/check", {"step": "node", "raw": _raw_for(endpoint)})
+    [token] = {t for e, t, _ in fake_api.calls if e == endpoint}
+    fake_api.calls.clear()
+    return token
+
+
+def test_token_is_used_only_for_the_endpoint_it_was_pasted_for(setup_server, fake_api):
+    url = setup_server.url + "/api/setup"
+    _paste_token(setup_server.url)
+    other = _post(url + "/check", {"step": "token", "raw": _raw_for(OTHER_ENDPOINT)})[1]
+    [r] = other["results"]
+    assert (r["status"], r["key"]) == ("fail", "providers.proxmox.api_token_env")
+    assert r["message"].startswith("paste the token")
+    assert _token_for(setup_server.url, fake_api, OTHER_ENDPOINT) is None
+    for what in ("choices", "template"):
+        _post(f"{url}/{what}", {"step": "node", "raw": _raw_for(OTHER_ENDPOINT)})
+        assert {t for _, t, _ in fake_api.calls} == {None}
+        fake_api.calls.clear()
+    # The same endpoint, with or without the trailing slash, gets the token.
+    assert _token_for(setup_server.url, fake_api, ENDPOINT) == TOKEN
+    assert _token_for(setup_server.url, fake_api, ENDPOINT.rstrip("/")) == TOKEN
+
+
+def test_token_from_the_environment_is_bound_to_the_config_endpoint(
+    state, tmp_path, monkeypatch, fake_api
+):
+    config = _setup_config(tmp_path, monkeypatch)
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    srv = _serve(state, config, FakeRunner())
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert srv.token_endpoint == ENDPOINT
+        assert _token_for(url, fake_api, ENDPOINT) == TOKEN
+        assert _token_for(url, fake_api, OTHER_ENDPOINT) is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_rehearse_refuses_a_token_pasted_for_another_endpoint(setup_server):
+    _paste_token(setup_server.url, OTHER_ENDPOINT)
+    status, body = _post(setup_server.url + "/api/setup/rehearse", {})
+    assert (status, body) == (409, {"error": "paste the token first"})
+    assert setup_server.runner.non_ssh() == []
+
+
+def test_token_is_written_to_no_file(setup_server, state, monkeypatch):
+    monkeypatch.setenv("OLAB_HOME", str(ROOT))
+    url = setup_server.url + "/api/setup"
+    _paste_token(setup_server.url)
+    raw = _insecure(_example_raw())
+    for step in ("host", "token", "ssh", "node", "networks", "vm_ids"):
+        assert _post(url + "/check", {"step": step, "raw": raw})[0] == 200
+    status, saved = _post(url + "/save", {"raw": raw, "dry_run": False})
+    assert (status, saved["written"]) == (200, True)
+    assert _post(url + "/rehearse", {})[1]["status"] == "pass"
+    # The config dir holds the config, its backup, the keys and the state root.
+    roots = {setup_server.config.parent, state, state_root()}
+    files = [f for root in roots if root.is_dir() for f in root.rglob("*") if f.is_file()]
+    assert Path(saved["backup"]) in files
+    assert [f for f in files if TOKEN.encode() in f.read_bytes()] == []

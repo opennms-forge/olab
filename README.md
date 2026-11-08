@@ -53,9 +53,45 @@ sudo chown -R "$(id -u):$(id -g)" ~/.local/share/olab
 ```
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
 
+## First host
+
+On a new Proxmox host, let `olab web` write the config.
+Run it with no config:
+
+```sh
+olab web
+```
+
+It prints a `/setup` URL, by default `http://127.0.0.1:8480/setup`.
+Open it in a browser.
+The page walks through seven steps: Host, API token, SSH access, Node and storage, Networks, VM ids, and Save.
+Each step checks its values against the host and says what to fix when a check fails.
+Next stays disabled until the step's check passes.
+A warning does not block it.
+Save writes `~/.config/olab/config.yml`.
+When the file exists, Save shows the diff first and keeps the old file next to it as `config.yml.<timestamp>`.
+
+The page needs the API token once.
+Paste it in the API token step, or export `PROXMOX_VE_API_TOKEN` before `olab web` and the step skips the paste.
+`olab web` keeps the token in memory for the session and never writes it to a file.
+The config stores only the name of the variable that holds it.
+
+After Save, the page prints the `export` line for the token, `olab prepare` and a first `olab up`.
+Run them in the shell you run olab from.
+Check template finds the template VM that `olab prepare` built and saves its id in the config.
+Rehearse runs `tofu plan` for one VM against the host.
+It creates nothing and takes tens of seconds.
+
+For `web` only, the wrapper mounts `~/.config/olab` writable and `~/.ssh` read-only.
+The page needs them to write the config and to run its SSH checks with your key.
+Every other command gets the config read-only.
+
+The wizard supports Proxmox only in this version.
+For KVM and vSphere, write the config by hand as described below.
+
 ## Configure olab
 
-Write `~/.config/olab/config.yml`.
+Write `~/.config/olab/config.yml`, or let `olab web` write it for Proxmox as described in [First host](#first-host).
 Start from [docs/config.example.yml](docs/config.example.yml) and keep only the provider you use.
 The config names your SSH keys, the hypervisor, its storage, the management network and an address range olab may hand out.
 It never holds the Proxmox token itself.
@@ -64,6 +100,43 @@ It never holds the Proxmox token itself.
 ```sh
 export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 ```
+
+The token needs these privileges on path `/`:
+
+- `VM.Allocate`
+- `VM.Clone`
+- `VM.Config.CDROM`
+- `VM.Config.CPU`
+- `VM.Config.Cloudinit`
+- `VM.Config.Disk`
+- `VM.Config.HWType`
+- `VM.Config.Memory`
+- `VM.Config.Network`
+- `VM.Config.Options`
+- `VM.Audit`
+- `VM.GuestAgent.Audit`
+- `VM.PowerMgmt`
+- `Datastore.Allocate`
+- `Datastore.AllocateSpace`
+- `Datastore.AllocateTemplate`
+- `Datastore.Audit`
+- `SDN.Use`
+- `Sys.Audit`
+
+Proxmox VE 9 removed `VM.Monitor`.
+`VM.GuestAgent.Audit` replaces it for the guest-agent reads that tell the provider each VM's addresses.
+On Proxmox VE 8, grant `VM.Monitor` instead of `VM.GuestAgent.Audit`.
+Create the token in the Proxmox web interface:
+
+1. **Datacenter → Permissions → Users → Add**: user name `olab`, realm `pve`.
+   This creates `olab@pve`.
+2. **Datacenter → Permissions → Roles → Create**: a role named `olab` with the privileges above.
+3. **Datacenter → Permissions → Add → User Permission**: path `/`, user `olab@pve`, role `olab`.
+4. **Datacenter → Permissions → API Tokens → Add**: user `olab@pve`, token ID `olab`, **Privilege Separation** off.
+   Proxmox shows the secret once.
+   The token is `olab@pve!olab=` followed by that secret.
+
+With privilege separation off, the token has the privileges of its user.
 
 Internal lab networks get their addresses from `internal.cidr`, which defaults to `198.18.0.0/16`.
 Each lab network takes the next `/24` of that block, so the first one is `198.18.0.0/24`.
@@ -136,6 +209,20 @@ The image carries the same file as `/opt/olab/catalog/core-single.yml`, so `olab
 `olab up` prints a summary when it is done.
 Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
 Changing the components, their `count` or their networks needs `olab down` first.
+
+To check the config against the host without bringing anything up, run:
+
+```sh
+olab check
+```
+
+It prints one line per check: `ok`, `warn` or `FAIL`, then the config key and a message.
+It exits 1 when a check fails.
+A warning, such as an address in the mgmt range that answers ping, does not fail it.
+`olab up` runs the same deterministic checks every time before it creates anything.
+It leaves out the ping sweep and the VM id listing, which only warn.
+On a failure it stops with an error that names the config key to fix, for example `olab: error: providers.proxmox.node: check failed: node pve not found, the host has pve1`.
+For KVM and vSphere, `olab check` says it has no checks yet, and `olab up` runs none.
 
 `catalog/core-minion-kafka.yml` adds Kafka and a Minion: Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
 It comes up connected but empty; create a requisition in the `minion` location to start polling.
@@ -299,6 +386,9 @@ A dashed box labelled External Access frames the outside bar, and one labelled I
 Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.
+The Host config link in the header opens the config wizard at `/setup` in edit mode, prefilled from the config, on the first step whose check fails.
+When there is no usable config or no deployment yet, `olab web` prints the `/setup` URL instead, `http://127.0.0.1:8480/setup` by default.
+See [First host](#first-host).
 
 Below the diagram, an Applications table lists the lab's web apps with their URL and login.
 The rows follow the URLs in the endpoints file, through the gateway or the monitoring VM.
@@ -413,6 +503,10 @@ echo 0.1.0 > .olab-version
 - `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
 - A VM larger than one NUMA node cannot be pinned.
   olab refuses it instead of splitting it.
+- The config wizard, `olab check` and the checks in `olab up` cover Proxmox only.
+  KVM and vSphere get no checks yet.
+- A config saved by the wizard loses its comments, because the wizard rewrites the file.
+  The diff before Save shows it, and the backup keeps the old text.
 
 ## Development
 

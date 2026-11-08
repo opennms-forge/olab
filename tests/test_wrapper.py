@@ -17,12 +17,14 @@ def test_wrapper_default_matches_package_version():
     assert m.group(1) == olab.__version__
 
 
-def _run_wrapper(tmp_path, *args, docker_info="", fake_uid=None):
+def _run_wrapper(tmp_path, *args, docker_info="", fake_uid=None, ssh_dir=True):
     """Run bin/olab with a fake docker that prints its run arguments, one per line."""
     home = tmp_path / "home"
     (home / ".config" / "olab").mkdir(parents=True, exist_ok=True)
     (home / ".config" / "olab" / "config.yml").write_text("ssh_private_key: ~/.ssh/k\n")
     (home / ".local" / "share" / "olab").mkdir(parents=True, exist_ok=True)
+    if ssh_dir:
+        (home / ".ssh").mkdir(exist_ok=True)
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
     docker = (
@@ -95,3 +97,26 @@ def test_other_commands_publish_no_port(tmp_path):
     _, out = _run_wrapper(tmp_path, "show")
     assert _publish(out) == []
     assert "OLAB_WEB_BIND=0.0.0.0" not in out.stdout.splitlines()
+
+
+def test_web_mounts_config_writable_and_ssh_dir(tmp_path):
+    home, out = _run_wrapper(tmp_path, "web")
+    lines = out.stdout.splitlines()
+    assert f"{home}/.config/olab:{home}/.config/olab" in lines
+    assert f"{home}/.config/olab:{home}/.config/olab:ro" not in lines
+    assert f"{home}/.ssh:{home}/.ssh:ro" in lines
+    assert "PROXMOX_VE_API_TOKEN" in lines
+
+
+def test_web_without_ssh_dir_still_starts(tmp_path):
+    _, out = _run_wrapper(tmp_path, "web", ssh_dir=False)
+    assert out.returncode == 0
+    assert not [x for x in out.stdout.splitlines() if x.endswith("/.ssh:ro")]
+
+
+def test_other_commands_keep_readonly_config(tmp_path):
+    home, out = _run_wrapper(tmp_path, "show")
+    lines = out.stdout.splitlines()
+    assert f"{home}/.config/olab:{home}/.config/olab:ro" in lines
+    assert f"{home}/.ssh:{home}/.ssh:ro" not in lines
+    assert "PROXMOX_VE_API_TOKEN" not in lines

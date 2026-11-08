@@ -1,0 +1,1012 @@
+<!doctype html>
+<!-- Copyright 2026 Ronny Trommer <ronny@no42.org> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>olab setup</title>
+<style>
+:root {
+  --ground: #f6f8f9;
+  --surface: #ffffff;
+  --ink: #1e2a36;
+  --muted: #5b6875;
+  --line: #9aa5b1;
+  --focus: #0072b2;
+  --notice: #fff4d6;
+  --notice-ink: #6b4a00;
+  /* Okabe-Ito, like the deployment page. */
+  --pass: #009e73;
+  --warn: #e69f00;
+  --fail: #d55e00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141b22;
+    --surface: #1d2731;
+    --ink: #e4eaf0;
+    --muted: #9aa7b4;
+    --line: #5e6b78;
+    --focus: #56b4e9;
+    --notice: #3a2f12;
+    --notice-ink: #f3d68a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  padding: 24px clamp(16px, 4vw, 40px);
+  background: var(--ground);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 24px;
+  margin-bottom: 20px;
+}
+h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.meta { color: var(--muted); overflow-wrap: anywhere; }
+.meta b { color: var(--ink); font-weight: 600; }
+a.open {
+  margin-left: auto;
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.open:hover { border-color: var(--focus); }
+.notice {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--notice);
+  color: var(--notice-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notice:empty { display: none; }
+main {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 680px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #rail ol { display: flex; flex-wrap: wrap; gap: 6px; }
+  #rail li { margin: 0; }
+  #rail button { width: auto; padding: 4px 8px; }
+}
+
+/* Rail */
+#rail ol { list-style: none; margin: 0; padding: 0; }
+#rail li { margin-bottom: 4px; }
+#rail button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+}
+#rail button:disabled { cursor: default; color: var(--muted); }
+#rail button.current { border-color: var(--line); background: var(--surface); font-weight: 600; }
+.mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#rail .pass .mark { background: var(--pass); border-color: var(--pass); color: #fff; }
+#rail .warn .mark { background: var(--warn); border-color: var(--warn); color: #1e2a36; }
+#rail .fail .mark { background: var(--fail); border-color: var(--fail); color: #fff; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Pane */
+#pane {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+#pane h2 { margin: 0 0 6px; font-size: 20px; }
+#pane h2:focus { outline: none; }
+#pane p { max-width: 70ch; margin: 0 0 12px; }
+.where {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--focus);
+  border-radius: 6px;
+  background: var(--ground);
+  max-width: 76ch;
+}
+.where h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.where ol, .where ul { margin: 0; padding-left: 20px; }
+.where li { margin-bottom: 4px; }
+.where p:last-child { margin-bottom: 0; }
+code { font-size: 12px; overflow-wrap: anywhere; }
+pre {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 12px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.where pre { background: var(--surface); }
+.field { display: grid; gap: 4px; margin: 0 0 12px; max-width: 40ch; }
+.field > span { font-weight: 600; }
+.field small, .hint { color: var(--muted); font-size: 12px; }
+.check-field { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; max-width: 70ch; }
+.check-field input { margin-top: 3px; }
+fieldset {
+  margin: 0 0 12px;
+  padding: 10px 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+legend { padding: 0 4px; font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 0 16px; }
+input[type=text], input[type=password], select {
+  width: 100%;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+button {
+  font: inherit;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+button:disabled { cursor: not-allowed; opacity: 0.55; }
+button.primary { border-color: var(--focus); }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.results { list-style: none; margin: 12px 0 0; padding: 0; max-width: 76ch; }
+.results li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+.results li:first-child { border-top: 0; }
+.results .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.results .key { grid-column: 2; color: var(--muted); font-size: 12px; }
+.results .plain { display: block; color: var(--muted); }
+.badge {
+  align-self: start;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+}
+.badge.pass { background: var(--pass); color: #fff; }
+.badge.warn { background: var(--warn); color: #1e2a36; }
+.badge.fail { background: var(--fail); color: #fff; }
+.actions { margin-top: 16px; }
+.nav { display: flex; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+.nav #next { margin-left: auto; }
+.after { margin-top: 20px; }
+.after h3 { margin: 0 0 6px; font-size: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>olab setup</h1>
+  <span class="meta" id="meta"></span>
+  <a class="open" href="/">Deployments</a>
+</header>
+<p class="notice" id="notice" role="alert"></p>
+<main>
+  <nav id="rail" aria-label="Setup steps">
+    <ol>
+      <li><button type="button"><span class="mark">1</span><span>Host</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">2</span><span>API token</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">3</span><span>SSH access</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">4</span><span>Node and storage</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">5</span><span>Networks</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">6</span><span>VM ids</span><span class="sr"></span></button></li>
+      <li><button type="button"><span class="mark">7</span><span>Save</span><span class="sr"></span></button></li>
+    </ol>
+  </nav>
+
+  <div id="pane">
+    <p id="progress" hidden></p>
+    <p class="notice" id="step-notice"></p>
+
+    <section data-step="host" hidden>
+      <h2 tabindex="-1">Host</h2>
+      <p>The machine olab creates the lab VMs on. olab talks to its API on port 8006 over HTTPS.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>The address you open the Proxmox web interface with, without the port, for example <code>pve.example.net</code>. A full API address that contains <code>://</code> is used as it is.</p>
+        <p>Tick <b>insecure</b> only when the host still uses the self-signed certificate Proxmox installs. olab then skips the certificate check for the API, so anyone between you and the host could read the token.</p>
+      </div>
+      <label class="field"><span>Address</span>
+        <input type="text" id="address" autocomplete="off" spellcheck="false" placeholder="pve.example.net">
+      </label>
+      <label class="field"><span>Hypervisor</span>
+        <select id="hypervisor">
+          <option value="proxmox" selected>Proxmox VE</option>
+          <option disabled>KVM, not in this version</option>
+          <option disabled>vSphere, not in this version</option>
+        </select>
+      </label>
+      <label class="check-field">
+        <input type="checkbox" data-key="providers.proxmox.insecure" data-type="bool">
+        <span><b>insecure</b>: accept the host's self-signed certificate</span>
+      </label>
+    </section>
+
+    <section data-step="token" hidden>
+      <h2 tabindex="-1">API token</h2>
+      <p>olab manages VMs through a Proxmox API token. Paste it once. olab web keeps it in memory for this session and never writes it to the config.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <ol>
+          <li><b>Datacenter → Permissions → Users → Add</b>: user name <code>olab</code>, realm <code>pve</code>. This creates <code>olab@pve</code>.</li>
+          <li><b>Datacenter → Permissions → API Tokens → Add</b>: user <code>olab@pve</code>, token ID <code>olab</code>, <b>Privilege Separation</b> off. Proxmox shows the secret once. Copy it.</li>
+          <li><b>Datacenter → Permissions → Add → User Permission</b>: path <code>/</code>, user <code>olab@pve</code>, and a role that carries the privileges the check names. When one is missing, the check lists it.</li>
+        </ol>
+        <p>Paste the token as <code>olab@pve!olab=</code> followed by the secret.</p>
+      </div>
+      <p id="token-set" hidden></p>
+      <label class="field" id="token-field"><span>Token</span>
+        <input type="password" id="token" autocomplete="new-password" spellcheck="false" placeholder="olab@pve!olab=…">
+      </label>
+      <label class="field"><span>Variable name</span>
+        <input type="text" data-key="providers.proxmox.api_token_env" autocomplete="off" spellcheck="false" placeholder="PROXMOX_VE_API_TOKEN">
+        <small>The config stores this name, never the token. Export the token under it before <code>olab up</code>.</small>
+      </label>
+    </section>
+
+    <section data-step="ssh" hidden>
+      <h2 tabindex="-1">SSH access</h2>
+      <p>olab uploads cloud-init snippets to the node and reaches the lab VMs through a jump host. Both need SSH as root with one key.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>Run these on this machine. Skip the first line when the key exists.</p>
+        <pre id="ssh-cmds"></pre>
+        <p>Keep the key under <code>~/.ssh</code> so the olab container can reach it.</p>
+      </div>
+      <label class="field"><span>Private key</span>
+        <input type="text" data-key="ssh_private_key" autocomplete="off" spellcheck="false" placeholder="~/.ssh/olab_ed25519">
+        <small>Public key: <code id="pub"></code></small>
+      </label>
+      <label class="field"><span>Jump host</span>
+        <input type="text" data-key="providers.proxmox.jump_host" autocomplete="off" spellcheck="false" placeholder="root@pve.example.net">
+        <small>user@host, the Proxmox host itself by default.</small>
+      </label>
+    </section>
+
+    <section data-step="node" hidden>
+      <h2 tabindex="-1">Node and storage</h2>
+      <p>Where on the host the VMs live: the node, the storage for their disks, and the datastore for their cloud-init snippets.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>olab lists the nodes and storages the token can see. The disk storage needs <b>Disk image</b> content. The snippets datastore needs <b>Snippets</b> content: <b>Datacenter → Storage → <i>name</i> → Content</b>.</p>
+      </div>
+      <p class="hint" id="choices-node"></p>
+      <label class="field"><span>Node</span>
+        <select id="node" data-key="providers.proxmox.node"></select>
+      </label>
+      <label class="field"><span>Disk storage</span>
+        <select id="storage" data-key="providers.proxmox.storage"></select>
+      </label>
+      <label class="field"><span>Snippets datastore</span>
+        <select id="snippets" data-key="providers.proxmox.snippets_datastore"></select>
+      </label>
+    </section>
+
+    <section data-step="networks" hidden>
+      <h2 tabindex="-1">Networks</h2>
+      <p>Every VM gets an address on the mgmt network. The lab's own networks run as VLANs on the internal bridge.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>The bridges come from the node. The mgmt cidr, gateway and DNS are prefilled from the node's own management interface. Pick a range of addresses in that network that nothing else uses.</p>
+        <p>The internal bridge must be VLAN aware: <b>System → Network → <i>bridge</i> → VLAN aware</b>. The outside bridge is optional. A gateway VM uses it to reach the outside.</p>
+      </div>
+      <p class="hint" id="choices-networks"></p>
+      <fieldset>
+        <legend>mgmt</legend>
+        <div class="grid">
+          <label class="field"><span>Bridge</span><select id="mgmt-bridge" data-key="providers.proxmox.mgmt.bridge"></select></label>
+          <label class="field"><span>VLAN</span><input type="text" inputmode="numeric" data-key="providers.proxmox.mgmt.vlan" data-type="int" placeholder="none"></label>
+          <label class="field"><span>cidr</span><input type="text" data-key="providers.proxmox.mgmt.cidr" spellcheck="false" placeholder="192.0.2.0/24"></label>
+          <label class="field"><span>Gateway</span><input type="text" data-key="providers.proxmox.mgmt.gateway" spellcheck="false" placeholder="192.0.2.1"></label>
+          <label class="field"><span>DNS</span><input type="text" data-key="providers.proxmox.mgmt.dns" data-type="list" spellcheck="false" placeholder="192.0.2.1"><small>Comma separated.</small></label>
+          <label class="field"><span>Range</span><input type="text" data-key="providers.proxmox.mgmt.range" spellcheck="false" placeholder="192.0.2.100-192.0.2.199"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>internal</legend>
+        <div class="grid">
+          <label class="field"><span>Bridge</span><select id="internal-bridge" data-key="providers.proxmox.internal.bridge"></select></label>
+          <label class="field"><span>VLAN range</span><input type="text" data-key="providers.proxmox.internal.vlan_range" spellcheck="false" placeholder="3000-3099"></label>
+          <label class="field"><span>cidr</span><input type="text" data-key="providers.proxmox.internal.cidr" spellcheck="false" placeholder="198.18.0.0/16"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>outside (optional)</legend>
+        <label class="field"><span>Bridge</span><select id="outside-bridge"></select></label>
+      </fieldset>
+    </section>
+
+    <section data-step="vm_ids" hidden>
+      <h2 tabindex="-1">VM ids</h2>
+      <p>olab numbers its VMs from this range. Pick one that no other VM on the host uses.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>Your choice. The check lists the VMs that already have an id inside the range.</p>
+      </div>
+      <label class="field"><span>Range</span>
+        <input type="text" data-key="providers.proxmox.vm_id_range" spellcheck="false" placeholder="7000-7999">
+      </label>
+    </section>
+
+    <section data-step="save" hidden>
+      <h2 tabindex="-1">Save and next steps</h2>
+      <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost; the diff shows it.</p>
+      <pre id="diff"></pre>
+      <div class="row">
+        <button type="button" class="primary" id="save">Save</button>
+      </div>
+      <ul class="results" id="save-result"></ul>
+      <div class="after" id="after" hidden>
+        <h3>Next</h3>
+        <p>Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
+        <pre id="cmds"></pre>
+        <div class="row">
+          <button type="button" id="template">Check template</button>
+          <span class="hint">after <code>olab prepare</code>: finds the template VM and saves its id</span>
+        </div>
+        <ul class="results" id="template-result"></ul>
+        <div class="row">
+          <button type="button" id="rehearse">Rehearse</button>
+          <span class="hint">runs <code>tofu plan</code> for one VM, creates nothing, takes tens of seconds</span>
+        </div>
+        <ul class="results" id="rehearse-result"></ul>
+      </div>
+    </section>
+
+    <div class="actions" id="actions" hidden>
+      <button type="button" class="primary" id="check">Check</button>
+      <ul class="results" id="results" aria-live="polite"></ul>
+    </div>
+    <div class="nav" id="nav" hidden>
+      <button type="button" id="back">Back</button>
+      <button type="button" id="next">Next</button>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STEPS = ["host", "token", "ssh", "node", "networks", "vm_ids", "save"];
+const PVE = "providers.proxmox";
+const ENDPOINT = `${PVE}.endpoint`;
+const TOKEN_ENV = `${PVE}.api_token_env`;
+const JUMP_HOST = `${PVE}.jump_host`;
+const NODE = `${PVE}.node`;
+const TEMPLATE = `${PVE}.template_vm_id`;
+const DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN";
+const DEFAULT_KEY = "~/.ssh/olab_ed25519";
+// Split so the page carries no full URL; the endpoint is built from what the person types.
+const SCHEME = "https:" + "//";
+const MARKS = { pass: "✓", warn: "!", fail: "✕" };
+
+const state = {
+  raw: {},
+  tokenSet: false,
+  tokenPasted: false,
+  tokenEndpoint: null,  // the endpoint olab web uses the held token for
+  current: 0,
+  busy: false,
+  status: {},   // step -> "todo" | "pass" | "warn" | "fail"
+  checked: {},  // step -> checked since its last change
+  version: {},  // step -> bumped on every change, so a late answer cannot mark a newer value checked
+  results: {},  // step -> the last check's results
+  notes: {},    // step -> a message shown above the step
+};
+
+// ---- the raw mapping ----
+
+function getPath(obj, key) {
+  return key.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), obj);
+}
+
+// Set, or delete when `value` is undefined, creating the mappings on the way.
+function setPath(obj, key, value) {
+  const parts = key.split(".");
+  let o = obj;
+  for (const k of parts.slice(0, -1)) {
+    if (!o[k] || typeof o[k] !== "object" || Array.isArray(o[k])) {
+      if (value === undefined) return;
+      o[k] = {};
+    }
+    o = o[k];
+  }
+  if (value === undefined) delete o[parts.at(-1)];
+  else o[parts.at(-1)] = value;
+}
+
+function endpointFor(address) {
+  if (address.includes("://")) return address;
+  // Keep a port the person typed; add the API port otherwise.
+  const port = /^(\[[^\]]+\]|[^:]+):\d+$/.test(address) ? "" : ":8006";
+  return `${SCHEME}${address}${port}/`;
+}
+
+function sameEndpoint(a, b) {
+  return Boolean(a) && Boolean(b) && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+}
+
+// Whether olab web holds a token it uses for the endpoint step 1 names.
+function tokenHeld() {
+  return state.tokenSet && sameEndpoint(state.tokenEndpoint, getPath(state.raw, ENDPOINT));
+}
+
+function addressFor(endpoint) {
+  const m = /^https:\/\/(.+):8006\/?$/.exec(endpoint || "");
+  return m ? m[1] : endpoint || "";
+}
+
+function hostOf(endpoint) {
+  try {
+    return endpoint ? new URL(endpoint).hostname : "";
+  } catch {
+    return "";
+  }
+}
+
+function readInput(el) {
+  const type = el.dataset.type || "str";
+  if (type === "bool") return el.checked;
+  const v = el.value.trim();
+  if (v === "") return undefined;
+  if (type === "int") return /^\d+$/.test(v) ? Number(v) : v;
+  if (type === "list") return v.split(",").map(s => s.trim()).filter(Boolean);
+  return v;
+}
+
+function ensureOption(select, value) {
+  if (value === undefined || value === null || value === "") return;
+  if (![...select.options].some(o => o.value === String(value))) {
+    const o = new Option(String(value), String(value));
+    select.append(o);
+  }
+}
+
+function writeInput(el, value) {
+  if (el.dataset.type === "bool") {
+    el.checked = Boolean(value);
+  } else if (el.tagName === "SELECT") {
+    ensureOption(el, value);
+    el.value = value === undefined || value === null ? "" : String(value);
+  } else {
+    el.value = value === undefined || value === null ? "" : Array.isArray(value) ? value.join(", ") : String(value);
+  }
+}
+
+// Put every value from state.raw into its input.
+function fill() {
+  for (const el of document.querySelectorAll("[data-key]")) writeInput(el, getPath(state.raw, el.dataset.key));
+  $("address").value = addressFor(getPath(state.raw, ENDPOINT));
+  writeInput($("outside-bridge"), getPath(state.raw, `${PVE}.outside.bridge`));
+  updateSshHelp();
+}
+
+// Values a step starts from when the config has none.
+const DEFAULTS = {
+  host: () => [[`${PVE}.insecure`, false]],
+  token: () => [[TOKEN_ENV, DEFAULT_TOKEN_ENV]],
+  ssh: () => {
+    const host = hostOf(getPath(state.raw, ENDPOINT));
+    return [
+      ["ssh_private_key", DEFAULT_KEY],
+      ["ssh_public_key", `${getPath(state.raw, "ssh_private_key") || DEFAULT_KEY}.pub`],
+      [JUMP_HOST, host ? `root@${host}` : undefined],
+    ];
+  },
+  networks: () => [
+    [`${PVE}.internal.vlan_range`, "3000-3099"],
+    [`${PVE}.internal.cidr`, "198.18.0.0/16"],
+  ],
+  vm_ids: () => [[`${PVE}.vm_id_range`, "7000-7999"]],
+};
+
+function applyDefaults(step) {
+  for (const [key, value] of (DEFAULTS[step] || (() => []))()) {
+    const now = getPath(state.raw, key);
+    if ((now === undefined || now === null || now === "") && value !== undefined) setPath(state.raw, key, value);
+  }
+}
+
+// ---- talking to olab web ----
+
+function notice(text) {
+  $("notice").textContent = text || "";
+}
+
+// POST a JSON body and return the answer, or null after showing why there is none.
+async function post(path, body) {
+  notice("");
+  let res;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    notice(`Cannot reach olab web: ${err.message}`);
+    return null;
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const e = data && data.error;
+    if (e && typeof e === "object") notice(`${e.path ? e.path + ": " : ""}${e.message}`);
+    else notice(typeof e === "string" ? e : `olab web answered ${res.status}`);
+    return null;
+  }
+  return data;
+}
+
+// ---- rendering ----
+
+function badge(status) {
+  const b = document.createElement("span");
+  b.className = `badge ${status}`;
+  b.textContent = status;
+  return b;
+}
+
+function resultItem(r) {
+  const li = document.createElement("li");
+  const msg = document.createElement("span");
+  msg.className = "msg";
+  msg.textContent = r.message;
+  li.append(badge(r.status), msg);
+  if (r.key) {
+    const key = document.createElement("code");
+    key.className = "key";
+    key.textContent = r.key;
+    li.append(key);
+  }
+  return li;
+}
+
+function plainItem(text) {
+  const li = document.createElement("li");
+  const span = document.createElement("span");
+  span.className = "plain";
+  span.textContent = text;
+  li.append(span);
+  return li;
+}
+
+function renderResults(step) {
+  const ul = $("results");
+  const rs = state.results[step];
+  if (!rs) return ul.replaceChildren();
+  ul.replaceChildren(...(rs.length ? rs.map(resultItem) : [plainItem("Nothing to check.")]));
+}
+
+// A step may be left forward when its last check, run after its last change, has no fail.
+function canLeave(i) {
+  const s = STEPS[i];
+  return Boolean(state.checked[s]) && state.status[s] !== "fail";
+}
+
+function reachable(i) {
+  for (let j = 0; j < i; j++) if (!canLeave(j)) return false;
+  return true;
+}
+
+function renderRail() {
+  document.querySelectorAll("#rail button").forEach((b, i) => {
+    const st = state.status[STEPS[i]] || "todo";
+    const current = i === state.current;
+    b.className = st + (current ? " current" : "");
+    b.disabled = state.busy || !(i <= state.current || reachable(i));
+    if (current) b.setAttribute("aria-current", "step");
+    else b.removeAttribute("aria-current");
+    b.querySelector(".mark").textContent = MARKS[st] || String(i + 1);
+    b.querySelector(".sr").textContent = st === "todo" ? "" : `, ${st}`;
+  });
+}
+
+function updateNav() {
+  const i = state.current;
+  $("back").disabled = state.busy || i === 0;
+  $("next").disabled = state.busy || !canLeave(i);
+  $("check").disabled = state.busy;
+}
+
+function updateSshHelp() {
+  const key = getPath(state.raw, "ssh_private_key") || DEFAULT_KEY;
+  const jump = getPath(state.raw, JUMP_HOST) || "root@<address>";
+  $("ssh-cmds").textContent = `ssh-keygen -t ed25519 -f ${key}\nssh-copy-id -i ${key}.pub ${jump}`;
+  $("pub").textContent = getPath(state.raw, "ssh_public_key") || `${key}.pub`;
+}
+
+function renderToken() {
+  const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
+  const p = $("token-set");
+  const held = tokenHeld();
+  p.hidden = !held;
+  // A pasted token may be the wrong one, so the field stays to paste another.
+  $("token-field").hidden = held && !state.tokenPasted;
+  p.textContent = state.tokenPasted
+    ? "olab web holds the pasted token in memory for this session. Paste again to replace it."
+    : `The token is already in the environment olab web started with (${env}).`;
+}
+
+function show(i) {
+  state.current = i;
+  const step = STEPS[i];
+  applyDefaults(step);
+  fill();
+  renderToken();
+  $("progress").hidden = true;
+  for (const s of document.querySelectorAll("#pane section")) s.hidden = s.dataset.step !== step;
+  $("step-notice").textContent = state.notes[step] || "";
+  $("actions").hidden = step === "save";
+  $("nav").hidden = false;
+  $("next").hidden = step === "save";
+  renderResults(step);
+  renderRail();
+  updateNav();
+  document.querySelector(`#pane section[data-step="${step}"] h2`).focus();
+  if (step === "node" || step === "networks") loadChoices(step);
+  if (step === "save") planSave();
+}
+
+// The person changed a value of `step`: its last check, and those of the steps
+// after it, no longer count, so the rail cannot jump past them.
+function touched(step) {
+  state.version[step] = (state.version[step] || 0) + 1;
+  for (const s of STEPS.slice(STEPS.indexOf(step))) {
+    state.checked[s] = false;
+    state.status[s] = "todo";
+  }
+  delete state.results[step];
+  // An earlier save no longer holds this value.
+  $("after").hidden = true;
+  $("save-result").replaceChildren();
+  if (step === STEPS[state.current]) renderResults(step);
+  renderRail();
+  updateNav();
+}
+
+// ---- dropdowns from the host ----
+
+function fillSelect(select, options, key, empty) {
+  const current = key ? getPath(state.raw, key) : undefined;
+  select.replaceChildren();
+  if (empty) select.append(new Option(empty, ""));
+  for (const o of options) select.append(new Option(o.label, o.value));
+  ensureOption(select, current);
+  if (current !== undefined && current !== null && current !== "") {
+    select.value = String(current);
+  } else if (!empty && options.length && key) {
+    // Nothing chosen yet: take the first, as the select shows it.
+    select.value = options[0].value;
+    setPath(state.raw, key, options[0].value);
+    touched(select.closest("[data-step]").dataset.step);
+  }
+}
+
+async function loadChoices(step) {
+  const note = $(`choices-${step}`);
+  note.textContent = step === "node" ? "Reading the nodes and storages…" : "Reading the bridges…";
+  const d = await post("/api/setup/choices", { step, raw: state.raw });
+  if (d === null) {
+    note.textContent = "";
+    return;
+  }
+  if (d.error) note.textContent = `olab could not list them: ${d.error}`;
+  else if (!Object.keys(d).length) {
+    note.textContent = step === "node"
+      ? "olab could not list the nodes. Check the host and token steps."
+      : "olab could not list the bridges. Check the node step.";
+  } else note.textContent = "";
+  if (step === "node") {
+    fillSelect($("node"), (d.nodes || []).map(n => ({ value: n, label: n })), NODE);
+    const storages = (d.storages || []).map(s => ({
+      value: s.name,
+      label: `${s.name} (${(s.content || []).join(", ") || "no content"}, ${s.avail_gib} GiB free)`,
+    }));
+    fillSelect($("storage"), storages, `${PVE}.storage`);
+    fillSelect($("snippets"), storages, `${PVE}.snippets_datastore`);
+    return;
+  }
+  const bridges = (d.bridges || []).map(b => ({
+    value: b.name,
+    label: [b.name, b.vlan_aware ? "VLAN aware" : null, b.cidr].filter(Boolean).join(", "),
+  }));
+  fillSelect($("mgmt-bridge"), bridges, `${PVE}.mgmt.bridge`);
+  fillSelect($("internal-bridge"), bridges, `${PVE}.internal.bridge`);
+  fillSelect($("outside-bridge"), bridges, `${PVE}.outside.bridge`, "none");
+  const suggested = d.suggested || {};
+  let changed = false;
+  for (const k of ["cidr", "gateway", "dns"]) {
+    const key = `${PVE}.mgmt.${k}`;
+    const now = getPath(state.raw, key);
+    const blank = now === undefined || now === null || now === "" || (Array.isArray(now) && !now.length);
+    const value = suggested[k];
+    if (blank && value !== undefined && value !== null && !(Array.isArray(value) && !value.length)) {
+      setPath(state.raw, key, value);
+      changed = true;
+    }
+  }
+  if (changed) {
+    fill();
+    touched("networks");
+  }
+}
+
+// ---- checks ----
+
+async function runCheck(step) {
+  applyDefaults(step);
+  const version = state.version[step] || 0;
+  const d = await post("/api/setup/check", { step, raw: state.raw });
+  if (d === null || (state.version[step] || 0) !== version) return null;
+  const rs = d.results || [];
+  state.results[step] = rs;
+  state.checked[step] = true;
+  state.status[step] = rs.some(r => r.status === "fail") ? "fail" : rs.some(r => r.status === "warn") ? "warn" : "pass";
+  return rs;
+}
+
+async function onCheck() {
+  const step = STEPS[state.current];
+  const btn = $("check");
+  state.busy = true;
+  btn.textContent = "Checking…";
+  $("results").replaceChildren(plainItem("Checking…"));
+  renderRail();
+  updateNav();
+  try {
+    const token = $("token").value;
+    if (step === "token" && token) {
+      const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
+      // olab web uses the token for this endpoint only.
+      const endpoint = getPath(state.raw, ENDPOINT);
+      const ok = await post("/api/setup/token", { token, api_token_env: env, endpoint });
+      if (ok === null) return;
+      $("token").value = "";
+      state.tokenSet = true;
+      state.tokenPasted = true;
+      state.tokenEndpoint = endpoint;
+      delete state.notes.token;
+      $("step-notice").textContent = "";
+      renderToken();
+    }
+    await runCheck(step);
+  } finally {
+    state.busy = false;
+    btn.textContent = "Check";
+    renderResults(step);
+    renderRail();
+    updateNav();
+  }
+}
+
+// ---- save and after ----
+
+async function planSave() {
+  $("diff").textContent = "Building the diff…";
+  $("save").disabled = true;
+  const d = await post("/api/setup/save", { raw: state.raw, dry_run: true });
+  if (d === null) {
+    $("diff").textContent = "";
+    return;
+  }
+  $("diff").textContent = d.changed ? d.diff : "The file already holds these values. Save writes nothing.";
+  if (d.error) notice(`${d.error.path ? d.error.path + ": " : ""}${d.error.message}`);
+  $("save").disabled = Boolean(d.error);
+}
+
+function showCommands() {
+  const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
+  $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
+  $("after").hidden = false;
+}
+
+async function onSave() {
+  $("save").disabled = true;
+  const d = await post("/api/setup/save", { raw: state.raw, dry_run: false });
+  $("save").disabled = false;
+  if (d === null) return;
+  const text = d.written
+    ? d.backup ? `Saved. The old file is kept as ${d.backup}.` : "Saved."
+    : "Nothing changed. The file already holds these values.";
+  $("save-result").replaceChildren(resultItem({ status: "pass", message: text }));
+  state.status.save = "pass";
+  state.checked.save = true;
+  renderRail();
+  showCommands();
+}
+
+async function onTemplate() {
+  const ul = $("template-result");
+  $("template").disabled = true;
+  ul.replaceChildren(plainItem("Looking for the template VM…"));
+  try {
+    const d = await post("/api/setup/template", { raw: state.raw });
+    if (d === null) return ul.replaceChildren();
+    const found = d.template_vm_id !== null && d.template_vm_id !== undefined;
+    ul.replaceChildren(resultItem({ key: TEMPLATE, status: found ? "pass" : "warn", message: d.message }));
+    if (!found) return;
+    setPath(state.raw, TEMPLATE, d.template_vm_id);
+    const s = await post("/api/setup/save", { raw: state.raw, dry_run: false });
+    if (s !== null) ul.append(plainItem(s.written ? "Saved template_vm_id to the config." : "The config already holds this template_vm_id."));
+  } finally {
+    $("template").disabled = false;
+  }
+}
+
+async function onRehearse() {
+  const ul = $("rehearse-result");
+  $("rehearse").disabled = true;
+  ul.replaceChildren(plainItem("Running tofu plan for one VM. This takes tens of seconds…"));
+  try {
+    const d = await post("/api/setup/rehearse", {});
+    ul.replaceChildren(...(d === null ? [] : [resultItem(d)]));
+  } finally {
+    $("rehearse").disabled = false;
+  }
+}
+
+// ---- load ----
+
+// The step whose keys a config error path names; step 1 when none does.
+function stepForPath(path) {
+  const p = String(path || "").replace(/^providers\./, "").replace(/^proxmox\./, "");
+  const owner = {
+    endpoint: "host", insecure: "host", api_token_env: "token",
+    ssh_private_key: "ssh", ssh_public_key: "ssh", jump_host: "ssh",
+    node: "node", storage: "node", snippets_datastore: "node",
+    mgmt: "networks", internal: "networks", outside: "networks",
+    vm_id_range: "vm_ids", template_vm_id: "vm_ids",
+  }[p.split(".")[0]];
+  return STEPS.indexOf(owner || "host");
+}
+
+// Check steps 1 to 6 in order and open the first that fails, or Save when none does.
+async function editMode(stopAt) {
+  for (const s of document.querySelectorAll("#pane section")) s.hidden = true;
+  const progress = $("progress");
+  progress.hidden = false;
+  state.busy = true;
+  try {
+    for (let i = 0; i < STEPS.indexOf("save"); i++) {
+      const step = STEPS[i];
+      state.current = i;
+      renderRail();
+      if (step === "token" && !tokenHeld()) {
+        state.notes.token = state.tokenSet
+          ? "olab web holds a token for another address. Paste the token for this host to go on."
+          : "olab web started without the token in its environment, so it cannot check the host. Paste the token to go on.";
+        return i;
+      }
+      progress.textContent = `Checking the saved config, step ${i + 1} of 6…`;
+      const rs = await runCheck(step);
+      if (rs === null || state.status[step] === "fail" || i === stopAt) return i;
+    }
+    return STEPS.indexOf("save");
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function load() {
+  let s;
+  try {
+    const r = await fetch("/api/setup");
+    if (!r.ok) {
+      notice(`${r.status} ${r.statusText}`);
+      return;
+    }
+    s = await r.json();
+  } catch (err) {
+    notice(`Cannot reach olab web: ${err.message}`);
+    return;
+  }
+  const meta = $("meta");
+  const b = document.createElement("b");
+  b.textContent = s.path || "the config file";
+  meta.replaceChildren(s.exists ? "editing " : "creating ", b);
+  state.raw = s.raw && typeof s.raw === "object" ? s.raw : {};
+  state.tokenSet = Boolean(s.token_set);
+  state.tokenEndpoint = s.token_endpoint || null;
+  const pve = getPath(state.raw, PVE);
+  const editing = Boolean(s.exists && pve && typeof pve === "object");
+  if (!pve || typeof pve !== "object") setPath(state.raw, PVE, {});
+  if (!state.raw.default_provider) state.raw.default_provider = "proxmox";
+  let errorStep = -1;
+  if (s.error) {
+    errorStep = stepForPath(s.error.path);
+    state.notes[STEPS[errorStep]] = `The config does not load: ${s.error.path ? s.error.path + ": " : ""}${s.error.message}`;
+  }
+  fill();
+  show(editing ? await editMode(errorStep) : Math.max(errorStep, 0));
+}
+
+// ---- events ----
+
+document.addEventListener("input", e => {
+  const el = e.target;
+  const section = el.closest && el.closest("[data-step]");
+  if (!section) return;
+  const step = section.dataset.step;
+  if (el.id === "address") {
+    const a = el.value.trim();
+    setPath(state.raw, ENDPOINT, a ? endpointFor(a) : undefined);
+  } else if (el.id === "outside-bridge") {
+    if (el.value) setPath(state.raw, `${PVE}.outside.bridge`, el.value);
+    else setPath(state.raw, `${PVE}.outside`, undefined);
+  } else if (el.dataset.key) {
+    const value = readInput(el);
+    setPath(state.raw, el.dataset.key, Array.isArray(value) && !value.length ? undefined : value);
+    if (el.dataset.key === "ssh_private_key") setPath(state.raw, "ssh_public_key", value ? `${value}.pub` : undefined);
+    if (el.dataset.key === TOKEN_ENV) renderToken();
+  } else if (el.id !== "token") {
+    return;
+  }
+  touched(step);
+  if (step === "ssh") updateSshHelp();
+  if (el.id === "node") loadChoices("node");
+});
+
+document.querySelectorAll("#rail button").forEach((b, i) => b.addEventListener("click", () => show(i)));
+$("check").addEventListener("click", onCheck);
+$("back").addEventListener("click", () => show(state.current - 1));
+$("next").addEventListener("click", () => show(state.current + 1));
+$("save").addEventListener("click", onSave);
+$("template").addEventListener("click", onTemplate);
+$("rehearse").addEventListener("click", onRehearse);
+load().catch(err => notice(`The page failed to start: ${err.message}`));
+</script>
+</body>
+</html>

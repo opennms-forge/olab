@@ -41,6 +41,16 @@ def test_loads_example():
     assert cfg.provider("kvm").mgmt.bridge == "br0"
 
 
+@pytest.mark.parametrize("provider", ["proxmox", "kvm"])
+def test_jump_host_that_is_an_ssh_option_errors(tmp_path, provider):
+    def mutate(d):
+        d["providers"][provider]["jump_host"] = "-oProxyCommand=true"
+
+    e = _error(tmp_path, mutate)
+    assert e.path == f"providers.{provider}.jump_host"
+    assert e.message == "-oProxyCommand=true is not a host name"
+
+
 def test_olab_config_env(monkeypatch):
     monkeypatch.setenv("OLAB_CONFIG", str(EXAMPLE))
     assert load_config().provider("kvm").storage_pool == "default"

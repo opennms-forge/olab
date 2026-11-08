@@ -12,29 +12,52 @@ Record each run in the History table at the end.
 - [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
 - [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, and `PROXMOX_VE_API_TOKEN` is exported for Proxmox.
-- [ ] `jq` is installed on the controller, for step 5.
+- [ ] `jq` is installed on the controller, for step 6.
 
 ## Per provider
 
 Set `P` to `proxmox`, `kvm` or `vmware`.
 Deployment names are global across providers.
 When a lab from another provider still exists, copy the catalog spec to a scratch file with a different `name:` first.
-On vSphere, step 2 also confirms the clone boots with the VMware datasource: `cloud-id` on a guest reports `vmware`, and `ip link` shows `ens160`, `ens192` and `ens224`.
+On vSphere, step 3 also confirms the clone boots with the VMware datasource: `cloud-id` on a guest reports `vmware`, and `ip link` shows `ens160`, `ens192` and `ens224`.
 Run every step with `--provider $P` if it is not your default.
 
 1. [ ] Prepare the host.
    ```
    olab prepare --provider $P
    ```
-2. [ ] Bring up the first lab.
+2. [ ] On Proxmox only, write the config with the wizard.
+   KVM and vSphere skip this step.
+   Move your `config.yml` out of `~/.config/olab` so the directory holds no config, and unset the token.
+   ```
+   mv ~/.config/olab/config.yml ~/olab-config.yml.keep
+   unset PROXMOX_VE_API_TOKEN
+   olab web
+   ```
+   Open the `/setup` URL it prints, `http://127.0.0.1:8480/setup`.
+   Complete the seven steps against the host, pasting the token in the API token step.
+   Every check must be green.
+   Save.
+   In a second shell, run the `export` line and `olab prepare` that the page prints.
+   `olab prepare` reports the template from step 1 as existing.
+   Press Check template and confirm it saves the template id.
+   Stop `olab web`.
+   Keep the written config and the second shell for the rest of the run.
+   ```
+   olab check
+   ```
+   `olab check` prints `ok` on every line and exits 0.
+   The next step's `olab up` runs with this config.
+   Put your own config back after the run.
+3. [ ] Bring up the first lab.
    ```
    olab up -f catalog/core-single.yml --provider $P
    ```
-3. [ ] Three components are listed: database, core and nl6.
+4. [ ] Three components are listed: database, core and nl6.
    ```
    olab endpoints core-single
    ```
-4. [ ] Create 5 devices through the nl6 API, then poll one from core.
+5. [ ] Create 5 devices through the nl6 API, then poll one from core.
    Take the nl6 and core mgmt addresses from `olab endpoints core-single`.
    Run the curl from a host that reaches the nl6 mgmt address, for example over the jump host.
    The devices start at `10.42.0.1`.
@@ -44,12 +67,12 @@ Run every step with `--provider $P` if it is not your default.
    ```
    Then run `snmpget` on the core VM.
    Install the SNMP tools there first if they are missing (`sudo NEEDRESTART_SUSPEND=1 apt-get install -y snmp`).
-   Without `NEEDRESTART_SUSPEND=1`, needrestart restarts OpenNMS after the install, and step 5 fails for several minutes.
+   Without `NEEDRESTART_SUSPEND=1`, needrestart restarts OpenNMS after the install, and step 6 fails for several minutes.
    The nl6 default community is `public`.
    ```
    ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
    ```
-5. [ ] The OpenNMS URL a user gets answers with 200.
+6. [ ] The OpenNMS URL a user gets answers with 200.
    `core-single` has no gateway or monitoring VM, so OpenNMS answers on the Core's mgmt address over HTTPS with a self-signed certificate.
    Set `NAME` to the lab's name, `core-single` or your renamed copy.
    The `olab up` summary prints the URL under the Core line, and the endpoints record it on the `opennms-core` component.
@@ -68,7 +91,7 @@ Run every step with `--provider $P` if it is not your default.
    On a controller without a browser, forward the port as in gateway step 6.
    The Applications table has one row, OpenNMS, with `$URL` and login `admin`.
    In a browser that reaches the mgmt subnet, Open loads the OpenNMS login page once the browser accepts the certificate.
-6. [ ] On Proxmox and KVM only, VMs are pinned to a NUMA node.
+7. [ ] On Proxmox and KVM only, VMs are pinned to a NUMA node.
    Add a `numa` list to the provider config first, then bring up a fresh `core-single`.
    `olab up` prints a `numa node` line per VM.
    On the host, run these for each VM's QEMU pid.
@@ -79,7 +102,7 @@ Run every step with `--provider $P` if it is not your default.
    taskset -pc <pid>
    ```
    On Proxmox the pid is in `/var/run/qemu-server/<vmid>.pid`, and `qm config` shows no `affinity`: olab pins from the host, not through the VM config.
-7. [ ] A second deployment comes up beside the first with disjoint addresses.
+8. [ ] A second deployment comes up beside the first with disjoint addresses.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
    mkdir -p scratch
@@ -89,7 +112,7 @@ Run every step with `--provider $P` if it is not your default.
    ```
    Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show core-single` and `olab show core-single-b`.
    The raw values are in `allocation.json` under `~/.local/share/olab/deployments/<name>/`.
-8. [ ] Tear down both and check nothing is left.
+9. [ ] Tear down both and check nothing is left.
    ```
    olab down core-single
    olab down core-single-b

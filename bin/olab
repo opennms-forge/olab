@@ -10,6 +10,10 @@
 # ~/.ssh/id_ed25519 in the config names the same absolute path inside and
 # outside the container. The current directory is mounted at /work.
 #
+# `olab web` writes the config from its wizard and runs ssh checks with the
+# caller's key. For it the config dir is mounted writable, ~/.ssh is mounted
+# read-only when it exists, and PROXMOX_VE_API_TOKEN is always forwarded.
+#
 # Image tag, first match wins: $OLAB_VERSION, a .olab-version file in the
 # current directory, the default below.
 set -eu
@@ -32,8 +36,10 @@ mkdir -p "$config_dir" "$state_dir"
 # `olab web` serves a page. Inside the container it listens on all interfaces;
 # on the host the port is published on 127.0.0.1 only.
 web_port=
+config_mount=:ro
 if [ "${1:-}" = web ]; then
   web_port=8480
+  config_mount=
   prev=
   for arg in "$@"; do
     case "$prev:$arg" in
@@ -48,10 +54,13 @@ fi
 # the image name, so paths with spaces survive without word splitting.
 set -- "$IMAGE_REPO:$version" "$@"
 if [ -n "$web_port" ]; then
-  set -- -p "127.0.0.1:$web_port:$web_port" -e OLAB_WEB_BIND=0.0.0.0 "$@"
+  set -- -p "127.0.0.1:$web_port:$web_port" -e OLAB_WEB_BIND=0.0.0.0 -e PROXMOX_VE_API_TOKEN "$@"
+  if [ -d "$HOME/.ssh" ]; then
+    set -- -v "$HOME/.ssh:$HOME/.ssh:ro" "$@"
+  fi
 fi
 set -- -v "$PWD:/work" -w /work "$@"
-set -- -v "$config_dir:$config_dir:ro" -v "$state_dir:$state_dir" "$@"
+set -- -v "$config_dir:$config_dir$config_mount" -v "$state_dir:$state_dir" "$@"
 # Run as the caller, so files olab writes belong to them (#44). Rootless Docker
 # and Podman already map container root to the caller, so --user is left out there.
 # HOME stays container-local; the host paths reach olab explicitly.
