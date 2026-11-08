@@ -44,6 +44,10 @@ class ProxmoxApi:
 
     def get(self, path: str, params: dict[str, str] | None = None) -> Any:
         """GET `path` below /api2/json/ and return the `data` member of the answer."""
+        # The endpoint comes from the config or from the wizard's request body. urllib would
+        # also open file:// and ftp:// URLs, so only the two schemes the Proxmox API uses pass.
+        if urllib.parse.urlsplit(self.endpoint).scheme not in ("http", "https"):
+            raise ApiError(0, self._not_a_url())
         url = f"{self.endpoint}/api2/json/{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
@@ -51,6 +55,8 @@ class ProxmoxApi:
             request = urllib.request.Request(url)
             if self._token:
                 request.add_header("Authorization", f"PVEAPIToken={self._token}")
+            # The scheme check above keeps this to http(s) URLs.
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected  # noqa: E501
             with urllib.request.urlopen(
                 request, timeout=TIMEOUT, context=self._context
             ) as response:

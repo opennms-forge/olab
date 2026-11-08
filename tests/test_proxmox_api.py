@@ -137,7 +137,14 @@ def test_token_never_appears_in_errors(api_server):
 
 
 @pytest.mark.parametrize(
-    "endpoint", ["pve.example.net:8006", "pve.example.net", "https://pve.example.net:port/"]
+    "endpoint",
+    [
+        "pve.example.net:8006",
+        "pve.example.net",
+        "https://pve.example.net:port/",
+        "file:///etc/passwd",
+        "ftp://pve.example.net/",
+    ],
 )
 def test_endpoint_that_is_not_a_url_is_an_api_error(endpoint):
     api = ProxmoxApi(endpoint, None, insecure=False)
