@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Checks of a Proxmox host against the config the wizard holds.
+"""Checks of a Proxmox or KVM host against the config the wizard holds.
 
 Each step returns CheckResults keyed by the config path it covers. The token is
 passed to the API client only; it never appears in a result.
@@ -8,18 +8,20 @@ passed to the API client only; it never appears in a result.
 
 from __future__ import annotations
 
+import socket
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Any, Literal
 
-from olab import proxmox
+from olab import libvirt_host, proxmox
 from olab.allocate import AllocationError, _addresses, used
 from olab.config import (
     Config,
     ConfigError,
     MgmtNet,
+    OutsideNet,
     ProviderConfig,
     _int_range,
     _internal_cidr,
@@ -27,12 +29,43 @@ from olab.config import (
     _mgmt,
     _outside,
 )
+from olab.image import BASE_IMAGE
+from olab.libvirt_host import command, jump_argv, remote, virsh
 from olab.proxmox import ApiError
 from olab.run import RunError, Runner
 from olab.sshargs import split_port, ssh_direct_args
 from olab.state import state_root
 
 STEPS: tuple[str, ...] = ("host", "token", "ssh", "node", "networks", "vm_ids", "save")
+STEPS_PROXMOX = STEPS
+STEPS_KVM: tuple[str, ...] = ("host", "ssh", "pool", "networks", "image", "save")
+_STEPS_BY_PROVIDER = {"proxmox": STEPS_PROXMOX, "kvm": STEPS_KVM}
+
+
+def key(provider: str, suffix: str) -> str:
+    """Return the config path of `suffix` under the provider's section."""
+    return f"providers.{provider}.{suffix}"
+
+
+def steps_for(provider: str) -> tuple[str, ...]:
+    """Return the wizard steps of a provider, or () when the wizard does not know it."""
+    return _STEPS_BY_PROVIDER.get(provider, ())
+
+
+def provider_of(raw: Any) -> str | None:
+    """Return the provider the wizard configures: the default one, else the only one."""
+    if not isinstance(raw, dict):
+        return None
+    providers = raw.get("providers")
+    if not isinstance(providers, dict):
+        return None
+    default = raw.get("default_provider")
+    if isinstance(default, str) and isinstance(providers.get(default), dict):
+        return default
+    if len(providers) == 1:
+        return next(iter(providers))
+    return None
+
 
 # What the bpg/proxmox provider needs to clone and configure VMs, allocate disks,
 # upload snippets and read the host. Confirmed against the PVE 9.2 role definitions.
@@ -64,22 +97,24 @@ REQUIRED_PRIVILEGES: frozenset[str] = frozenset(
 # PVE 9 removed VM.Monitor and moved the guest-agent reads to VM.GuestAgent.*.
 GUEST_AGENT_PRIVILEGES: frozenset[str] = frozenset({"VM.GuestAgent.Audit", "VM.Monitor"})
 
-_PVE = "providers.proxmox"
-ENDPOINT = f"{_PVE}.endpoint"
-INSECURE = f"{_PVE}.insecure"
-TOKEN_ENV = f"{_PVE}.api_token_env"
-JUMP_HOST = f"{_PVE}.jump_host"
+ENDPOINT = key("proxmox", "endpoint")
+INSECURE = key("proxmox", "insecure")
+TOKEN_ENV = key("proxmox", "api_token_env")
+JUMP_HOST = key("proxmox", "jump_host")
 PRIVATE_KEY = "ssh_private_key"
-NODE = f"{_PVE}.node"
-STORAGE = f"{_PVE}.storage"
-SNIPPETS = f"{_PVE}.snippets_datastore"
-MGMT = f"{_PVE}.mgmt"
-MGMT_BRIDGE = f"{MGMT}.bridge"
-INTERNAL = f"{_PVE}.internal"
-INTERNAL_BRIDGE = f"{INTERNAL}.bridge"
-OUTSIDE_BRIDGE = f"{_PVE}.outside.bridge"
-TEMPLATE = f"{_PVE}.template_vm_id"
-VM_ID_RANGE = f"{_PVE}.vm_id_range"
+NODE = key("proxmox", "node")
+STORAGE = key("proxmox", "storage")
+SNIPPETS = key("proxmox", "snippets_datastore")
+MGMT = key("proxmox", "mgmt")
+MGMT_BRIDGE = key("proxmox", "mgmt.bridge")
+INTERNAL = key("proxmox", "internal")
+INTERNAL_BRIDGE = key("proxmox", "internal.bridge")
+OUTSIDE_BRIDGE = key("proxmox", "outside.bridge")
+TEMPLATE = key("proxmox", "template_vm_id")
+VM_ID_RANGE = key("proxmox", "vm_id_range")
+KVM_JUMP_HOST = key("kvm", "jump_host")
+KVM_URI = key("kvm", "uri")
+KVM_POOL = key("kvm", "storage_pool")
 
 # The most mgmt addresses the networks step pings in one sweep.
 SWEEP_CAP = 256
@@ -106,11 +141,15 @@ def check_step(
     runner: Runner,
     known_hosts: Path,
     env: dict[str, str] | None = None,
+    provider: str | None = None,
 ) -> list[CheckResult]:
     """Run one wizard step's checks against the host `raw` describes.
 
     `env` is the environment of each ssh run; pass one without the token variable.
+    `provider` is the one the wizard edits, by default the one `raw` names.
     """
+    if (provider or provider_of(raw)) == "kvm" or step == "pool":
+        return _kvm_step(step, raw, runner, known_hosts, env)
     if step == "host":
         return _host(raw)
     if step == "token":
@@ -120,14 +159,33 @@ def check_step(
     if step == "node":
         return _node(raw, token, runner, known_hosts, env)
     if step == "networks":
-        return _networks(raw, token, runner, known_hosts, env)
+        return _networks(raw, "proxmox", token, runner, known_hosts, env)
     if step == "vm_ids":
         return _vm_ids(raw, token)
     return []
 
 
-def choices(step: str, raw: dict, token: str | None) -> dict[str, Any]:
-    """Return what the wizard page fills its dropdowns and prefills from for `step`."""
+def choices(
+    step: str,
+    raw: dict,
+    token: str | None,
+    runner: Runner | None = None,
+    known_hosts: Path | None = None,
+    env: dict[str, str] | None = None,
+    provider: str | None = None,
+) -> dict[str, Any]:
+    """Return what the wizard page fills its dropdowns and prefills from for `step`.
+
+    A KVM step reads the host over ssh, so it needs `runner` and `known_hosts`.
+    `provider` is the one the wizard edits, by default the one `raw` names.
+    """
+    kvm_networks = step == "networks" and (provider or provider_of(raw)) == "kvm"
+    if step == "pool" or kvm_networks:
+        if runner is None or known_hosts is None:
+            return {}
+        if kvm_networks:
+            return _kvm_network_choices(raw, runner, known_hosts, env)
+        return _pool_choices(raw, runner, known_hosts, env)
     if step not in ("node", "networks") or _missing(raw, (ENDPOINT,)):
         return {}
     api = _api(raw, token)
@@ -197,6 +255,27 @@ def find_template(raw: dict, token: str | None) -> dict[str, Any]:
     return {"template_vm_id": None, "message": message}
 
 
+def find_image(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Look for the base image volume in the KVM storage pool `raw` names."""
+    found = _image_step(raw, runner, known_hosts, env)
+    return {"present": found.status == "pass", "message": found.message}
+
+
+def _image_step(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> CheckResult:
+    """The wizard's image check: a missing image warns, as olab prepare runs after Save."""
+    if missing := _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST, KVM_POOL)):
+        return CheckResult(KVM_POOL, "fail", f"{missing[0].key} is missing")
+    jump_host = _value(raw, KVM_JUMP_HOST)
+    if bad := _option_host(jump_host, KVM_JUMP_HOST):
+        return CheckResult(KVM_POOL, "fail", bad[0].message)
+    run = _kvm_remote(raw, runner, known_hosts, env)
+    return _kvm_image(run, str(_value(raw, KVM_POOL)), jump_host, _kvm_uri(raw), gate=False)
+
+
 def gate(
     cfg: Config,
     pcfg: ProviderConfig,
@@ -204,11 +283,13 @@ def gate(
     known_hosts: Path,
     env: dict[str, str] | None = None,
 ) -> list[CheckResult]:
-    """Run the deterministic checks `olab up` needs to pass on a Proxmox host.
+    """Run the deterministic checks `olab up` needs to pass on a Proxmox or KVM host.
 
     Pings and the VM id listing are left out: they only warn. `env` is the
     environment of each ssh run; pass one without the token variable.
     """
+    if pcfg.name == "kvm":
+        return _kvm_gate(cfg, pcfg, runner, known_hosts, env)
     if pcfg.name != "proxmox":
         return []
     results = _host_answers(_connect(pcfg.endpoint, None, pcfg.insecure), pcfg.endpoint)
@@ -328,26 +409,25 @@ def _ssh(
     )
 
 
-def _option_host(value: str) -> list[CheckResult]:
+def _option_host(value: str, where: str = JUMP_HOST) -> list[CheckResult]:
     """Fail a host value ssh would read as an option, or return no result."""
     if str(value).startswith("-"):
-        return [CheckResult(JUMP_HOST, "fail", f"{value} is not a host name")]
+        return [CheckResult(where, "fail", f"{value} is not a host name")]
     return []
 
 
-def _jump_argv(key: Path, jump_host: str, known_hosts: Path) -> list[str]:
-    """Return the ssh argv up to and including the jump host, ready for a remote command."""
-    host, port = split_port(jump_host)
-    argv = ["ssh", *ssh_direct_args(key, known_hosts)]
-    if port:
-        argv += ["-p", port]
-    return [*argv, host]
+_jump_argv = jump_argv
 
 
 def _ssh_jump(
-    key: Path, jump_host: str, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+    key: Path,
+    jump_host: str,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+    where: str = JUMP_HOST,
 ) -> list[CheckResult]:
-    if bad := _option_host(jump_host):
+    if bad := _option_host(jump_host, where):
         return bad
     if not key.is_file():
         hint = f"{key} not found, run ssh-keygen -t ed25519 -f {key}"
@@ -357,8 +437,8 @@ def _ssh_jump(
         runner.run([*_jump_argv(key, jump_host, known_hosts), "true"], env=env, quiet=True)
     except RunError:
         copy_id = f"ssh-copy-id -i {key}.pub {f'-p {port} ' if port else ''}{host}"
-        return [CheckResult(JUMP_HOST, "fail", f"ssh as {host} failed, run {copy_id}")]
-    return [CheckResult(JUMP_HOST, "pass", f"ssh as {host} works")]
+        return [CheckResult(where, "fail", f"ssh as {host} failed, run {copy_id}")]
+    return [CheckResult(where, "pass", f"ssh as {host} works")]
 
 
 def _content(storage: dict) -> list[str]:
@@ -512,30 +592,52 @@ def _pure(fn: Callable[..., Any], path: str, *args: Any) -> tuple[Any, list[Chec
 
 
 def _networks(
-    raw: dict, token: str | None, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+    raw: dict,
+    provider: str,
+    token: str | None,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
 ) -> list[CheckResult]:
-    required = (
-        *(f"{MGMT}.{k}" for k in ("bridge", "cidr", "gateway", "dns", "range")),
-        INTERNAL_BRIDGE,
-        f"{INTERNAL}.vlan_range",
-    )
-    if missing := _missing(raw, (ENDPOINT, NODE, PRIVATE_KEY, JUMP_HOST, *required)):
+    base = f"providers.{provider}"
+    mgmt_key = key(provider, "mgmt")
+    if provider == "kvm":
+        required: tuple[str, ...] = (
+            PRIVATE_KEY,
+            KVM_JUMP_HOST,
+            *(f"{mgmt_key}.{k}" for k in ("cidr", "gateway", "dns", "range")),
+        )
+    else:
+        required = (
+            ENDPOINT,
+            NODE,
+            PRIVATE_KEY,
+            JUMP_HOST,
+            *(f"{MGMT}.{k}" for k in ("bridge", "cidr", "gateway", "dns", "range")),
+            INTERNAL_BRIDGE,
+            f"{INTERNAL}.vlan_range",
+        )
+    if missing := _missing(raw, required):
         return missing
-    section = _value(raw, _PVE)
-    mgmt, results = _pure(_mgmt, MGMT, section["mgmt"], "proxmox")
-    internal, errors = _pure(_internal_cidr, f"{INTERNAL}.cidr", section, _PVE)
+    section = _value(raw, base)
+    internal_cidr = key(provider, "internal.cidr")
+    mgmt, results = _pure(_mgmt, mgmt_key, section["mgmt"], provider)
+    internal, errors = _pure(_internal_cidr, internal_cidr, section, base)
     results += errors
-    vlan_range = f"{INTERNAL}.vlan_range"
-    results += _pure(_int_range, vlan_range, section["internal"]["vlan_range"], vlan_range)[1]
+    if provider == "proxmox":
+        vlan_range = f"{INTERNAL}.vlan_range"
+        results += _pure(_int_range, vlan_range, section["internal"]["vlan_range"], vlan_range)[1]
     outside = None
     if "outside" in section:
-        outside, errors = _pure(_outside, f"{_PVE}.outside", section["outside"], "proxmox")
+        outside, errors = _pure(_outside, key(provider, "outside"), section["outside"], provider)
         results += errors
     if mgmt is not None and internal is not None and internal.overlaps(mgmt.cidr):
         hint = f"{internal} overlaps mgmt {mgmt.cidr}, pick another block"
-        results.append(CheckResult(f"{INTERNAL}.cidr", "fail", hint))
+        results.append(CheckResult(internal_cidr, "fail", hint))
     if results:
         return results
+    if provider == "kvm":
+        return _kvm_networks(raw, mgmt, outside, runner, known_hosts, env)
     wanted = [
         (MGMT_BRIDGE, mgmt.bridge, False),
         (INTERNAL_BRIDGE, section["internal"]["bridge"], True),
@@ -546,29 +648,38 @@ def _networks(
     if bad := _option_host(_value(raw, JUMP_HOST)):
         return results + bad
     jump = _jump_argv(_key_path(_value(raw, PRIVATE_KEY)), _value(raw, JUMP_HOST), known_hosts)
-    return results + _ping_gateway(jump, mgmt, runner, env) + _sweep(jump, mgmt, runner, env)
+    return results + _ping_and_sweep(jump, mgmt, provider, runner, env)
+
+
+def _ping_and_sweep(
+    jump: list[str], mgmt: MgmtNet, provider: str, runner: Runner, env: dict[str, str] | None
+) -> list[CheckResult]:
+    return _ping_gateway(jump, mgmt, provider, runner, env) + _sweep(
+        jump, mgmt, provider, runner, env
+    )
 
 
 def _ping_gateway(
-    jump: list[str], mgmt: MgmtNet, runner: Runner, env: dict[str, str] | None
+    jump: list[str], mgmt: MgmtNet, provider: str, runner: Runner, env: dict[str, str] | None
 ) -> list[CheckResult]:
     gateway = mgmt.gateway
+    where = key(provider, "mgmt.gateway")
     try:
         runner.run([*jump, f"ping -c 1 -W 1 {gateway}"], env=env, quiet=True)
     except RunError:
         hint = f"gateway {gateway} does not answer ping from the jump host"
-        return [CheckResult(f"{MGMT}.gateway", "warn", hint)]
-    return [CheckResult(f"{MGMT}.gateway", "pass", f"gateway {gateway} answers ping")]
+        return [CheckResult(where, "warn", hint)]
+    return [CheckResult(where, "pass", f"gateway {gateway} answers ping")]
 
 
 def _sweep(
-    jump: list[str], mgmt: MgmtNet, runner: Runner, env: dict[str, str] | None
+    jump: list[str], mgmt: MgmtNet, provider: str, runner: Runner, env: dict[str, str] | None
 ) -> list[CheckResult]:
     """Ping the mgmt range from the jump host; an answer means the address is taken."""
-    key = f"{MGMT}.range"
+    where = key(provider, "mgmt.range")
     first, last = int(mgmt.range_start), int(mgmt.range_end)
     if last - first + 1 > SWEEP_CAP:
-        return [CheckResult(key, "warn", "range too large to sweep")]
+        return [CheckResult(where, "warn", "range too large to sweep")]
     try:
         allocated = {v for _, kind, v in used(state_root(), "") if kind == "mgmt"}
     except AllocationError:
@@ -581,12 +692,12 @@ def _sweep(
     try:
         out = runner.run([*jump, command], env=env, capture=True) or ""
     except RunError:
-        return [CheckResult(key, "warn", "could not sweep the range from the jump host")]
+        return [CheckResult(where, "warn", "could not sweep the range from the jump host")]
     replies = set(out.split())
     if answering := [str(a) for a in addresses if str(a) in replies]:
         hint = f"addresses in the range answer ping: {', '.join(answering)}"
-        return [CheckResult(key, "warn", hint)]
-    return [CheckResult(key, "pass", "no address in the range answers ping")]
+        return [CheckResult(where, "warn", hint)]
+    return [CheckResult(where, "pass", "no address in the range answers ping")]
 
 
 def _vm_ids(raw: dict, token: str | None) -> list[CheckResult]:
@@ -624,3 +735,380 @@ def _template(api: proxmox.ProxmoxApi, node: str | None, vm_id: int | None) -> l
         hint = f"VM {vm_id} on {node} is not a template, run olab prepare"
         return [CheckResult(TEMPLATE, "fail", hint)]
     return [CheckResult(TEMPLATE, "pass", f"template VM {vm_id} found on {node}")]
+
+
+def _kvm_step(
+    step: str, raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> list[CheckResult]:
+    if step == "host":
+        return _kvm_host(raw)
+    if step == "ssh":
+        return _kvm_ssh(raw, runner, known_hosts, env)
+    if step == "pool":
+        return _kvm_pool(raw, runner, known_hosts, env)
+    if step == "networks":
+        return _networks(raw, "kvm", None, runner, known_hosts, env)
+    if step == "image":
+        if missing := _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST, KVM_POOL)):
+            return missing
+        return [_image_step(raw, runner, known_hosts, env)]
+    return []
+
+
+def _kvm_host(raw: dict) -> list[CheckResult]:
+    """Prove the jump host's ssh port takes a TCP connection."""
+    if missing := _missing(raw, (KVM_JUMP_HOST,)):
+        return missing
+    hostport, port = split_port(str(_value(raw, KVM_JUMP_HOST)))
+    host = hostport.rpartition("@")[2]
+    port_number = int(port or 22)
+    try:
+        socket.create_connection((host, port_number), timeout=5).close()
+    except OSError as exc:
+        hint = f"{host}:{port_number} does not answer: {exc.strerror or exc}"
+        return [CheckResult(KVM_JUMP_HOST, "fail", hint)]
+    return [CheckResult(KVM_JUMP_HOST, "pass", "ssh port answers")]
+
+
+def _kvm_remote(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> Callable[[str], str]:
+    """Return a function that runs a command on the KVM jump host `raw` names."""
+    return _kvm_run(
+        _key_path(_value(raw, PRIVATE_KEY)), _value(raw, KVM_JUMP_HOST), runner, known_hosts, env
+    )
+
+
+def _kvm_run(
+    key: Path, jump_host: str, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> Callable[[str], str]:
+    """Return a function that runs a command on the KVM jump host."""
+    return lambda command: remote(runner, key, jump_host, known_hosts, env, command)
+
+
+def _kvm_gate(
+    cfg: Config,
+    pcfg: ProviderConfig,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+) -> list[CheckResult]:
+    """Run the KVM checks group by group and stop after the first group that fails.
+
+    Warnings are dropped.
+    """
+    key, jump_host, uri = cfg.ssh_private_key, pcfg.jump_host, pcfg.uri
+    run = _kvm_run(key, jump_host, runner, known_hosts, env)
+    pool = pcfg.storage_pool or ""
+    groups: tuple[Callable[[], list[CheckResult]], ...] = (
+        lambda: _ssh_jump(key, jump_host, runner, known_hosts, env, KVM_JUMP_HOST),
+        lambda: [_virsh_version(run, uri)],
+        lambda: [_dev_kvm(run)],
+        lambda: _kvm_pool_state(pool, run, uri),
+        lambda: _kvm_net_checks(run, jump_host, pcfg.mgmt, pcfg.outside, uri, gate=True),
+        lambda: [_kvm_image(run, pool, jump_host, uri)],
+    )
+    results: list[CheckResult] = []
+    for group in groups:
+        results += [r for r in group() if r.status != "warn"]
+        if failed(results):
+            break
+    return results
+
+
+def _kvm_uri(raw: dict) -> str | None:
+    """Return the libvirt uri `raw` names, or None when it names none."""
+    uri = _value(raw, KVM_URI)
+    return uri if isinstance(uri, str) else None
+
+
+def _virsh_version(run: Callable[[str], str], uri: str | None) -> CheckResult:
+    try:
+        run(virsh("version", uri=uri))
+    except RunError:
+        hint = (
+            "virsh failed on the host, install libvirt "
+            "(libvirt-clients and libvirt-daemon-system on Debian and Ubuntu)"
+        )
+        return CheckResult(KVM_JUMP_HOST, "fail", hint)
+    return CheckResult(KVM_JUMP_HOST, "pass", "virsh answers")
+
+
+NO_DEV_KVM = (
+    "no /dev/kvm on the host, enable virtualization in the firmware or nested virtualization"
+)
+
+
+def _dev_kvm(run: Callable[[str], str]) -> CheckResult:
+    """The provider defines kvm domains with a host-passthrough CPU; libvirt needs /dev/kvm."""
+    try:
+        run("test -e /dev/kvm")
+    except RunError:
+        return CheckResult(KVM_JUMP_HOST, "fail", NO_DEV_KVM)
+    return CheckResult(KVM_JUMP_HOST, "pass", "/dev/kvm present")
+
+
+def _kvm_ssh(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> list[CheckResult]:
+    if missing := _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST)):
+        return missing
+    key = _key_path(_value(raw, PRIVATE_KEY))
+    jump_host = _value(raw, KVM_JUMP_HOST)
+    results = _ssh_jump(key, jump_host, runner, known_hosts, env, KVM_JUMP_HOST)
+    if failed(results):
+        return results
+    run = _kvm_remote(raw, runner, known_hosts, env)
+    results.append(_virsh_version(run, _kvm_uri(raw)))
+    if results[-1].status == "pass":
+        results.append(_dev_kvm(run))
+    uri = str(_value(raw, KVM_URI))
+    if missing := _missing(raw, (KVM_URI,)):
+        results += missing
+    elif uri.startswith(("qemu+ssh://", "qemu:///")):
+        results.append(CheckResult(KVM_URI, "pass", f"uri {uri}"))
+    else:
+        hint = "uri must start with qemu+ssh:// or qemu:///"
+        results.append(CheckResult(KVM_URI, "fail", hint))
+    return results
+
+
+def _kvm_pool_names(run: Callable[[str], str], uri: str | None) -> list[str]:
+    return libvirt_host.names(run(virsh("pool-list", "--all", "--name", uri=uri)))
+
+
+def _kvm_pool(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> list[CheckResult]:
+    if missing := _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST, KVM_POOL)):
+        return missing
+    if bad := _option_host(_value(raw, KVM_JUMP_HOST), KVM_JUMP_HOST):
+        return bad
+    run = _kvm_remote(raw, runner, known_hosts, env)
+    return _kvm_pool_state(str(_value(raw, KVM_POOL)), run, _kvm_uri(raw))
+
+
+def _kvm_pool_state(name: str, run: Callable[[str], str], uri: str | None) -> list[CheckResult]:
+    """Check the pool exists, is a dir, fs or netfs pool with a path, and is active.
+
+    virsh pool-info prints its keys in the host's language, so the active pool list
+    decides; pool-info only adds the free space and the autostart warning when it reads.
+    """
+    try:
+        xml = run(virsh("pool-dumpxml", name, uri=uri))
+    except RunError:
+        try:
+            found = ", ".join(_kvm_pool_names(run, uri)) or "none"
+        except RunError:
+            found = "none"
+        return [CheckResult(KVM_POOL, "fail", f"pool {name} not found, the host has {found}")]
+    kind, path = libvirt_host.pool(xml)
+    if kind == "":
+        hint = f"virsh pool-dumpxml {name} returned no pool XML"
+        return [CheckResult(KVM_POOL, "fail", hint)]
+    if problem := libvirt_host.pool_problem(name, kind, path):
+        return [CheckResult(KVM_POOL, "fail", problem)]
+    try:
+        active = libvirt_host.names(run(virsh("pool-list", "--name", uri=uri)))
+    except RunError:
+        return [CheckResult(KVM_POOL, "fail", "virsh pool-list failed on the host")]
+    if name not in active:
+        hint = f"pool {name} is not active, run virsh pool-start {name}"
+        return [CheckResult(KVM_POOL, "fail", hint)]
+    try:
+        info = libvirt_host.pool_info(run(virsh("pool-info", name, uri=uri)))
+    except RunError:
+        info = {}
+    results = []
+    if info.get("Autostart") == "no":
+        hint = f"pool {name} does not autostart, run virsh pool-autostart {name}"
+        results.append(CheckResult(KVM_POOL, "warn", hint))
+    free = info.get("Available")
+    results.append(
+        CheckResult(KVM_POOL, "pass", f"{free} free" if free else f"pool {name} is active")
+    )
+    return results
+
+
+def _pool_choices(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> dict[str, Any]:
+    if _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST)) or _option_host(_value(raw, KVM_JUMP_HOST)):
+        return {}
+    try:
+        run = _kvm_remote(raw, runner, known_hosts, env)
+        return {"pools": _kvm_pool_names(run, _kvm_uri(raw))}
+    except RunError:
+        return {}
+
+
+def _kvm_network_names(
+    run: Callable[[str], str], uri: str | None, active: bool = False
+) -> list[str]:
+    """Return the libvirt network names, or only the active ones."""
+    listing = ("net-list", "--name") if active else ("net-list", "--all", "--name")
+    return libvirt_host.names(run(virsh(*listing, uri=uri)))
+
+
+def _kvm_bridge_names(run: Callable[[str], str]) -> list[str]:
+    return libvirt_host.bridges(run(command("ip", "-j", "link", "show", "type", "bridge")))
+
+
+def _kvm_networks(
+    raw: dict,
+    mgmt: MgmtNet,
+    outside: OutsideNet | None,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+) -> list[CheckResult]:
+    """Check the chosen bridges and libvirt networks exist, then ping over the jump host."""
+    jump_host = _value(raw, KVM_JUMP_HOST)
+    if bad := _option_host(jump_host, KVM_JUMP_HOST):
+        return bad
+    run = _kvm_remote(raw, runner, known_hosts, env)
+    results = _kvm_net_checks(run, jump_host, mgmt, outside, _kvm_uri(raw), gate=False)
+    # Nothing answers on a network that does not exist, and nothing pings when ssh failed.
+    if any(r.status == "warn" or r.key == KVM_JUMP_HOST for r in results):
+        return results
+    jump = _jump_argv(_key_path(_value(raw, PRIVATE_KEY)), jump_host, known_hosts)
+    return results + _ping_and_sweep(jump, mgmt, "kvm", runner, env)
+
+
+def _kvm_net_checks(
+    run: Callable[[str], str],
+    jump_host: str,
+    mgmt: MgmtNet,
+    outside: OutsideNet | None,
+    uri: str | None,
+    gate: bool,
+) -> list[CheckResult]:
+    """Check the mgmt and outside bridges or libvirt networks exist on the host.
+
+    Bridges are read only when one is configured: the wizard lists them with ip, the
+    gate tests each one in /sys and needs no iproute2. A configured libvirt network
+    must be active. A missing mgmt network warns in the wizard, where olab prepare
+    has not run yet, and fails in the gate.
+    """
+    wanted = [("mgmt", mgmt), *([("outside", outside)] if outside is not None else [])]
+    bridges: list[str] = []
+    if not gate and (first := next((w for w, net in wanted if net.bridge), None)):
+        try:
+            bridges = _kvm_bridge_names(run)
+        except RunError:
+            return [_ip_failure(run, jump_host, key("kvm", f"{first}.bridge"))]
+    networks: list[str] = []
+    active: list[str] = []
+    if any(not net.bridge for _, net in wanted):
+        try:
+            networks = _kvm_network_names(run, uri)
+            active = _kvm_network_names(run, uri, active=True)
+        except RunError:
+            hint = f"ssh to {jump_host} failed while listing networks"
+            return [CheckResult(KVM_JUMP_HOST, "fail", hint)]
+    results = []
+    for where, net in wanted:
+        if net.bridge:
+            results.append(_kvm_bridge(run, where, net.bridge, bridges, gate))
+        else:
+            results.append(_kvm_network(where, str(net.network), networks, active, gate))
+    return results
+
+
+def _ip_failure(run: Callable[[str], str], jump_host: str, path: str) -> CheckResult:
+    """Blame ssh when the jump host does not answer, else the missing iproute2."""
+    try:
+        run("true")
+    except RunError:
+        hint = f"ssh to {jump_host} failed while listing bridges"
+        return CheckResult(KVM_JUMP_HOST, "fail", hint)
+    return CheckResult(path, "fail", "ip failed on the host, install iproute2")
+
+
+def _kvm_bridge(
+    run: Callable[[str], str], where: str, name: str, bridges: list[str], gate: bool
+) -> CheckResult:
+    path = key("kvm", f"{where}.bridge")
+    if gate:
+        try:
+            run(command("test", "-d", f"/sys/class/net/{name}/bridge"))
+        except RunError:
+            return CheckResult(path, "fail", f"bridge {name} not found on the host")
+        return CheckResult(path, "pass", f"bridge {name} found")
+    if name in bridges:
+        return CheckResult(path, "pass", f"bridge {name} found")
+    listed = ", ".join(bridges) or "none"
+    return CheckResult(path, "fail", f"bridge {name} not found, the host has {listed}")
+
+
+def _kvm_network(
+    where: str, name: str, networks: list[str], active: list[str], gate: bool
+) -> CheckResult:
+    path = key("kvm", f"{where}.network")
+    if name in networks and name in active:
+        return CheckResult(path, "pass", f"network {name} found")
+    if name in networks:
+        hint = f"network {name} is not active, run virsh net-start {name}"
+        return CheckResult(path, "fail", hint)
+    if where == "mgmt" and gate:
+        hint = f"network {name} does not exist, run olab prepare --provider kvm"
+        return CheckResult(path, "fail", hint)
+    if where == "mgmt":
+        hint = f"network {name} does not exist yet, olab prepare --provider kvm creates it as NAT"
+        return CheckResult(path, "warn", hint)
+    listed = ", ".join(networks) or "none"
+    return CheckResult(path, "fail", f"network {name} not found, the host has {listed}")
+
+
+def _kvm_image(
+    run: Callable[[str], str], pool: str, jump_host: str, uri: str | None, gate: bool = True
+) -> CheckResult:
+    """Check the base image volume is in the pool; a missing one warns outside the gate."""
+    try:
+        volumes = libvirt_host.volume_names(run(virsh("vol-list", pool, uri=uri)))
+    except RunError:
+        return CheckResult(KVM_POOL, "fail", f"ssh to {jump_host} failed")
+    if f"{BASE_IMAGE.name}.qcow2" in volumes:
+        return CheckResult(KVM_POOL, "pass", f"base image {BASE_IMAGE.name} in pool {pool}")
+    if gate:
+        hint = f"base image not in pool {pool}, run olab prepare --provider kvm"
+        return CheckResult(KVM_POOL, "fail", hint)
+    hint = (
+        f"base image not in pool {pool} yet, "
+        "run olab prepare --provider kvm after Save, then Check image"
+    )
+    return CheckResult(KVM_POOL, "warn", hint)
+
+
+def _kvm_network_choices(
+    raw: dict, runner: Runner, known_hosts: Path, env: dict[str, str] | None
+) -> dict[str, Any]:
+    if _missing(raw, (PRIVATE_KEY, KVM_JUMP_HOST)) or _option_host(_value(raw, KVM_JUMP_HOST)):
+        return {}
+    run = _kvm_remote(raw, runner, known_hosts, env)
+    bridge = _value(raw, key("kvm", "mgmt.bridge"))
+    network = _value(raw, key("kvm", "mgmt.network"))
+    uri = _kvm_uri(raw)
+    try:
+        bridges = _kvm_bridge_names(run)
+        networks = _kvm_network_names(run, uri)
+        cidr = gateway = None
+        if bridge and bridge in bridges:
+            address = libvirt_host.bridge_address(run(command("ip", "-j", "addr", "show", bridge)))
+            if address is not None:
+                # The host's own address on the bridge routes nothing; ask for its default route.
+                cidr = address[0]
+                route = run(command("ip", "-j", "route", "show", "default", "dev", bridge))
+                gateway = libvirt_host.default_gateway(route)
+        elif network and network in networks:
+            address = libvirt_host.network_address(run(virsh("net-dumpxml", network, uri=uri)))
+            if address is not None:
+                cidr, gateway = address
+    except RunError:
+        return {}
+    suggested: dict[str, Any] = {}
+    if cidr is not None:
+        suggested["cidr"] = cidr
+    if gateway is not None:
+        suggested.update(gateway=gateway, dns=[gateway])
+    return {"bridges": bridges, "networks": networks, "suggested": suggested}

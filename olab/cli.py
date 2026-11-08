@@ -14,13 +14,13 @@ import signal
 import sys
 import tempfile
 import time
-import xml.etree.ElementTree as ET
 from ipaddress import IPv4Address
 from pathlib import Path
 
 import yaml
 
 import olab
+from olab import libvirt_host
 from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.checks import check_step, failed, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
@@ -412,20 +412,25 @@ _STATUS = {"pass": "ok", "warn": "warn", "fail": "FAIL"}
 def cmd_check(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
-    if pcfg.name != "proxmox":
+    if pcfg.name not in ("proxmox", "kvm"):
         print(f"check: no checks for {pcfg.name} yet")
         return 0
-    try:
-        token = pcfg.secret()
-    except ConfigError:
-        # The gate prints the fail line that names the variable.
-        token = None
+    token = None
+    if pcfg.name == "proxmox":
+        try:
+            token = pcfg.secret()
+        except ConfigError:
+            # The gate prints the fail line that names the variable.
+            pass
     env = _base_env(cfg)
     results = gate(cfg, pcfg, runner, _known_hosts(), env)
     raw = yaml.safe_load(
         Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG).expanduser().read_text()
     )
-    for step in ("networks", "vm_ids") if token else ():
+    # The steps read the provider from the config; check the one asked for.
+    raw = {**raw, "default_provider": pcfg.name}
+    steps = ("networks",) if pcfg.name == "kvm" else ("networks", "vm_ids") if token else ()
+    for step in steps:
         results += [
             r
             for r in check_step(step, raw, token, runner, _known_hosts(), env)
@@ -468,32 +473,7 @@ def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
 
 
 def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
-    """Ask the hypervisor for the directory of the storage pool.
-
-    The libvirt provider reports a volume's backing path as absolute, so the root needs it.
-    """
-    host, port = split_port(pcfg.jump_host)
-    argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, _known_hosts())]
-    if port:
-        argv += ["-p", port]
-    argv += [host, "virsh", "pool-dumpxml", pcfg.storage_pool or ""]
-    where = "providers.kvm.storage_pool"
-    out = runner.run(argv, env=_base_env(cfg), quiet=True, capture=True)
-    try:
-        pool = ET.fromstring(out or "")
-    except ET.ParseError:
-        raise ConfigError(
-            f"virsh pool-dumpxml {pcfg.storage_pool} returned no pool XML", where
-        ) from None
-    kind = pool.get("type")
-    path = (pool.findtext("target/path") or "").strip()
-    if kind not in ("dir", "fs", "netfs") or not path.startswith("/"):
-        raise ConfigError(
-            f"pool {pcfg.storage_pool} is type {kind!r} with path {path or 'none'}, "
-            "a dir, fs or netfs pool with a target path is required",
-            where,
-        )
-    return path
+    return libvirt_host.kvm_pool_path(runner, pcfg, cfg, _known_hosts(), _base_env(cfg))
 
 
 def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir=None) -> None:

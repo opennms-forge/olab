@@ -7,6 +7,7 @@ Usage: check-identifiers.py [PATH...]
 With no PATH, scans every git-tracked file.
 $OLAB_DENYLIST (default ~/.config/olab/denylist) holds one regex per line.
 The denylist is ignored when the file is absent.
+A netmask is not an address: a dotted quad starting with 255 is skipped.
 """
 
 import ipaddress
@@ -66,6 +67,9 @@ def scan(path: str, denylist: list[re.Pattern]) -> list[str]:
     for no, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
         for m in IPV4.finditer(line):
             if VERSION_BEFORE.search(line[: m.start()]) or VERSION_AFTER.match(line[m.end() :]):
+                continue
+            # A netmask, such as libvirt's `<ip netmask='...'>`, names no lab.
+            if m.group().startswith("255."):
                 continue
             try:
                 addr = ipaddress.ip_address(m.group())

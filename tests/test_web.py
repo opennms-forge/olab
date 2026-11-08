@@ -24,7 +24,7 @@ from olab.config import OutsideNet, load_config
 from olab.setup import SSH_DIR_MESSAGE
 from olab.state import state_root
 from olab.web import UnreadableError, WebServer, build_model, list_deployments
-from tests.helpers import EXAMPLE, EXAMPLE_API, ROOT, TOKEN, FakeRunner
+from tests.helpers import EXAMPLE, EXAMPLE_API, ROOT, TOKEN, FakeRunner, kvm_host
 
 FIXTURE_STATE = Path(__file__).parent / "fixtures" / "state"
 NAME = "core-minion-kafka"
@@ -613,6 +613,18 @@ def test_setup_page_lists_the_seven_steps(server):
     assert b"http://" not in body and b"https://" not in body.replace(b"https://<", b"")
 
 
+def test_setup_page_has_kvm_blocks(server):
+    _, _, body = _get(server + "/setup")
+    assert b'data-provider="kvm"' in body
+    assert b'data-provider="proxmox"' in body
+    for label in ("Host", "SSH access", "Pool", "Networks", "Image", "Save"):
+        assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
+    for label in ("API token", "Node and storage", "VM ids"):
+        assert label.encode() in body
+    assert b"olab prepare --provider kvm" in body
+    assert b'<option value="kvm"' in body
+
+
 def test_setup_state_has_no_token(setup_server):
     state = json.loads(_get(setup_server.url + "/api/setup")[2])
     assert state["path"] == str(setup_server.config)
@@ -914,3 +926,171 @@ def test_token_is_written_to_no_file(setup_server, state, monkeypatch):
     files = [f for root in roots if root.is_dir() for f in root.rglob("*") if f.is_file()]
     assert Path(saved["backup"]) in files
     assert [f for f in files if TOKEN.encode() in f.read_bytes()] == []
+
+
+def _kvm_raw():
+    raw = _example_raw()
+    raw["default_provider"] = "kvm"
+    raw["providers"] = {"kvm": raw["providers"]["kvm"]}
+    return raw
+
+
+@pytest.fixture
+def kvm_setup_server(state, tmp_path, monkeypatch, fake_api):
+    """olab web on a KVM-only copy of the example config, with a scripted KVM host."""
+    config = _setup_config(tmp_path, monkeypatch)
+    config.write_text(yaml.safe_dump(_kvm_raw(), sort_keys=False))
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "olab-state"))
+    monkeypatch.setenv("OLAB_HOME", str(ROOT))
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
+    runner = FakeRunner(stdout={"ssh": kvm_host()})
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield SimpleNamespace(url=url, config=config, runner=runner)
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_setup_state_steps_follow_provider(kvm_setup_server):
+    state = json.loads(_get(kvm_setup_server.url + "/api/setup")[2])
+    assert state["provider"] == "kvm"
+    assert state["steps"] == ["host", "ssh", "pool", "networks", "image", "save"]
+
+
+def test_setup_state_steps_default_to_proxmox(setup_server):
+    state = json.loads(_get(setup_server.url + "/api/setup")[2])
+    assert state["provider"] == "proxmox"
+    assert state["steps"] == ["host", "token", "ssh", "node", "networks", "vm_ids", "save"]
+
+
+def test_setup_check_kvm_step_without_token(kvm_setup_server, fake_api):
+    url = kvm_setup_server.url + "/api/setup"
+    status, body = _post(url + "/check", {"step": "pool", "raw": _kvm_raw()})
+    assert status == 200
+    assert body["results"]
+    assert {r["key"] for r in body["results"]} <= {
+        "providers.kvm.storage_pool",
+        "providers.kvm.jump_host",
+        "ssh_private_key",
+    }
+    status, body = _post(url + "/choices", {"step": "pool", "raw": _kvm_raw()})
+    assert status == 200
+    assert "default" in json.dumps(body)
+    # A Proxmox step is not a KVM step, and a KVM step is not a Proxmox one.
+    status, body = _post(url + "/check", {"step": "token", "raw": _kvm_raw()})
+    assert (status, body) == (400, {"error": "unknown step token"})
+    status, body = _post(url + "/check", {"step": "pool", "raw": _example_raw()})
+    assert (status, body) == (400, {"error": "unknown step pool"})
+    status, body = _post(url + "/choices", {"step": "node", "raw": _kvm_raw()})
+    assert (status, body) == (400, {"error": "unknown step node"})
+    assert fake_api.calls == []
+    for _, env, _ in kvm_setup_server.runner.calls:
+        assert TOKEN not in json.dumps(env)
+
+
+def test_setup_image_endpoint(kvm_setup_server):
+    url = kvm_setup_server.url + "/api/setup/image"
+    status, body = _post(url, {"raw": _kvm_raw()})
+    assert status == 200
+    assert body["present"] is True
+    status, body = _post(url, {"raw": _example_raw()})
+    assert (status, body) == (400, {"error": "image applies to KVM"})
+
+
+def test_setup_template_on_kvm_is_400(kvm_setup_server, fake_api):
+    status, body = _post(kvm_setup_server.url + "/api/setup/template", {"raw": _kvm_raw()})
+    assert (status, body) == (400, {"error": "template applies to Proxmox"})
+    assert fake_api.calls == []
+
+
+def test_setup_rehearse_kvm_without_token_runs_plan(kvm_setup_server):
+    status, result = _post(kvm_setup_server.url + "/api/setup/rehearse", {})
+    assert status == 200
+    assert result == {
+        "key": "providers.kvm",
+        "status": "pass",
+        "message": "tofu plan succeeded for one VM",
+    }
+    tofu = kvm_setup_server.runner.non_ssh()
+    assert [c[0][2] for c in tofu] == ["init", "plan"]
+    for _, env, _ in tofu:
+        assert "TF_VAR_proxmox_api_token" not in env
+
+
+def test_setup_rehearse_without_a_provider_is_409(setup_server):
+    raw = _example_raw()
+    del raw["default_provider"]
+    setup_server.config.write_text(yaml.safe_dump(raw, sort_keys=False))
+    status, body = _post(setup_server.url + "/api/setup/rehearse", {})
+    assert (status, body) == (409, {"error": "save the config first"})
+
+
+def test_setup_rehearse_kvm_keeps_the_process_token_out(state, tmp_path, monkeypatch, fake_api):
+    config = _setup_config(tmp_path, monkeypatch)
+    config.write_text(yaml.safe_dump(_kvm_raw(), sort_keys=False))
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "olab-state"))
+    monkeypatch.setenv("OLAB_HOME", str(ROOT))
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    runner = FakeRunner(stdout={"ssh": kvm_host()})
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        status, result = _post(url + "/api/setup/rehearse", {})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert (status, result["status"]) == (200, "pass")
+    assert {c[0][0] for c in runner.calls} == {"ssh", "tofu"}
+    for _, env, _ in runner.calls:
+        assert "PROXMOX_VE_API_TOKEN" not in env
+        assert TOKEN not in env.values()
+
+
+def test_setup_body_provider_routes_a_proxmox_default_raw_to_kvm(kvm_setup_server, fake_api):
+    url = kvm_setup_server.url + "/api/setup"
+    raw = _example_raw()
+    assert raw["default_provider"] == "proxmox"
+    body = {"step": "pool", "raw": raw, "provider": "kvm"}
+    status, answer = _post(url + "/check", body)
+    assert status == 200
+    assert {r["key"] for r in answer["results"]} == {"providers.kvm.storage_pool"}
+    status, answer = _post(url + "/choices", body)
+    assert (status, answer) == (200, {"pools": ["default"]})
+    status, answer = _post(url + "/image", {"raw": raw, "provider": "kvm"})
+    assert (status, answer["present"]) == (200, True)
+    assert fake_api.calls == []
+
+
+@pytest.mark.parametrize("provider", ["vmware", "", 3])
+def test_setup_unknown_body_provider_is_400(kvm_setup_server, provider):
+    body = {"step": "pool", "raw": _kvm_raw(), "provider": provider}
+    status, answer = _post(kvm_setup_server.url + "/api/setup/check", body)
+    assert (status, answer) == (400, {"error": f"unknown provider {provider}"})
+
+
+def test_setup_dry_run_as_proxmox_keeps_the_kvm_default(kvm_setup_server):
+    raw = _kvm_raw()
+    raw["providers"]["proxmox"] = _example_raw()["providers"]["proxmox"]
+    body = {"raw": raw, "dry_run": True, "provider": "proxmox"}
+    status, answer = _post(kvm_setup_server.url + "/api/setup/save", body)
+    assert status == 200
+    changed = [x for x in answer["diff"].splitlines() if x[:1] in "+-" and x[:3] not in "+++---"]
+    assert changed and not [x for x in changed if "default_provider" in x]
+    assert answer["error"] is None
+
+
+def test_setup_rehearse_follows_the_body_provider(kvm_setup_server):
+    url = kvm_setup_server.url + "/api/setup/rehearse"
+    status, answer = _post(url, {"provider": "proxmox"})
+    assert (status, answer) == (409, {"error": "save the config first"})
+    status, answer = _post(url, {"provider": "kvm"})
+    assert (status, answer["status"]) == (200, "pass")
+
+
+def test_setup_page_names_the_provider_and_keeps_the_default(server):
+    _, _, body = _get(server + "/setup")
+    assert b"provider: state.provider" in body
+    # default_provider is written only when the file has none, or when this page wrote it.
+    assert body.count(b"state.raw.default_provider = ") == 2
+    assert b"if (!state.raw.default_provider) {" in body
+    assert b"if (state.ownsDefault) state.raw.default_provider = provider;" in body

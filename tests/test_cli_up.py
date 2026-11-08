@@ -21,6 +21,7 @@ from tests.helpers import (
     EXAMPLE_API,
     FIXTURE,
     OUTSIDE_API,
+    POOL_XML,
     ROOT,
     TOKEN,
     FakeRunner,
@@ -28,6 +29,8 @@ from tests.helpers import (
     _spec,
     gateway_spec_file,
     is_gate_probe,
+    kvm_host,
+    remote_command,
 )
 
 
@@ -136,7 +139,7 @@ def test_failed_subprocess_exit_1(lab, capsys):
 
 
 def test_up_kvm_has_no_token(lab):
-    r = FakeRunner()
+    r = FakeRunner(stdout={"ssh": kvm_host()})
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
     for argv, env, _ in r.calls:
         if argv[0] == "tofu":
@@ -302,7 +305,8 @@ def test_kvm_pool_path_parses_dir_pool(lab):
     r = FakeRunner()
     assert cli._kvm_pool_path(r, pcfg, cfg) == "/storage"
     argv, env, _ = r.calls[0]
-    assert argv[0] == "ssh" and argv[-3:] == ["virsh", "pool-dumpxml", pcfg.storage_pool]
+    assert argv[0] == "ssh"
+    assert argv[-5:] == ["virsh", "--connect", "qemu:///system", "pool-dumpxml", pcfg.storage_pool]
     assert "root@kvm.example.net" in argv
     assert "PROXMOX_VE_API_TOKEN" not in env
 
@@ -324,17 +328,19 @@ def test_kvm_pool_path_rejects_missing_path(lab):
 
 def test_up_kvm_logical_pool_exit_2_before_tofu(lab, capsys):
     xml = "<pool type='logical'><name>default</name></pool>"
-    r = FakeRunner(stdout={"ssh": xml})
+    r = FakeRunner(stdout={"ssh": kvm_host({"pool-dumpxml": xml})})
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 2
     assert r.argv0s() == []
 
 
 def test_up_kvm_resolves_pool_before_tofu(lab):
-    r = FakeRunner()
+    r = FakeRunner(stdout={"ssh": kvm_host({"pool-dumpxml": POOL_XML})})
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
-    first = r.calls[0][0]
-    assert first[0] == "ssh" and "pool-dumpxml" in first
-    assert [a[0] for a, _, _ in r.calls].index("tofu") > 0
+    calls = [a for a, _, _ in r.calls]
+    # The gate runs pool-dumpxml as one remote command; the pool path lookup as argv parts.
+    lookup = next(i for i, a in enumerate(calls) if "pool-dumpxml" in a)
+    assert calls[lookup][0] == "ssh"
+    assert [a[0] for a in calls].index("tofu") > lookup
     tfvars = next(lab["state"].rglob("olab.auto.tfvars.json"))
     base = json.loads(tfvars.read_text())["base_volume"]
     assert base == "/storage/olab-ubuntu-26.04-20260927.qcow2"
@@ -638,7 +644,7 @@ def test_up_without_numa_runs_no_taskset(lab):
 
 def test_up_kvm_numa_runs_no_taskset(lab, capsys):
     _numa_lab(lab, "kvm")
-    r = FakeRunner()
+    r = FakeRunner(stdout={"ssh": kvm_host()})
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
     assert "numa node" in capsys.readouterr().out
     assert _taskset_calls(r) == []
@@ -660,9 +666,27 @@ def test_up_gate_stops_before_tofu_on_wrong_storage(lab, capsys):
     assert "providers.proxmox.storage" in err
 
 
-def test_up_kvm_runs_no_gate(lab):
-    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=FakeRunner()) == 0
+def test_up_kvm_gate_passes_and_runs_tofu(lab):
+    r = FakeRunner(stdout={"ssh": kvm_host()})
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 0
     assert lab["api"].calls == []
+    commands = [remote_command(a) for a, _, _ in r.gate_probes()]
+    assert commands[:2] == ["true", "virsh --connect qemu:///system version"]
+    assert "virsh --connect qemu:///system vol-list default" in commands
+    order = [a[0] for a, _, _ in r.calls]
+    assert order.index("tofu") > len(r.gate_probes()) - 1
+    assert r.argv0s() == ["tofu", "tofu", "ansible-playbook"]
+    for _, env, _ in r.gate_probes():
+        assert env is not None and "PROXMOX_VE_API_TOKEN" not in env
+
+
+def test_up_kvm_gate_stops_before_tofu_on_missing_image(lab, capsys):
+    r = FakeRunner(stdout={"ssh": kvm_host({"vol-list": " Name  Path\n----\n"})})
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "kvm"], runner=r) == 2
+    assert r.argv0s() == []
+    err = capsys.readouterr().err
+    assert "check failed: base image not in pool default, run olab prepare --provider kvm" in err
+    assert "providers.kvm.storage_pool" in err
 
 
 def test_up_gate_ssh_env_has_no_token(lab):

@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from olab import setup
-from olab.checks import STEPS, check_step, choices, find_template
+from olab.checks import check_step, choices, find_image, find_template, provider_of, steps_for
 from olab.config import Config, ConfigError, ProviderConfig, load_config
 from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
 from olab.proxmox import ApiError
@@ -36,7 +36,7 @@ TFVARS = "tofu/olab.auto.tfvars.json"
 DEFAULT_PORT = 8480
 API = "/api/deployments"
 SETUP_API = "/api/setup"
-DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN"
+DEFAULT_TOKEN_ENV = setup.DEFAULT_TOKEN_ENV
 MAX_BODY = 1024 * 1024
 
 # The apps a lab publishes, in table order, by their URL path.
@@ -294,6 +294,11 @@ def _endpoint(raw: dict) -> Any:
     return pve.get("endpoint") if isinstance(pve, dict) else None
 
 
+def _provider(raw: Any) -> str:
+    """The provider the wizard configures in `raw`, Proxmox when it names none."""
+    return provider_of(raw) or "proxmox"
+
+
 def _same_endpoint(a: Any, b: Any) -> bool:
     return isinstance(a, str) and isinstance(b, str) and a.rstrip("/") == b.rstrip("/")
 
@@ -362,13 +367,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, _page("setup.html"), "text/html; charset=utf-8")
         elif path == SETUP_API:
             srv = self.server
+            state = setup.current(srv.config)
+            provider = _provider(state["raw"])
             extra = {
                 "path": str(srv.config),
                 "token_set": bool(srv.token),
                 "token_endpoint": srv.token_endpoint,
-                "steps": list(STEPS),
+                "provider": provider,
+                "steps": list(steps_for(provider)),
             }
-            self._json(setup.current(srv.config) | extra)
+            self._json(state | extra)
         elif path == API:
             self._json(list_deployments(root))
         elif path.startswith(API + "/"):
@@ -438,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith(SETUP_API + "/"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         what = path[len(SETUP_API) + 1 :]
-        if what not in ("token", "check", "choices", "save", "template", "rehearse"):
+        if what not in ("token", "check", "choices", "save", "template", "image", "rehearse"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         body = self._body()
         if body is None:
@@ -455,36 +463,56 @@ class Handler(BaseHTTPRequestHandler):
             srv.token_names.add(name)
             srv.env = _env_without(srv.token_names)
             return self._json({"ok": True})
+        # The page names the provider it edits, which need not be the config's default.
+        provider = body.get("provider")
+        if provider is not None and not (isinstance(provider, str) and steps_for(provider)):
+            return self._error(HTTPStatus.BAD_REQUEST, f"unknown provider {provider}")
         if what == "rehearse":
-            if not srv.token:
-                return self._error(HTTPStatus.CONFLICT, "paste the token first")
             try:
                 cfg = load_config(srv.config)
-                pcfg = cfg.provider("proxmox")
+                names = list(cfg.providers)
+                name = provider or cfg.default_provider or (names[0] if len(names) == 1 else None)
+                pcfg = cfg.provider(name) if name else None
             except ConfigError:
+                pcfg = None
+            if pcfg is None:
                 return self._error(HTTPStatus.CONFLICT, "save the config first")
-            # tofu sends the token to the saved endpoint.
-            if (token := self._token_for(pcfg.endpoint)) is None:
-                return self._error(HTTPStatus.CONFLICT, "paste the token first")
-            result = setup.rehearse(cfg, pcfg, token, srv.runner)
+            token = None
+            if pcfg.name == "proxmox":
+                # tofu sends the token to the saved endpoint.
+                if (token := self._token_for(pcfg.endpoint)) is None:
+                    return self._error(HTTPStatus.CONFLICT, "paste the token first")
+            result = setup.rehearse(cfg, pcfg, token, srv.runner, srv.env)
             return self._json(dataclasses.asdict(result))
         raw = body.get("raw")
         if not isinstance(raw, dict):
             return self._error(HTTPStatus.BAD_REQUEST, "raw must be a JSON object")
-        token = self._token_for(_endpoint(raw))
-        if what == "check":
+        provider = provider or _provider(raw)
+        # KVM reaches its host over ssh; no token goes anywhere for it.
+        token = self._token_for(_endpoint(raw)) if provider == "proxmox" else None
+        if what in ("check", "choices"):
             step = body.get("step")
-            if step not in STEPS:
+            if step not in steps_for(provider):
                 return self._error(HTTPStatus.BAD_REQUEST, f"unknown step {step}")
-            results = check_step(step, raw, token, srv.runner, srv.known_hosts, env=srv.env)
+        if what == "check":
+            results = check_step(
+                step, raw, token, srv.runner, srv.known_hosts, env=srv.env, provider=provider
+            )
             return self._json({"results": [dataclasses.asdict(r) for r in results]})
         if what == "choices":
             try:
-                return self._json(choices(str(body.get("step")), raw, token))
+                found = choices(step, raw, token, srv.runner, srv.known_hosts, srv.env, provider)
+                return self._json(found)
             except ApiError as exc:
                 return self._json({"error": str(exc)})
         if what == "template":
+            if provider != "proxmox":
+                return self._error(HTTPStatus.BAD_REQUEST, "template applies to Proxmox")
             return self._json(find_template(raw, token))
+        if what == "image":
+            if provider != "kvm":
+                return self._error(HTTPStatus.BAD_REQUEST, "image applies to KVM")
+            return self._json(find_image(raw, srv.runner, srv.known_hosts, srv.env))
         if body.get("dry_run"):
             return self._json(setup.plan_save(srv.config, raw))
         try:

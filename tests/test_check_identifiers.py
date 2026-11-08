@@ -70,3 +70,13 @@ def test_allows_four_part_package_versions(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     for text in (f"host {bad} here\n", f"host-{bad}\n", f"range: 203.0.113.1-{bad}\n"):
         assert run(tmp_path, text).returncode == 1, text
+
+
+def test_allows_netmasks(tmp_path):
+    mask = ".".join(["255", "255", "255", "0"])
+    r = run(tmp_path, f"<ip address='198.51.100.1' netmask='{mask}'/>\nmask {mask}\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    private = ".".join(["192", "168", "1", "1"])
+    # Only the 255 prefix marks a netmask; a private address after netmask= is still flagged.
+    assert run(tmp_path, f'netmask="{private}"\n').returncode == 1
+    assert run(tmp_path, f"host {private} here\n").returncode == 1

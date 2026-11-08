@@ -171,7 +171,7 @@ Provider endpoint, API token, jump host, storage pool, bridges, VLANs, SSH keys 
 ### One check module, three callers
 
 Decided for the config wizard (2026-11-08).
-`olab/checks.py` holds the checks of a Proxmox host against the config.
+`olab/checks.py` holds the checks of a Proxmox or KVM host against the config.
 Each check names the config key it covers and returns pass, warning or failure with a one-line message that says what to fix.
 It runs with the same token and SSH arguments the real run uses.
 Three callers share it:
@@ -182,10 +182,24 @@ Three callers share it:
 
 The gate runs on every `olab up`.
 No "last good" state is kept, because the host can change under an unchanged config.
-It holds only the deterministic checks: API reachable, token privileges, SSH to the jump host and the node, node and storage, snippets enabled, bridges, and the template VM.
+On Proxmox it holds only the deterministic checks: API reachable, token privileges, SSH to the jump host and the node, node and storage, snippets enabled, bridges, and the template VM.
 The free-address sweep and the VM id listing are left out, because a second lab on the same host owns addresses and ids in the range on purpose.
 The tofu rehearsal is left out because it is slow.
-For KVM and vSphere there are no checks yet, so the gate and `olab check` do nothing and say so.
+
+KVM has no API, so its checks run `virsh` and `ip -j` on the host over SSH to the jump host.
+virsh connects to `qemu:///session` when the provider `uri` path ends with `/session`, else to `qemu:///system`.
+The KVM gate holds: SSH to the jump host, `virsh version`, `/dev/kvm`, a storage pool that exists, is a dir, fs or netfs pool with a path and is active, the mgmt bridge or active libvirt network, the outside bridge or active network when set, and the base image volume in the pool.
+It runs group by group and stops at the first group that fails.
+`/dev/kvm` fails both the wizard and the gate, because the provider defines `kvm` domains with a host-passthrough CPU, which libvirt refuses without acceleration.
+Activity comes from the active-only `virsh pool-list --name` and `virsh net-list --name`.
+`virsh pool-info` prints its keys in the host's language, so it only adds the free space and the autostart warning when it can be read.
+The gate tests a bridge with `test -d /sys/class/net/<name>/bridge` and lists none, so it needs no iproute2.
+The wizard lists bridges with `ip -j` only when a bridge is configured.
+`olab prepare --provider kvm` creates a missing mgmt libvirt network and downloads the base image, and it reads the saved config.
+The wizard runs before that, so in the wizard a missing mgmt network and a missing base image are warnings.
+In the gate they fail and name `olab prepare --provider kvm`.
+
+For vSphere there are no checks yet, so the gate and `olab check` do nothing and say so.
 
 The token stays in the environment.
 The config names the variable, never the value.

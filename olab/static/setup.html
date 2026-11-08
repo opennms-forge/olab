@@ -221,6 +221,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .after { margin-top: 20px; }
 .after h3 { margin: 0 0 6px; font-size: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; }
+.radios { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 12px; }
+/* A provider block inside a grid lays its fields out as grid cells. */
+.grid > [data-provider] { display: contents; }
 </style>
 </head>
 <body>
@@ -232,15 +235,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 <p class="notice" id="notice" role="alert"></p>
 <main>
   <nav id="rail" aria-label="Setup steps">
-    <ol>
-      <li><button type="button"><span class="mark">1</span><span>Host</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">2</span><span>API token</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">3</span><span>SSH access</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">4</span><span>Node and storage</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">5</span><span>Networks</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">6</span><span>VM ids</span><span class="sr"></span></button></li>
-      <li><button type="button"><span class="mark">7</span><span>Save</span><span class="sr"></span></button></li>
-    </ol>
+    <ol id="rail-steps"></ol>
   </nav>
 
   <div id="pane">
@@ -249,24 +244,34 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 
     <section data-step="host" hidden>
       <h2 tabindex="-1">Host</h2>
-      <p>The machine olab creates the lab VMs on. olab talks to its API on port 8006 over HTTPS.</p>
-      <div class="where">
-        <h3>Where it comes from</h3>
-        <p>The address you open the Proxmox web interface with, without the port, for example <code>pve.example.net</code>. A full API address that contains <code>://</code> is used as it is.</p>
-        <p>Tick <b>insecure</b> only when the host still uses the self-signed certificate Proxmox installs. olab then skips the certificate check for the API, so anyone between you and the host could read the token.</p>
-      </div>
-      <label class="field"><span>Address</span>
-        <input type="text" id="address" autocomplete="off" spellcheck="false" placeholder="pve.example.net">
-      </label>
       <label class="field"><span>Hypervisor</span>
         <select id="hypervisor">
           <option value="proxmox" selected>Proxmox VE</option>
-          <option disabled>KVM, not in this version</option>
-          <option disabled>vSphere, not in this version</option>
+          <option value="kvm">KVM (libvirt)</option>
+          <option value="vmware" disabled>vSphere, not in this version</option>
         </select>
+        <small>Changing it starts the later steps over.</small>
       </label>
-      <label class="check-field">
-        <input type="checkbox" data-key="providers.proxmox.insecure" data-type="bool">
+      <div data-provider="proxmox">
+        <p>The machine olab creates the lab VMs on. olab talks to its API on port 8006 over HTTPS.</p>
+        <div class="where">
+          <h3>Where it comes from</h3>
+          <p>The address you open the Proxmox web interface with, without the port, for example <code>pve.example.net</code>. A full API address that contains <code>://</code> is used as it is.</p>
+          <p>Tick <b>insecure</b> only when the host still uses the self-signed certificate Proxmox installs. olab then skips the certificate check for the API, so anyone between you and the host could read the token.</p>
+        </div>
+      </div>
+      <div data-provider="kvm">
+        <p>The Linux machine with libvirt that olab creates the lab VMs on. olab reaches it over SSH. The check tests that its SSH port answers.</p>
+        <div class="where">
+          <h3>Where it comes from</h3>
+          <p>The host name or address you reach it with over SSH, for example <code>kvm.example.net</code>. olab logs in as <code>root</code>; write <code>user@host</code> for another user. Add <code>:port</code> when SSH does not listen on port 22.</p>
+        </div>
+      </div>
+      <label class="field"><span>Address</span>
+        <input type="text" id="address" autocomplete="off" spellcheck="false" placeholder="pve.example.net" data-ph-kvm="kvm.example.net">
+      </label>
+      <label class="check-field" data-provider="proxmox">
+        <input type="checkbox" data-key="providers.{p}.insecure" data-type="bool">
         <span><b>insecure</b>: accept the host's self-signed certificate</span>
       </label>
     </section>
@@ -288,14 +293,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <input type="password" id="token" autocomplete="new-password" spellcheck="false" placeholder="olab@pve!olab=…">
       </label>
       <label class="field"><span>Variable name</span>
-        <input type="text" data-key="providers.proxmox.api_token_env" autocomplete="off" spellcheck="false" placeholder="PROXMOX_VE_API_TOKEN">
+        <input type="text" data-key="providers.{p}.api_token_env" autocomplete="off" spellcheck="false" placeholder="PROXMOX_VE_API_TOKEN">
         <small>The config stores this name, never the token. Export the token under it before <code>olab up</code>.</small>
       </label>
     </section>
 
     <section data-step="ssh" hidden>
       <h2 tabindex="-1">SSH access</h2>
-      <p>olab uploads cloud-init snippets to the node and reaches the lab VMs through a jump host. Both need SSH as root with one key.</p>
+      <p data-provider="proxmox">olab uploads cloud-init snippets to the node and reaches the lab VMs through a jump host. Both need SSH as root with one key.</p>
+      <p data-provider="kvm">olab runs <code>virsh</code> on the host over SSH and reaches the lab VMs through it. Both need SSH as root with one key. The host needs libvirt installed.</p>
       <div class="where">
         <h3>Where it comes from</h3>
         <p>Run these on this machine. Skip the first line when the key exists.</p>
@@ -306,10 +312,20 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <input type="text" data-key="ssh_private_key" autocomplete="off" spellcheck="false" placeholder="~/.ssh/olab_ed25519">
         <small>Public key: <code id="pub"></code></small>
       </label>
-      <label class="field"><span>Jump host</span>
-        <input type="text" data-key="providers.proxmox.jump_host" autocomplete="off" spellcheck="false" placeholder="root@pve.example.net">
+      <label class="field" data-provider="proxmox"><span>Jump host</span>
+        <input type="text" data-key="providers.{p}.jump_host" autocomplete="off" spellcheck="false" placeholder="root@pve.example.net">
         <small>user@host, the Proxmox host itself by default.</small>
       </label>
+      <div data-provider="kvm">
+        <label class="field"><span>Jump host</span>
+          <input type="text" data-key="providers.{p}.jump_host" autocomplete="off" spellcheck="false" placeholder="root@kvm.example.net">
+          <small>user@host, the KVM host from step 1.</small>
+        </label>
+        <label class="field"><span>libvirt uri</span>
+          <input type="text" id="kvm-uri" data-key="providers.{p}.uri" autocomplete="off" spellcheck="false" placeholder="qemu+ssh://root@kvm.example.net/system">
+          <small>How OpenTofu reaches libvirt. Follows the jump host until you edit it.</small>
+        </label>
+      </div>
     </section>
 
     <section data-step="node" hidden>
@@ -321,47 +337,86 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       </div>
       <p class="hint" id="choices-node"></p>
       <label class="field"><span>Node</span>
-        <select id="node" data-key="providers.proxmox.node"></select>
+        <select id="node" data-key="providers.{p}.node"></select>
       </label>
       <label class="field"><span>Disk storage</span>
-        <select id="storage" data-key="providers.proxmox.storage"></select>
+        <select id="storage" data-key="providers.{p}.storage"></select>
       </label>
       <label class="field"><span>Snippets datastore</span>
-        <select id="snippets" data-key="providers.proxmox.snippets_datastore"></select>
+        <select id="snippets" data-key="providers.{p}.snippets_datastore"></select>
+      </label>
+    </section>
+
+    <section data-step="pool" hidden>
+      <h2 tabindex="-1">Storage pool</h2>
+      <p>The libvirt storage pool that holds the base image and the VM disks.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>olab lists the pools on the host with <code>virsh pool-list --all</code>. The pool must be a directory pool (type dir, fs or netfs) and running. Most hosts have one called <code>default</code>.</p>
+      </div>
+      <p class="hint" id="choices-pool"></p>
+      <label class="field"><span>Pool</span>
+        <select id="pool" data-key="providers.{p}.storage_pool"></select>
       </label>
     </section>
 
     <section data-step="networks" hidden>
       <h2 tabindex="-1">Networks</h2>
-      <p>Every VM gets an address on the mgmt network. The lab's own networks run as VLANs on the internal bridge.</p>
-      <div class="where">
+      <p data-provider="proxmox">Every VM gets an address on the mgmt network. The lab's own networks run as VLANs on the internal bridge.</p>
+      <p data-provider="kvm">Every VM gets an address on the mgmt network. olab creates the lab's own networks on the host. They only need an address block here.</p>
+      <div class="where" data-provider="proxmox">
         <h3>Where it comes from</h3>
         <p>The bridges come from the node. The mgmt cidr, gateway and DNS are prefilled from the node's own management interface. Pick a range of addresses in that network that nothing else uses.</p>
         <p>The internal bridge must be VLAN aware: <b>System → Network → <i>bridge</i> → VLAN aware</b>. The outside bridge is optional. A gateway VM uses it to reach the outside.</p>
       </div>
+      <div class="where" data-provider="kvm">
+        <h3>Where it comes from</h3>
+        <p>Pick <b>host bridge</b> when the host has a Linux bridge on your network, for example <code>br0</code>. The VMs then sit on that network, and the cidr and gateway are prefilled from the bridge.</p>
+        <p>Pick <b>libvirt network</b> on a host without such a bridge. Choose an existing network or type a new name, for example <code>olab-mgmt</code>. <code>olab prepare --provider kvm</code> creates a missing one as a NAT network with the cidr and gateway you enter here.</p>
+        <p>Pick a range of addresses in the mgmt network that nothing else uses. The outside network is optional. A gateway VM uses it to reach the outside.</p>
+      </div>
       <p class="hint" id="choices-networks"></p>
       <fieldset>
         <legend>mgmt</legend>
+        <div data-provider="kvm">
+          <div class="radios" role="radiogroup" aria-label="mgmt network kind">
+            <label><input type="radio" name="kvm-mgmt-kind" value="bridge" checked> host bridge</label>
+            <label><input type="radio" name="kvm-mgmt-kind" value="network"> libvirt network</label>
+          </div>
+        </div>
         <div class="grid">
-          <label class="field"><span>Bridge</span><select id="mgmt-bridge" data-key="providers.proxmox.mgmt.bridge"></select></label>
-          <label class="field"><span>VLAN</span><input type="text" inputmode="numeric" data-key="providers.proxmox.mgmt.vlan" data-type="int" placeholder="none"></label>
-          <label class="field"><span>cidr</span><input type="text" data-key="providers.proxmox.mgmt.cidr" spellcheck="false" placeholder="192.0.2.0/24"></label>
-          <label class="field"><span>Gateway</span><input type="text" data-key="providers.proxmox.mgmt.gateway" spellcheck="false" placeholder="192.0.2.1"></label>
-          <label class="field"><span>DNS</span><input type="text" data-key="providers.proxmox.mgmt.dns" data-type="list" spellcheck="false" placeholder="192.0.2.1"><small>Comma separated.</small></label>
-          <label class="field"><span>Range</span><input type="text" data-key="providers.proxmox.mgmt.range" spellcheck="false" placeholder="192.0.2.100-192.0.2.199"></label>
+          <div data-provider="proxmox">
+            <label class="field"><span>Bridge</span><select id="mgmt-bridge" data-key="providers.{p}.mgmt.bridge"></select></label>
+            <label class="field"><span>VLAN</span><input type="text" inputmode="numeric" data-key="providers.{p}.mgmt.vlan" data-type="int" placeholder="none"></label>
+          </div>
+          <div data-provider="kvm">
+            <label class="field" id="kvm-bridge-field"><span>Bridge</span><select id="kvm-mgmt-bridge" data-key="providers.{p}.mgmt.bridge"></select></label>
+            <label class="field" id="kvm-network-field" hidden><span>Network</span>
+              <input type="text" id="kvm-mgmt-network" list="kvm-network-list" data-key="providers.{p}.mgmt.network" autocomplete="off" spellcheck="false" placeholder="olab-mgmt">
+              <datalist id="kvm-network-list"></datalist>
+              <small>An existing network, or a new name.</small>
+            </label>
+          </div>
+          <label class="field"><span>cidr</span><input type="text" data-key="providers.{p}.mgmt.cidr" spellcheck="false" placeholder="192.0.2.0/24" data-ph-kvm="198.51.100.0/24"></label>
+          <label class="field"><span>Gateway</span><input type="text" data-key="providers.{p}.mgmt.gateway" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1"></label>
+          <label class="field"><span>DNS</span><input type="text" data-key="providers.{p}.mgmt.dns" data-type="list" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1"><small>Comma separated.</small></label>
+          <label class="field"><span>Range</span><input type="text" data-key="providers.{p}.mgmt.range" spellcheck="false" placeholder="192.0.2.100-192.0.2.199" data-ph-kvm="198.51.100.100-198.51.100.199"></label>
         </div>
       </fieldset>
       <fieldset>
         <legend>internal</legend>
         <div class="grid">
-          <label class="field"><span>Bridge</span><select id="internal-bridge" data-key="providers.proxmox.internal.bridge"></select></label>
-          <label class="field"><span>VLAN range</span><input type="text" data-key="providers.proxmox.internal.vlan_range" spellcheck="false" placeholder="3000-3099"></label>
-          <label class="field"><span>cidr</span><input type="text" data-key="providers.proxmox.internal.cidr" spellcheck="false" placeholder="198.18.0.0/16"></label>
+          <div data-provider="proxmox">
+            <label class="field"><span>Bridge</span><select id="internal-bridge" data-key="providers.{p}.internal.bridge"></select></label>
+            <label class="field"><span>VLAN range</span><input type="text" data-key="providers.{p}.internal.vlan_range" spellcheck="false" placeholder="3000-3099"></label>
+          </div>
+          <label class="field"><span>cidr</span><input type="text" data-key="providers.{p}.internal.cidr" spellcheck="false" placeholder="198.18.0.0/16"></label>
         </div>
       </fieldset>
       <fieldset>
         <legend>outside (optional)</legend>
-        <label class="field"><span>Bridge</span><select id="outside-bridge"></select></label>
+        <label class="field" data-provider="proxmox"><span>Bridge</span><select id="outside-bridge"></select></label>
+        <label class="field" data-provider="kvm"><span>Bridge or network</span><select id="kvm-outside"></select></label>
       </fieldset>
     </section>
 
@@ -373,8 +428,18 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <p>Your choice. The check lists the VMs that already have an id inside the range.</p>
       </div>
       <label class="field"><span>Range</span>
-        <input type="text" data-key="providers.proxmox.vm_id_range" spellcheck="false" placeholder="7000-7999">
+        <input type="text" data-key="providers.{p}.vm_id_range" spellcheck="false" placeholder="7000-7999">
       </label>
+    </section>
+
+    <section data-step="image" hidden>
+      <h2 tabindex="-1">Base image</h2>
+      <p>olab clones every VM from one base image in the storage pool. <code>olab prepare --provider kvm</code> downloads it into the pool. It also creates the mgmt network when you picked a libvirt network that does not exist yet.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p><code>olab prepare</code> reads the saved config, so on a new host the image is not there yet. The check then warns and you go on to Save. Run this there after Save, then press <b>Check image</b> on the Save step.</p>
+        <pre>olab prepare --provider kvm</pre>
+      </div>
     </section>
 
     <section data-step="save" hidden>
@@ -387,13 +452,19 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <ul class="results" id="save-result"></ul>
       <div class="after" id="after" hidden>
         <h3>Next</h3>
-        <p>Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
+        <p data-provider="proxmox">Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
+        <p data-provider="kvm">Run these in the shell you run olab from. <code>olab prepare --provider kvm</code> puts the base image into the pool and creates a missing mgmt network.</p>
         <pre id="cmds"></pre>
-        <div class="row">
+        <div class="row" data-provider="proxmox">
           <button type="button" id="template">Check template</button>
           <span class="hint">after <code>olab prepare</code>: finds the template VM and saves its id</span>
         </div>
-        <ul class="results" id="template-result"></ul>
+        <ul class="results" id="template-result" data-provider="proxmox"></ul>
+        <div class="row" data-provider="kvm">
+          <button type="button" id="image">Check image</button>
+          <span class="hint">after <code>olab prepare --provider kvm</code>: looks for the base image in the pool</span>
+        </div>
+        <ul class="results" id="image-result" data-provider="kvm"></ul>
         <div class="row">
           <button type="button" id="rehearse">Rehearse</button>
           <span class="hint">runs <code>tofu plan</code> for one VM, creates nothing, takes tens of seconds</span>
@@ -415,13 +486,25 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const STEPS = ["host", "token", "ssh", "node", "networks", "vm_ids", "save"];
+// The wizard steps of each provider, as olab web's steps_for has them.
+const STEPS_BY_PROVIDER = {
+  proxmox: ["host", "token", "ssh", "node", "networks", "vm_ids", "save"],
+  kvm: ["host", "ssh", "pool", "networks", "image", "save"],
+};
+const LABELS = {
+  host: "Host", token: "API token", ssh: "SSH access", node: "Node and storage", pool: "Pool",
+  networks: "Networks", vm_ids: "VM ids", image: "Image", save: "Save",
+};
+const PROVIDER_NAMES = { proxmox: "Proxmox VE", kvm: "KVM", vmware: "vSphere" };
 const PVE = "providers.proxmox";
 const ENDPOINT = `${PVE}.endpoint`;
 const TOKEN_ENV = `${PVE}.api_token_env`;
-const JUMP_HOST = `${PVE}.jump_host`;
 const NODE = `${PVE}.node`;
 const TEMPLATE = `${PVE}.template_vm_id`;
+const KVM = "providers.kvm";
+const KVM_JUMP_HOST = `${KVM}.jump_host`;
+const KVM_URI = `${KVM}.uri`;
+const KVM_POOL = `${KVM}.storage_pool`;
 const DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN";
 const DEFAULT_KEY = "~/.ssh/olab_ed25519";
 // Split so the page carries no full URL; the endpoint is built from what the person types.
@@ -430,6 +513,13 @@ const MARKS = { pass: "✓", warn: "!", fail: "✕" };
 
 const state = {
   raw: {},
+  provider: "proxmox",
+  steps: STEPS_BY_PROVIDER.proxmox,
+  supported: true,     // whether this version of the wizard knows the provider
+  created: {},         // provider -> its section was created by this page, not loaded from the file
+  ownsDefault: false,  // this page set default_provider, the file had none, so it follows the provider
+  kvmMgmt: "bridge",   // "bridge" or "network": what the KVM mgmt network is
+  uriTouched: false,   // the person edited the KVM uri, so it no longer follows the jump host
   tokenSet: false,
   tokenPasted: false,
   tokenEndpoint: null,  // the endpoint olab web uses the held token for
@@ -463,6 +553,26 @@ function setPath(obj, key, value) {
   else o[parts.at(-1)] = value;
 }
 
+// The config key of the selected provider's section.
+function pkey(suffix) {
+  return `providers.${state.provider}.${suffix}`;
+}
+
+// An input's config key, with {p} resolved to the selected provider.
+function keyOf(el) {
+  return el.dataset.key.replaceAll("{p}", state.provider);
+}
+
+// Whether an element belongs to the selected provider, or to every provider.
+function active(el) {
+  const block = el.closest("[data-provider]");
+  return !block || block.dataset.provider === state.provider;
+}
+
+function blank(v) {
+  return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length);
+}
+
 function endpointFor(address) {
   if (address.includes("://")) return address;
   // Keep a port the person typed; add the API port otherwise.
@@ -489,6 +599,44 @@ function hostOf(endpoint) {
     return endpoint ? new URL(endpoint).hostname : "";
   } catch {
     return "";
+  }
+}
+
+// user@host[:port] split at the last @, as olab splits a jump host.
+function splitJump(jump) {
+  const s = String(jump || "");
+  const at = s.lastIndexOf("@");
+  return at < 0 ? { user: "", host: s } : { user: s.slice(0, at), host: s.slice(at + 1) };
+}
+
+function uriFor(jump) {
+  return jump ? `qemu+ssh://${jump}/system` : undefined;
+}
+
+// The KVM uri follows the jump host until the person edits it.
+function syncUri() {
+  if (state.provider !== "kvm" || state.uriTouched) return;
+  setPath(state.raw, KVM_URI, uriFor(getPath(state.raw, KVM_JUMP_HOST)));
+}
+
+// Step 1's address, as the selected provider stores it.
+function readAddress() {
+  if (state.provider === "kvm") {
+    // root@ is the default writeAddress adds; any other user shows as typed.
+    const jump = getPath(state.raw, KVM_JUMP_HOST) || "";
+    const { user, host } = splitJump(jump);
+    return user === "root" ? host : jump;
+  }
+  return addressFor(getPath(state.raw, ENDPOINT));
+}
+
+function writeAddress(a) {
+  if (state.provider === "kvm") {
+    // An address with a user is the jump host as it is; root@ otherwise.
+    setPath(state.raw, KVM_JUMP_HOST, !a ? undefined : a.includes("@") ? a : `root@${a}`);
+    syncUri();
+  } else {
+    setPath(state.raw, ENDPOINT, a ? endpointFor(a) : undefined);
   }
 }
 
@@ -521,35 +669,88 @@ function writeInput(el, value) {
   }
 }
 
+// The KVM outside network as the select names it: "bridge:<name>", "network:<name>" or "".
+function kvmOutsideValue() {
+  const bridge = getPath(state.raw, `${KVM}.outside.bridge`);
+  if (bridge) return `bridge:${bridge}`;
+  const network = getPath(state.raw, `${KVM}.outside.network`);
+  return network ? `network:${network}` : "";
+}
+
+function ensureOutsideOption(select, value) {
+  if (!value || [...select.options].some(o => o.value === value)) return;
+  const [kind, name] = [value.slice(0, value.indexOf(":")), value.slice(value.indexOf(":") + 1)];
+  select.append(new Option(`${name} (${kind === "bridge" ? "bridge" : "libvirt network"})`, value));
+}
+
+// Show the KVM mgmt bridge or network field, as the radio says.
+function renderKvmMgmt() {
+  for (const r of document.querySelectorAll('input[name="kvm-mgmt-kind"]')) r.checked = r.value === state.kvmMgmt;
+  $("kvm-bridge-field").hidden = state.kvmMgmt !== "bridge";
+  $("kvm-network-field").hidden = state.kvmMgmt !== "network";
+}
+
 // Put every value from state.raw into its input.
 function fill() {
-  for (const el of document.querySelectorAll("[data-key]")) writeInput(el, getPath(state.raw, el.dataset.key));
-  $("address").value = addressFor(getPath(state.raw, ENDPOINT));
-  writeInput($("outside-bridge"), getPath(state.raw, `${PVE}.outside.bridge`));
+  for (const el of document.querySelectorAll("[data-key]")) {
+    if (active(el)) writeInput(el, getPath(state.raw, keyOf(el)));
+  }
+  $("hypervisor").value = state.provider;
+  $("address").value = readAddress();
+  if (state.provider === "kvm") {
+    const outside = $("kvm-outside");
+    if (!outside.options.length) outside.append(new Option("none", ""));
+    ensureOutsideOption(outside, kvmOutsideValue());
+    outside.value = kvmOutsideValue();
+    renderKvmMgmt();
+  } else {
+    writeInput($("outside-bridge"), getPath(state.raw, `${PVE}.outside.bridge`));
+  }
   updateSshHelp();
+}
+
+// Show the blocks of the selected provider and hide the others.
+function applyProvider() {
+  $("address").closest("label").hidden = !state.supported;
+  for (const el of document.querySelectorAll("#pane [data-provider]")) el.hidden = el.dataset.provider !== state.provider;
+  for (const el of document.querySelectorAll("[data-ph-kvm]")) {
+    el.dataset.phDefault ??= el.placeholder;
+    el.placeholder = state.provider === "kvm" ? el.dataset.phKvm : el.dataset.phDefault;
+  }
 }
 
 // Values a step starts from when the config has none.
 const DEFAULTS = {
-  host: () => [[`${PVE}.insecure`, false]],
-  token: () => [[TOKEN_ENV, DEFAULT_TOKEN_ENV]],
-  ssh: () => {
-    const host = hostOf(getPath(state.raw, ENDPOINT));
-    return [
+  proxmox: {
+    host: () => [[`${PVE}.insecure`, false]],
+    token: () => [[TOKEN_ENV, DEFAULT_TOKEN_ENV]],
+    ssh: () => {
+      const host = hostOf(getPath(state.raw, ENDPOINT));
+      return [
+        ["ssh_private_key", DEFAULT_KEY],
+        ["ssh_public_key", `${getPath(state.raw, "ssh_private_key") || DEFAULT_KEY}.pub`],
+        [`${PVE}.jump_host`, host ? `root@${host}` : undefined],
+      ];
+    },
+    networks: () => [
+      [`${PVE}.internal.vlan_range`, "3000-3099"],
+      [`${PVE}.internal.cidr`, "198.18.0.0/16"],
+    ],
+    vm_ids: () => [[`${PVE}.vm_id_range`, "7000-7999"]],
+  },
+  kvm: {
+    ssh: () => [
       ["ssh_private_key", DEFAULT_KEY],
       ["ssh_public_key", `${getPath(state.raw, "ssh_private_key") || DEFAULT_KEY}.pub`],
-      [JUMP_HOST, host ? `root@${host}` : undefined],
-    ];
+      [KVM_URI, uriFor(getPath(state.raw, KVM_JUMP_HOST))],
+    ],
+    networks: () => [[`${KVM}.internal.cidr`, "198.18.0.0/16"]],
   },
-  networks: () => [
-    [`${PVE}.internal.vlan_range`, "3000-3099"],
-    [`${PVE}.internal.cidr`, "198.18.0.0/16"],
-  ],
-  vm_ids: () => [[`${PVE}.vm_id_range`, "7000-7999"]],
 };
 
 function applyDefaults(step) {
-  for (const [key, value] of (DEFAULTS[step] || (() => []))()) {
+  const make = (DEFAULTS[state.provider] || {})[step] || (() => []);
+  for (const [key, value] of make()) {
     const now = getPath(state.raw, key);
     if ((now === undefined || now === null || now === "") && value !== undefined) setPath(state.raw, key, value);
   }
@@ -562,6 +763,7 @@ function notice(text) {
 }
 
 // POST a JSON body and return the answer, or null after showing why there is none.
+// Every body names the provider this page edits, which need not be the file's default.
 async function post(path, body) {
   notice("");
   let res;
@@ -569,7 +771,7 @@ async function post(path, body) {
     res = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, provider: state.provider }),
     });
   } catch (err) {
     notice(`Cannot reach olab web: ${err.message}`);
@@ -632,7 +834,7 @@ function renderResults(step) {
 
 // A step may be left forward when its last check, run after its last change, has no fail.
 function canLeave(i) {
-  const s = STEPS[i];
+  const s = state.steps[i];
   return Boolean(state.checked[s]) && state.status[s] !== "fail";
 }
 
@@ -641,9 +843,28 @@ function reachable(i) {
   return true;
 }
 
+// One rail button per step of the selected provider.
+function buildRail() {
+  $("rail-steps").replaceChildren(...state.steps.map((step, i) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    const mark = document.createElement("span");
+    mark.className = "mark";
+    const label = document.createElement("span");
+    label.textContent = LABELS[step] || step;
+    const sr = document.createElement("span");
+    sr.className = "sr";
+    b.append(mark, label, sr);
+    b.addEventListener("click", () => show(i));
+    li.append(b);
+    return li;
+  }));
+}
+
 function renderRail() {
   document.querySelectorAll("#rail button").forEach((b, i) => {
-    const st = state.status[STEPS[i]] || "todo";
+    const st = state.status[state.steps[i]] || "todo";
     const current = i === state.current;
     b.className = st + (current ? " current" : "");
     b.disabled = state.busy || !(i <= state.current || reachable(i));
@@ -658,12 +879,16 @@ function updateNav() {
   const i = state.current;
   $("back").disabled = state.busy || i === 0;
   $("next").disabled = state.busy || !canLeave(i);
-  $("check").disabled = state.busy;
+  $("check").disabled = state.busy || !state.supported;
+}
+
+function checkLabel(step) {
+  return step === "image" ? "Check image" : "Check";
 }
 
 function updateSshHelp() {
   const key = getPath(state.raw, "ssh_private_key") || DEFAULT_KEY;
-  const jump = getPath(state.raw, JUMP_HOST) || "root@<address>";
+  const jump = getPath(state.raw, pkey("jump_host")) || "root@<address>";
   $("ssh-cmds").textContent = `ssh-keygen -t ed25519 -f ${key}\nssh-copy-id -i ${key}.pub ${jump}`;
   $("pub").textContent = getPath(state.raw, "ssh_public_key") || `${key}.pub`;
 }
@@ -680,23 +905,32 @@ function renderToken() {
     : `The token is already in the environment olab web started with (${env}).`;
 }
 
+function stepNote(step) {
+  if (step === "host" && !state.supported) {
+    const name = PROVIDER_NAMES[state.provider] || state.provider;
+    return `The config names ${name}, which this wizard does not set up in this version. Pick Proxmox VE or KVM, or edit the file by hand.`;
+  }
+  return state.notes[step] || "";
+}
+
 function show(i) {
   state.current = i;
-  const step = STEPS[i];
+  const step = state.steps[i];
   applyDefaults(step);
   fill();
   renderToken();
   $("progress").hidden = true;
   for (const s of document.querySelectorAll("#pane section")) s.hidden = s.dataset.step !== step;
-  $("step-notice").textContent = state.notes[step] || "";
+  $("step-notice").textContent = stepNote(step);
   $("actions").hidden = step === "save";
+  $("check").textContent = checkLabel(step);
   $("nav").hidden = false;
   $("next").hidden = step === "save";
   renderResults(step);
   renderRail();
   updateNav();
   document.querySelector(`#pane section[data-step="${step}"] h2`).focus();
-  if (step === "node" || step === "networks") loadChoices(step);
+  if (step === "node" || step === "networks" || step === "pool") loadChoices(step);
   if (step === "save") planSave();
 }
 
@@ -704,7 +938,7 @@ function show(i) {
 // after it, no longer count, so the rail cannot jump past them.
 function touched(step) {
   state.version[step] = (state.version[step] || 0) + 1;
-  for (const s of STEPS.slice(STEPS.indexOf(step))) {
+  for (const s of state.steps.slice(state.steps.indexOf(step))) {
     state.checked[s] = false;
     state.status[s] = "todo";
   }
@@ -712,9 +946,61 @@ function touched(step) {
   // An earlier save no longer holds this value.
   $("after").hidden = true;
   $("save-result").replaceChildren();
-  if (step === STEPS[state.current]) renderResults(step);
+  if (step === state.steps[state.current]) renderResults(step);
   renderRail();
   updateNav();
+}
+
+// Use `provider`'s steps: an empty list leaves step 1 only, for a provider the wizard does not know.
+function setSteps(steps) {
+  state.supported = steps.length > 0;
+  state.steps = state.supported ? steps : ["host"];
+  buildRail();
+}
+
+// Give the provider a section to fill, remembering when the page made it.
+function ensureSection(provider) {
+  const section = getPath(state.raw, `providers.${provider}`);
+  if (section && typeof section === "object" && !Array.isArray(section)) return;
+  setPath(state.raw, `providers.${provider}`, {});
+  state.created[provider] = true;
+}
+
+function loadKvmState() {
+  state.kvmMgmt = getPath(state.raw, `${KVM}.mgmt.network`) ? "network" : "bridge";
+  const uri = getPath(state.raw, KVM_URI);
+  state.uriTouched = Boolean(uri) && uri !== uriFor(getPath(state.raw, KVM_JUMP_HOST));
+}
+
+// The person picked another hypervisor in step 1.
+function changeProvider(provider) {
+  const old = state.provider;
+  if (provider === old) return;
+  // A section loaded from the file stays; one this page made for the old provider goes.
+  if (state.created[old]) {
+    setPath(state.raw, `providers.${old}`, undefined);
+    delete state.created[old];
+  }
+  state.provider = provider;
+  // A default the file set stays, so a plain olab up keeps targeting it.
+  if (state.ownsDefault) state.raw.default_provider = provider;
+  ensureSection(provider);
+  if (provider === "kvm") loadKvmState();
+  // The old provider's results and notes say nothing about this one.
+  state.results = {};
+  state.notes = {};
+  setSteps(STEPS_BY_PROVIDER[provider] || []);
+  applyProvider();
+  applyDefaults("host");
+  fill();
+  $("step-notice").textContent = stepNote("host");
+}
+
+// A test for an answer that arrives after an await: true while the provider,
+// and the step when given, are still the ones the request was made for.
+function still(step) {
+  const provider = state.provider;
+  return () => state.provider === provider && (step === undefined || state.steps[state.current] === step);
 }
 
 // ---- dropdowns from the host ----
@@ -735,45 +1021,13 @@ function fillSelect(select, options, key, empty) {
   }
 }
 
-async function loadChoices(step) {
-  const note = $(`choices-${step}`);
-  note.textContent = step === "node" ? "Reading the nodes and storages…" : "Reading the bridges…";
-  const d = await post("/api/setup/choices", { step, raw: state.raw });
-  if (d === null) {
-    note.textContent = "";
-    return;
-  }
-  if (d.error) note.textContent = `olab could not list them: ${d.error}`;
-  else if (!Object.keys(d).length) {
-    note.textContent = step === "node"
-      ? "olab could not list the nodes. Check the host and token steps."
-      : "olab could not list the bridges. Check the node step.";
-  } else note.textContent = "";
-  if (step === "node") {
-    fillSelect($("node"), (d.nodes || []).map(n => ({ value: n, label: n })), NODE);
-    const storages = (d.storages || []).map(s => ({
-      value: s.name,
-      label: `${s.name} (${(s.content || []).join(", ") || "no content"}, ${s.avail_gib} GiB free)`,
-    }));
-    fillSelect($("storage"), storages, `${PVE}.storage`);
-    fillSelect($("snippets"), storages, `${PVE}.snippets_datastore`);
-    return;
-  }
-  const bridges = (d.bridges || []).map(b => ({
-    value: b.name,
-    label: [b.name, b.vlan_aware ? "VLAN aware" : null, b.cidr].filter(Boolean).join(", "),
-  }));
-  fillSelect($("mgmt-bridge"), bridges, `${PVE}.mgmt.bridge`);
-  fillSelect($("internal-bridge"), bridges, `${PVE}.internal.bridge`);
-  fillSelect($("outside-bridge"), bridges, `${PVE}.outside.bridge`, "none");
-  const suggested = d.suggested || {};
+// Fill the blank mgmt cidr, gateway and DNS from what the host suggests.
+function applySuggested(suggested) {
   let changed = false;
   for (const k of ["cidr", "gateway", "dns"]) {
-    const key = `${PVE}.mgmt.${k}`;
-    const now = getPath(state.raw, key);
-    const blank = now === undefined || now === null || now === "" || (Array.isArray(now) && !now.length);
+    const key = pkey(`mgmt.${k}`);
     const value = suggested[k];
-    if (blank && value !== undefined && value !== null && !(Array.isArray(value) && !value.length)) {
+    if (blank(getPath(state.raw, key)) && !blank(value)) {
       setPath(state.raw, key, value);
       changed = true;
     }
@@ -784,13 +1038,85 @@ async function loadChoices(step) {
   }
 }
 
+function loadingText(step) {
+  if (step === "node") return "Reading the nodes and storages…";
+  if (step === "pool") return "Reading the storage pools…";
+  return state.provider === "kvm" ? "Reading the bridges and networks…" : "Reading the bridges…";
+}
+
+function emptyText(step) {
+  if (step === "node") return "olab could not list the nodes. Check the host and token steps.";
+  if (step === "pool") return "olab could not list the pools. Check the SSH access step.";
+  return state.provider === "kvm"
+    ? "olab could not list the bridges and networks. Check the SSH access step."
+    : "olab could not list the bridges. Check the node step.";
+}
+
+async function loadChoices(step) {
+  const note = $(`choices-${step}`);
+  note.textContent = loadingText(step);
+  const current = still(step);
+  const d = await post("/api/setup/choices", { step, raw: state.raw });
+  // An answer for another provider or step must not write into this one.
+  if (!current()) return;
+  if (d === null) {
+    note.textContent = "";
+    return;
+  }
+  if (d.error) note.textContent = `olab could not list them: ${d.error}`;
+  else if (!Object.keys(d).length) note.textContent = emptyText(step);
+  else note.textContent = "";
+  if (step === "pool") {
+    fillSelect($("pool"), (d.pools || []).map(n => ({ value: n, label: n })), KVM_POOL);
+    return;
+  }
+  if (step === "node") {
+    fillSelect($("node"), (d.nodes || []).map(n => ({ value: n, label: n })), NODE);
+    const storages = (d.storages || []).map(s => ({
+      value: s.name,
+      label: `${s.name} (${(s.content || []).join(", ") || "no content"}, ${s.avail_gib} GiB free)`,
+    }));
+    fillSelect($("storage"), storages, `${PVE}.storage`);
+    fillSelect($("snippets"), storages, `${PVE}.snippets_datastore`);
+    return;
+  }
+  if (state.provider === "kvm") {
+    fillKvmNetworks(d.bridges || [], d.networks || []);
+  } else {
+    const bridges = (d.bridges || []).map(b => ({
+      value: b.name,
+      label: [b.name, b.vlan_aware ? "VLAN aware" : null, b.cidr].filter(Boolean).join(", "),
+    }));
+    fillSelect($("mgmt-bridge"), bridges, `${PVE}.mgmt.bridge`);
+    fillSelect($("internal-bridge"), bridges, `${PVE}.internal.bridge`);
+    fillSelect($("outside-bridge"), bridges, `${PVE}.outside.bridge`, "none");
+  }
+  applySuggested(d.suggested || {});
+}
+
+function fillKvmNetworks(bridges, networks) {
+  const names = list => list.map(n => ({ value: n, label: n }));
+  // Only the kind the radio picks gets a value; the other key stays absent.
+  fillSelect($("kvm-mgmt-bridge"), names(bridges), state.kvmMgmt === "bridge" ? `${KVM}.mgmt.bridge` : undefined);
+  $("kvm-network-list").replaceChildren(...networks.map(n => new Option(n, n)));
+  const outside = $("kvm-outside");
+  outside.replaceChildren(
+    new Option("none", ""),
+    ...bridges.map(n => new Option(`${n} (bridge)`, `bridge:${n}`)),
+    ...networks.map(n => new Option(`${n} (libvirt network)`, `network:${n}`)),
+  );
+  ensureOutsideOption(outside, kvmOutsideValue());
+  outside.value = kvmOutsideValue();
+}
+
 // ---- checks ----
 
 async function runCheck(step) {
   applyDefaults(step);
   const version = state.version[step] || 0;
+  const current = still();
   const d = await post("/api/setup/check", { step, raw: state.raw });
-  if (d === null || (state.version[step] || 0) !== version) return null;
+  if (d === null || !current() || (state.version[step] || 0) !== version) return null;
   const rs = d.results || [];
   state.results[step] = rs;
   state.checked[step] = true;
@@ -799,7 +1125,7 @@ async function runCheck(step) {
 }
 
 async function onCheck() {
-  const step = STEPS[state.current];
+  const step = state.steps[state.current];
   const btn = $("check");
   state.busy = true;
   btn.textContent = "Checking…";
@@ -825,7 +1151,7 @@ async function onCheck() {
     await runCheck(step);
   } finally {
     state.busy = false;
-    btn.textContent = "Check";
+    btn.textContent = checkLabel(step);
     renderResults(step);
     renderRail();
     updateNav();
@@ -837,7 +1163,9 @@ async function onCheck() {
 async function planSave() {
   $("diff").textContent = "Building the diff…";
   $("save").disabled = true;
+  const current = still("save");
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: true });
+  if (!current()) return;
   if (d === null) {
     $("diff").textContent = "";
     return;
@@ -848,16 +1176,21 @@ async function planSave() {
 }
 
 function showCommands() {
-  const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
-  $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
+  if (state.provider === "kvm") {
+    $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core-single.yml --provider kvm";
+  } else {
+    const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
+    $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
+  }
   $("after").hidden = false;
 }
 
 async function onSave() {
   $("save").disabled = true;
+  const current = still();
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: false });
   $("save").disabled = false;
-  if (d === null) return;
+  if (d === null || !current()) return;
   const text = d.written
     ? d.backup ? `Saved. The old file is kept as ${d.backup}.` : "Saved."
     : "Nothing changed. The file already holds these values.";
@@ -873,16 +1206,30 @@ async function onTemplate() {
   $("template").disabled = true;
   ul.replaceChildren(plainItem("Looking for the template VM…"));
   try {
+    const current = still();
     const d = await post("/api/setup/template", { raw: state.raw });
-    if (d === null) return ul.replaceChildren();
+    if (d === null || !current()) return ul.replaceChildren();
     const found = d.template_vm_id !== null && d.template_vm_id !== undefined;
     ul.replaceChildren(resultItem({ key: TEMPLATE, status: found ? "pass" : "warn", message: d.message }));
     if (!found) return;
     setPath(state.raw, TEMPLATE, d.template_vm_id);
     const s = await post("/api/setup/save", { raw: state.raw, dry_run: false });
-    if (s !== null) ul.append(plainItem(s.written ? "Saved template_vm_id to the config." : "The config already holds this template_vm_id."));
+    if (s !== null && current()) ul.append(plainItem(s.written ? "Saved template_vm_id to the config." : "The config already holds this template_vm_id."));
   } finally {
     $("template").disabled = false;
+  }
+}
+
+async function onImage() {
+  const ul = $("image-result");
+  $("image").disabled = true;
+  ul.replaceChildren(plainItem("Looking for the base image in the pool…"));
+  try {
+    const current = still();
+    const d = await post("/api/setup/image", { raw: state.raw });
+    ul.replaceChildren(...(d === null || !current() ? [] : [resultItem({ key: KVM_POOL, status: d.present ? "pass" : "warn", message: d.message })]));
+  } finally {
+    $("image").disabled = false;
   }
 }
 
@@ -902,26 +1249,27 @@ async function onRehearse() {
 
 // The step whose keys a config error path names; step 1 when none does.
 function stepForPath(path) {
-  const p = String(path || "").replace(/^providers\./, "").replace(/^proxmox\./, "");
+  const p = String(path || "").replace(/^providers\.[^.]+\./, "");
   const owner = {
     endpoint: "host", insecure: "host", api_token_env: "token",
-    ssh_private_key: "ssh", ssh_public_key: "ssh", jump_host: "ssh",
-    node: "node", storage: "node", snippets_datastore: "node",
+    ssh_private_key: "ssh", ssh_public_key: "ssh", jump_host: "ssh", uri: "ssh",
+    node: "node", storage: "node", snippets_datastore: "node", storage_pool: "pool",
     mgmt: "networks", internal: "networks", outside: "networks",
     vm_id_range: "vm_ids", template_vm_id: "vm_ids",
   }[p.split(".")[0]];
-  return STEPS.indexOf(owner || "host");
+  return Math.max(state.steps.indexOf(owner || "host"), 0);
 }
 
-// Check steps 1 to 6 in order and open the first that fails, or Save when none does.
+// Check the steps before Save in order and open the first that fails, or Save when none does.
 async function editMode(stopAt) {
   for (const s of document.querySelectorAll("#pane section")) s.hidden = true;
   const progress = $("progress");
   progress.hidden = false;
   state.busy = true;
+  const last = state.steps.indexOf("save");
   try {
-    for (let i = 0; i < STEPS.indexOf("save"); i++) {
-      const step = STEPS[i];
+    for (let i = 0; i < last; i++) {
+      const step = state.steps[i];
       state.current = i;
       renderRail();
       if (step === "token" && !tokenHeld()) {
@@ -930,11 +1278,11 @@ async function editMode(stopAt) {
           : "olab web started without the token in its environment, so it cannot check the host. Paste the token to go on.";
         return i;
       }
-      progress.textContent = `Checking the saved config, step ${i + 1} of 6…`;
+      progress.textContent = `Checking the saved config, step ${i + 1} of ${last}…`;
       const rs = await runCheck(step);
       if (rs === null || state.status[step] === "fail" || i === stopAt) return i;
     }
-    return STEPS.indexOf("save");
+    return last;
   } finally {
     state.busy = false;
   }
@@ -960,14 +1308,23 @@ async function load() {
   state.raw = s.raw && typeof s.raw === "object" ? s.raw : {};
   state.tokenSet = Boolean(s.token_set);
   state.tokenEndpoint = s.token_endpoint || null;
-  const pve = getPath(state.raw, PVE);
-  const editing = Boolean(s.exists && pve && typeof pve === "object");
-  if (!pve || typeof pve !== "object") setPath(state.raw, PVE, {});
-  if (!state.raw.default_provider) state.raw.default_provider = "proxmox";
+  state.provider = typeof s.provider === "string" && s.provider ? s.provider : "proxmox";
+  const steps = Array.isArray(s.steps) ? s.steps : STEPS_BY_PROVIDER[state.provider] || [];
+  const section = getPath(state.raw, `providers.${state.provider}`);
+  const editing = Boolean(s.exists && section && typeof section === "object" && steps.length);
+  ensureSection(state.provider);
+  // Each request names the provider; default_provider is set only when the file has none.
+  if (!state.raw.default_provider) {
+    state.raw.default_provider = state.provider;
+    state.ownsDefault = true;
+  }
+  if (state.provider === "kvm") loadKvmState();
+  setSteps(steps);
+  applyProvider();
   let errorStep = -1;
   if (s.error) {
     errorStep = stepForPath(s.error.path);
-    state.notes[STEPS[errorStep]] = `The config does not load: ${s.error.path ? s.error.path + ": " : ""}${s.error.message}`;
+    state.notes[state.steps[errorStep]] = `The config does not load: ${s.error.path ? s.error.path + ": " : ""}${s.error.message}`;
   }
   fill();
   show(editing ? await editMode(errorStep) : Math.max(errorStep, 0));
@@ -980,31 +1337,55 @@ document.addEventListener("input", e => {
   const section = el.closest && el.closest("[data-step]");
   if (!section) return;
   const step = section.dataset.step;
-  if (el.id === "address") {
-    const a = el.value.trim();
-    setPath(state.raw, ENDPOINT, a ? endpointFor(a) : undefined);
+  if (el.id === "hypervisor") {
+    changeProvider(el.value);
+  } else if (el.id === "address") {
+    writeAddress(el.value.trim());
   } else if (el.id === "outside-bridge") {
     if (el.value) setPath(state.raw, `${PVE}.outside.bridge`, el.value);
     else setPath(state.raw, `${PVE}.outside`, undefined);
+  } else if (el.id === "kvm-outside") {
+    setPath(state.raw, `${KVM}.outside`, undefined);
+    const at = el.value.indexOf(":");
+    if (at > 0) setPath(state.raw, `${KVM}.outside.${el.value.slice(0, at)}`, el.value.slice(at + 1));
+  } else if (el.name === "kvm-mgmt-kind") {
+    // A KVM mgmt network is a host bridge or a libvirt network, never both.
+    state.kvmMgmt = el.value;
+    const other = el.value === "bridge" ? "network" : "bridge";
+    setPath(state.raw, `${KVM}.mgmt.${other}`, undefined);
+    const input = el.value === "bridge" ? $("kvm-mgmt-bridge") : $("kvm-mgmt-network");
+    setPath(state.raw, `${KVM}.mgmt.${el.value}`, readInput(input));
+    renderKvmMgmt();
   } else if (el.dataset.key) {
+    const key = keyOf(el);
     const value = readInput(el);
-    setPath(state.raw, el.dataset.key, Array.isArray(value) && !value.length ? undefined : value);
-    if (el.dataset.key === "ssh_private_key") setPath(state.raw, "ssh_public_key", value ? `${value}.pub` : undefined);
-    if (el.dataset.key === TOKEN_ENV) renderToken();
+    setPath(state.raw, key, Array.isArray(value) && !value.length ? undefined : value);
+    if (key === "ssh_private_key") setPath(state.raw, "ssh_public_key", value ? `${value}.pub` : undefined);
+    if (key === TOKEN_ENV) renderToken();
+    if (key === KVM_URI) state.uriTouched = value !== undefined;
+    if (key === KVM_JUMP_HOST) {
+      syncUri();
+      writeInput($("kvm-uri"), getPath(state.raw, KVM_URI));
+    }
   } else if (el.id !== "token") {
     return;
   }
   touched(step);
   if (step === "ssh") updateSshHelp();
   if (el.id === "node") loadChoices("node");
+  // A new mgmt bridge may fill a blank cidr and gateway.
+  if (el.id === "kvm-mgmt-bridge" || el.name === "kvm-mgmt-kind") loadChoices("networks");
 });
 
-document.querySelectorAll("#rail button").forEach((b, i) => b.addEventListener("click", () => show(i)));
+// A typed network name asks the host once it is complete, not on every key.
+$("kvm-mgmt-network").addEventListener("change", () => loadChoices("networks"));
+
 $("check").addEventListener("click", onCheck);
 $("back").addEventListener("click", () => show(state.current - 1));
 $("next").addEventListener("click", () => show(state.current + 1));
 $("save").addEventListener("click", onSave);
 $("template").addEventListener("click", onTemplate);
+$("image").addEventListener("click", onImage);
 $("rehearse").addEventListener("click", onRehearse);
 load().catch(err => notice(`The page failed to start: ${err.message}`));
 </script>

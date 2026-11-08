@@ -2,23 +2,30 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
 import json
+import socket
 
 import pytest
 import yaml
 
 from olab.checks import (
     GUEST_AGENT_PRIVILEGES,
+    MGMT_BRIDGE,
     REQUIRED_PRIVILEGES,
     STEPS,
     CheckResult,
     check_step,
     choices,
     failed,
+    find_image,
     gate,
+    key,
+    provider_of,
+    steps_for,
 )
 from olab.config import load_config
 from olab.proxmox import ApiError
-from tests.helpers import EXAMPLE, EXAMPLE_API, TOKEN, FakeRunner
+from olab.run import RunError
+from tests.helpers import EXAMPLE, EXAMPLE_API, KVM_HOST, TOKEN, FakeRunner, kvm_host
 
 EXAMPLE_RAW = yaml.safe_load(EXAMPLE.read_text())
 
@@ -564,10 +571,11 @@ def test_gate_template_not_a_template_fails(fake_api, tmp_path, monkeypatch):
     ]
 
 
-def test_gate_other_provider_is_empty(fake_api, tmp_path, monkeypatch):
+def test_gate_vmware_is_empty(fake_api, tmp_path, monkeypatch):
     cfg = gate_config(tmp_path, monkeypatch)
-    assert gate(cfg, cfg.provider("kvm"), FakeRunner(), KNOWN) == []
-    assert fake_api.calls == []
+    r = FakeRunner()
+    assert gate(cfg, cfg.provider("vmware"), r, KNOWN) == []
+    assert fake_api.calls == [] and r.calls == []
 
 
 def odd_answers():
@@ -608,3 +616,556 @@ def test_null_nodes_and_network_fail(fake_api, tmp_path):
     assert networks[f"{PVE}.mgmt.bridge"].status == "fail"
     assert networks[f"{PVE}.internal.bridge"].status == "fail"
     assert choices("networks", raw, TOKEN) == {}
+
+
+def test_key_and_steps_for():
+    assert key("kvm", "mgmt.bridge") == "providers.kvm.mgmt.bridge"
+    assert MGMT_BRIDGE == key("proxmox", "mgmt.bridge")
+    assert steps_for("kvm") == ("host", "ssh", "pool", "networks", "image", "save")
+    assert steps_for("proxmox") == STEPS and steps_for("vmware") == ()
+
+
+def test_provider_of():
+    assert (
+        provider_of({"default_provider": "kvm", "providers": {"kvm": {}, "proxmox": {}}}) == "kvm"
+    )
+    assert provider_of({"providers": {"kvm": {}}}) == "kvm"
+    assert provider_of({}) is None
+
+
+KVM = "providers.kvm"
+KVM_POOL_INFO = KVM_HOST["pool-info"]
+LOGICAL_POOL = "<pool type='logical'><target><path>/dev/vg0</path></target></pool>"
+
+
+def kvm_raw(tmp_path, **section):
+    """The example config with KVM as the default provider and a key file in tmp_path."""
+    raw = raw_with_key(tmp_path)
+    raw["default_provider"] = "kvm"
+    raw["providers"]["kvm"].update(section)
+    return raw
+
+
+def kvm_check(step, raw, overrides=None):
+    runner = FakeRunner(stdout={"ssh": kvm_host(overrides)})
+    return check_step(step, raw, None, runner, KNOWN), runner
+
+
+def closed_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_host_step_tcp_refused_fails(tmp_path):
+    port = closed_port()
+    raw = kvm_raw(tmp_path, jump_host=f"root@127.0.0.1:{port}")
+    [r] = check_step("host", raw, None, FakeRunner(), KNOWN)
+    assert (r.key, r.status) == (f"{KVM}.jump_host", "fail")
+    assert r.message.startswith(f"127.0.0.1:{port} does not answer: ")
+
+
+def test_host_step_open_port_passes(tmp_path):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        raw = kvm_raw(tmp_path, jump_host=f"root@127.0.0.1:{s.getsockname()[1]}")
+        r = check_step("host", raw, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{KVM}.jump_host", "pass", "ssh port answers")]
+
+
+def test_host_step_defaults_to_port_22(tmp_path, monkeypatch):
+    seen = []
+
+    def connect(address, timeout):
+        seen.append((address, timeout))
+        return socket.socket()
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    [r] = check_step("host", kvm_raw(tmp_path), None, FakeRunner(), KNOWN)
+    assert seen == [(("kvm.example.net", 22), 5)]
+    assert r.status == "pass"
+
+
+def test_host_step_missing_jump_host_fails(tmp_path):
+    raw = kvm_raw(tmp_path)
+    del raw["providers"]["kvm"]["jump_host"]
+    assert check_step("host", raw, None, FakeRunner(), KNOWN) == [
+        CheckResult(f"{KVM}.jump_host", "fail", "missing")
+    ]
+
+
+def test_ssh_kvm_passes(tmp_path):
+    results, runner = kvm_check("ssh", kvm_raw(tmp_path))
+    assert [(r.key, r.status) for r in results] == [
+        (f"{KVM}.jump_host", "pass"),
+        (f"{KVM}.jump_host", "pass"),
+        (f"{KVM}.jump_host", "pass"),
+        (f"{KVM}.uri", "pass"),
+    ]
+    assert results[0].message == "ssh as root@kvm.example.net works"
+    assert results[2].message == "/dev/kvm present"
+    assert runner.ssh_commands() == [
+        "true",
+        "virsh --connect qemu:///system version",
+        "test -e /dev/kvm",
+    ]
+
+
+def test_ssh_without_virsh_fails_with_install_hint(tmp_path):
+    results, _ = kvm_check("ssh", kvm_raw(tmp_path), {"version": RunError})
+    hint = (
+        "virsh failed on the host, install libvirt "
+        "(libvirt-clients and libvirt-daemon-system on Debian and Ubuntu)"
+    )
+    assert CheckResult(f"{KVM}.jump_host", "fail", hint) in results
+
+
+NO_KVM = "no /dev/kvm on the host, enable virtualization in the firmware or nested virtualization"
+
+
+def test_ssh_dev_kvm_missing_fails(tmp_path):
+    results, _ = kvm_check("ssh", kvm_raw(tmp_path), {"/dev/kvm": RunError})
+    assert failed(results) == [CheckResult(f"{KVM}.jump_host", "fail", NO_KVM)]
+
+
+def test_ssh_kvm_session_uri_connects_to_the_session(tmp_path):
+    raw = kvm_raw(tmp_path, uri="qemu+ssh://root@kvm.example.net/session")
+    results, runner = kvm_check("ssh", raw)
+    assert not failed(results)
+    assert runner.ssh_commands()[1] == "virsh --connect qemu:///session version"
+
+
+@pytest.mark.parametrize("uri", ["qemu+ssh://root@kvm.example.net/system", "qemu:///system"])
+def test_ssh_kvm_uri_prefixes_pass(tmp_path, uri):
+    results, _ = kvm_check("ssh", kvm_raw(tmp_path, uri=uri))
+    assert by_key(results)[f"{KVM}.uri"].status == "pass"
+
+
+def test_ssh_kvm_uri_other_scheme_fails(tmp_path):
+    results, _ = kvm_check("ssh", kvm_raw(tmp_path, uri="xen+ssh://root@kvm.example.net/"))
+    expected = CheckResult(f"{KVM}.uri", "fail", "uri must start with qemu+ssh:// or qemu:///")
+    assert expected in results
+
+
+def test_ssh_kvm_missing_uri_still_checks_the_host(tmp_path):
+    raw = kvm_raw(tmp_path)
+    del raw["providers"]["kvm"]["uri"]
+    results, runner = kvm_check("ssh", raw)
+    assert CheckResult(f"{KVM}.uri", "fail", "missing") in results
+    assert len(runner.ssh_commands()) == 3
+
+
+def test_ssh_kvm_jump_failure_short_circuits(tmp_path):
+    raw = kvm_raw(tmp_path)
+    runner = FakeRunner(fail_on="ssh")
+    [r] = check_step("ssh", raw, None, runner, KNOWN)
+    assert (r.key, r.status) == (f"{KVM}.jump_host", "fail")
+    assert r.message.startswith("ssh as root@kvm.example.net failed, run ssh-copy-id")
+    assert len(runner.calls) == 1
+
+
+def test_ssh_kvm_option_host_fails_without_ssh(tmp_path):
+    runner = FakeRunner()
+    results = check_step("ssh", kvm_raw(tmp_path, jump_host=OPTION), None, runner, KNOWN)
+    assert CheckResult(f"{KVM}.jump_host", "fail", f"{OPTION} is not a host name") in results
+    assert runner.calls == []
+
+
+def test_pool_passes_with_free_space(tmp_path):
+    results, runner = kvm_check("pool", kvm_raw(tmp_path))
+    assert results == [CheckResult(f"{KVM}.storage_pool", "pass", "900.00 GiB free")]
+    assert runner.ssh_commands() == [
+        "virsh --connect qemu:///system pool-dumpxml default",
+        "virsh --connect qemu:///system pool-list --name",
+        "virsh --connect qemu:///system pool-info default",
+    ]
+
+
+def test_pool_name_with_shell_characters_is_one_quoted_argument(tmp_path):
+    name = "a b; touch /tmp/x"
+    raw = kvm_raw(tmp_path, storage_pool=name)
+    results, runner = kvm_check("pool", raw, {"pool-list --name": f"{name}\n"})
+    assert results == [CheckResult(f"{KVM}.storage_pool", "pass", "900.00 GiB free")]
+    assert runner.ssh_commands() == [
+        "virsh --connect qemu:///system pool-dumpxml 'a b; touch /tmp/x'",
+        "virsh --connect qemu:///system pool-list --name",
+        "virsh --connect qemu:///system pool-info 'a b; touch /tmp/x'",
+    ]
+    argv = runner.calls[0][0]
+    assert argv[-1] == "virsh --connect qemu:///system pool-dumpxml 'a b; touch /tmp/x'"
+
+
+def test_pool_not_found_names_the_pools(tmp_path):
+    raw = kvm_raw(tmp_path, storage_pool="olab")
+    results, _ = kvm_check("pool", raw, {"pool-dumpxml": RunError})
+    hint = "pool olab not found, the host has default"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+def test_pool_not_a_dir_pool_fails(tmp_path):
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-dumpxml": LOGICAL_POOL})
+    hint = (
+        "pool default is type 'logical' with path /dev/vg0, "
+        "a dir, fs or netfs pool with a target path is required"
+    )
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+def test_pool_without_xml_fails(tmp_path):
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-dumpxml": "error"})
+    hint = "virsh pool-dumpxml default returned no pool XML"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+def test_pool_inactive_fails(tmp_path):
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-list --name": "olab\n"})
+    hint = "pool default is not active, run virsh pool-start default"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+def test_pool_without_autostart_warns(tmp_path):
+    info = KVM_POOL_INFO.replace("Autostart:      yes", "Autostart:      no")
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-info": info})
+    hint = "pool default does not autostart, run virsh pool-autostart default"
+    assert results == [
+        CheckResult(f"{KVM}.storage_pool", "warn", hint),
+        CheckResult(f"{KVM}.storage_pool", "pass", "900.00 GiB free"),
+    ]
+
+
+def test_pool_inactive_ignores_the_pool_info_state(tmp_path):
+    info = KVM_POOL_INFO.replace("running", "inactive")
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-info": info})
+    assert results == [CheckResult(f"{KVM}.storage_pool", "pass", "900.00 GiB free")]
+
+
+def test_pool_active_list_failure_fails(tmp_path):
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-list --name": RunError})
+    hint = "virsh pool-list failed on the host"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+# virsh pool-info under a German locale.
+TRANSLATED_POOL_INFO = (
+    "Name:           default\n"
+    "Zustand:        laufend\n"
+    "Automatischer Start: nein\n"
+    "Verfügbar:      900,00 GiB\n"
+)
+
+
+@pytest.mark.parametrize("info", [RunError, "garbage", TRANSLATED_POOL_INFO])
+def test_pool_info_unreadable_still_passes(tmp_path, info):
+    results, _ = kvm_check("pool", kvm_raw(tmp_path), {"pool-info": info})
+    assert results == [CheckResult(f"{KVM}.storage_pool", "pass", "pool default is active")]
+
+
+def test_pool_missing_keys_fail(tmp_path):
+    raw = kvm_raw(tmp_path)
+    del raw["providers"]["kvm"]["storage_pool"]
+    results, runner = kvm_check("pool", raw)
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", "missing")]
+    assert runner.calls == []
+
+
+def test_pool_choices_lists_names(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host({"pool-list": "default\nolab\n"})})
+    found = choices("pool", kvm_raw(tmp_path), None, runner, KNOWN)
+    assert found == {"pools": ["default", "olab"]}
+    assert runner.ssh_commands() == ["virsh --connect qemu:///system pool-list --all --name"]
+
+
+def test_pool_choices_on_ssh_failure_is_empty(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host({"pool-list": RunError})})
+    assert choices("pool", kvm_raw(tmp_path), None, runner, KNOWN) == {}
+
+
+def test_kvm_steps_never_raise_on_missing_keys():
+    raw = {"default_provider": "kvm", "providers": {"kvm": {}}}
+    for step in steps_for("kvm"):
+        for r in check_step(step, raw, None, FakeRunner(), KNOWN):
+            assert r.status == "fail"
+
+
+NETWORK_MGMT = {
+    "network": "olab-mgmt",
+    "cidr": "198.51.100.0/24",
+    "gateway": "198.51.100.1",
+    "dns": ["198.51.100.1"],
+    "range": "198.51.100.100-198.51.100.199",
+}
+LIST_BRIDGES = "ip -j link show type bridge"
+LIST_NETWORKS = "virsh --connect qemu:///system net-list --all --name"
+LIST_ACTIVE = "virsh --connect qemu:///system net-list --name"
+
+
+def test_networks_kvm_bridge_missing_fails(tmp_path):
+    raw = kvm_raw(tmp_path)
+    results, _ = kvm_check("networks", raw, {"link show": '[{"ifname":"virbr0"}]'})
+    hint = "bridge br0 not found, the host has virbr0"
+    assert CheckResult(f"{KVM}.mgmt.bridge", "fail", hint) in results
+
+
+def test_networks_missing_mgmt_network_warns_before_prepare(tmp_path):
+    raw = kvm_raw(tmp_path, mgmt=NETWORK_MGMT)
+    results, runner = kvm_check("networks", raw, {"net-list": "default\n"})
+    hint = "network olab-mgmt does not exist yet, olab prepare --provider kvm creates it as NAT"
+    assert results == [CheckResult(f"{KVM}.mgmt.network", "warn", hint)]
+    assert runner.ssh_commands() == [LIST_NETWORKS, LIST_ACTIVE]
+
+
+def test_networks_missing_mgmt_network_still_checks_outside(tmp_path):
+    raw = kvm_raw(tmp_path, mgmt=NETWORK_MGMT, outside={"bridge": "br9"})
+    results, runner = kvm_check("networks", raw, {"net-list": "default\n"})
+    hint = "network olab-mgmt does not exist yet, olab prepare --provider kvm creates it as NAT"
+    assert results == [
+        CheckResult(f"{KVM}.mgmt.network", "warn", hint),
+        CheckResult(
+            f"{KVM}.outside.bridge", "fail", "bridge br9 not found, the host has br0, virbr0"
+        ),
+    ]
+    assert not [c for c in runner.ssh_commands() if "ping" in c]
+
+
+def test_networks_kvm_existing_network_pings(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "state"))
+    results, runner = kvm_check("networks", kvm_raw(tmp_path, mgmt=NETWORK_MGMT))
+    assert results == [
+        CheckResult(f"{KVM}.mgmt.network", "pass", "network olab-mgmt found"),
+        CheckResult(f"{KVM}.mgmt.gateway", "pass", "gateway 198.51.100.1 answers ping"),
+        CheckResult(f"{KVM}.mgmt.range", "pass", "no address in the range answers ping"),
+    ]
+    commands = runner.ssh_commands()
+    assert commands[:3] == [LIST_NETWORKS, LIST_ACTIVE, "ping -c 1 -W 1 198.51.100.1"]
+    assert commands[3].startswith("for a in 198.51.100.100 ")
+
+
+def test_networks_kvm_bridge_and_network_both_set_fails(tmp_path):
+    raw = kvm_raw(tmp_path)
+    raw["providers"]["kvm"]["mgmt"]["network"] = "olab-mgmt"
+    results, runner = kvm_check("networks", raw)
+    assert results == [CheckResult(f"{KVM}.mgmt", "fail", "set exactly one of bridge or network")]
+    assert runner.calls == []
+
+
+def test_networks_kvm_ip_failure_asks_for_iproute2(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "state"))
+    results, _ = kvm_check("networks", kvm_raw(tmp_path), {"link show": RunError})
+    hint = "ip failed on the host, install iproute2"
+    assert failed(results) == [CheckResult(f"{KVM}.mgmt.bridge", "fail", hint)]
+
+
+def test_networks_kvm_listing_failure_without_ssh_fails_on_jump_host(tmp_path):
+    results, _ = kvm_check("networks", kvm_raw(tmp_path), {"link show": RunError, "true": RunError})
+    hint = "ssh to root@kvm.example.net failed while listing bridges"
+    assert results == [CheckResult(f"{KVM}.jump_host", "fail", hint)]
+
+
+def test_networks_kvm_network_only_lists_no_bridges(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "state"))
+    raw = kvm_raw(tmp_path, mgmt=NETWORK_MGMT)
+    results, runner = kvm_check("networks", raw, {"link show": RunError})
+    assert not failed(results)
+    assert LIST_BRIDGES not in runner.ssh_commands()
+
+
+@pytest.mark.parametrize(
+    ("section", "path", "name"),
+    [
+        ({"mgmt": NETWORK_MGMT}, "mgmt.network", "olab-mgmt"),
+        ({"outside": {"network": "default"}}, "outside.network", "default"),
+    ],
+)
+def test_networks_kvm_inactive_network_fails(tmp_path, monkeypatch, section, path, name):
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "state"))
+    results, _ = kvm_check("networks", kvm_raw(tmp_path, **section), {"net-list --name": ""})
+    hint = f"network {name} is not active, run virsh net-start {name}"
+    assert CheckResult(f"{KVM}.{path}", "fail", hint) in results
+
+
+def test_networks_kvm_outside_network_missing_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "state"))
+    results, _ = kvm_check("networks", kvm_raw(tmp_path, outside={"network": "olab-out"}))
+    hint = "network olab-out not found, the host has default, olab-mgmt"
+    assert CheckResult(f"{KVM}.outside.network", "fail", hint) in results
+
+
+def test_choices_networks_kvm_suggests_from_bridge(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host()})
+    found = choices("networks", kvm_raw(tmp_path), None, runner, KNOWN)
+    assert found == {
+        "bridges": ["br0", "virbr0"],
+        "networks": ["default", "olab-mgmt"],
+        "suggested": {
+            "cidr": "198.51.100.0/24",
+            "gateway": "198.51.100.1",
+            "dns": ["198.51.100.1"],
+        },
+    }
+    assert runner.ssh_commands()[-2:] == [
+        "ip -j addr show br0",
+        "ip -j route show default dev br0",
+    ]
+
+
+def test_choices_networks_kvm_bridge_without_default_route_suggests_only_cidr(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host({"route show": "[]"})})
+    found = choices("networks", kvm_raw(tmp_path), None, runner, KNOWN)
+    assert found["suggested"] == {"cidr": "198.51.100.0/24"}
+
+
+def test_choices_networks_kvm_suggests_from_network(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host()})
+    found = choices("networks", kvm_raw(tmp_path, mgmt=NETWORK_MGMT), None, runner, KNOWN)
+    assert found["suggested"] == {
+        "cidr": "198.51.100.0/24",
+        "gateway": "198.51.100.1",
+        "dns": ["198.51.100.1"],
+    }
+    assert runner.ssh_commands()[-1] == "virsh --connect qemu:///system net-dumpxml olab-mgmt"
+
+
+def test_choices_networks_kvm_on_ssh_failure_is_empty(tmp_path):
+    runner = FakeRunner(stdout={"ssh": kvm_host({"net-list": RunError})})
+    assert choices("networks", kvm_raw(tmp_path), None, runner, KNOWN) == {}
+
+
+def test_image_present_passes(tmp_path):
+    results, runner = kvm_check("image", kvm_raw(tmp_path))
+    message = "base image olab-ubuntu-26.04-20260927 in pool default"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "pass", message)]
+    assert runner.ssh_commands() == ["virsh --connect qemu:///system vol-list default"]
+    found = find_image(kvm_raw(tmp_path), FakeRunner(stdout={"ssh": kvm_host()}), KNOWN, None)
+    assert found == {"present": True, "message": message}
+
+
+def test_image_missing_warns_before_prepare(tmp_path):
+    empty = {"vol-list": " Name  Path\n----\n"}
+    results, _ = kvm_check("image", kvm_raw(tmp_path), empty)
+    hint = (
+        "base image not in pool default yet, "
+        "run olab prepare --provider kvm after Save, then Check image"
+    )
+    assert results == [CheckResult(f"{KVM}.storage_pool", "warn", hint)]
+    runner = FakeRunner(stdout={"ssh": kvm_host(empty)})
+    assert find_image(kvm_raw(tmp_path), runner, KNOWN, None) == {"present": False, "message": hint}
+
+
+def test_image_ssh_failure_fails(tmp_path):
+    results, _ = kvm_check("image", kvm_raw(tmp_path), {"vol-list": RunError})
+    hint = "ssh to root@kvm.example.net failed"
+    assert results == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+    runner = FakeRunner(stdout={"ssh": kvm_host({"vol-list": RunError})})
+    assert find_image(kvm_raw(tmp_path), runner, KNOWN, None) == {"present": False, "message": hint}
+
+
+def kvm_gate(tmp_path, overrides=None, **section):
+    """Run the gate against the example KVM host for the example config with `section`."""
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(kvm_raw(tmp_path, **section)))
+    cfg = load_config(path)
+    runner = FakeRunner(stdout={"ssh": kvm_host(overrides)})
+    return gate(cfg, cfg.provider("kvm"), runner, KNOWN), runner
+
+
+def test_gate_kvm_all_ok_keys(fake_api, tmp_path):
+    results, runner = kvm_gate(tmp_path)
+    assert [x.key for x in results] == [
+        f"{KVM}.jump_host",
+        f"{KVM}.jump_host",
+        f"{KVM}.jump_host",
+        f"{KVM}.storage_pool",
+        f"{KVM}.mgmt.bridge",
+        f"{KVM}.storage_pool",
+    ]
+    assert all(x.status == "pass" for x in results)
+    commands = runner.ssh_commands()
+    assert commands[0] == "true"
+    allowed = ("virsh --connect qemu:///system", "test -e /dev/kvm", "test -d")
+    assert all(c == "true" or c.startswith(allowed) for c in commands)
+    assert "test -d /sys/class/net/br0/bridge" in commands
+    assert not [c for c in commands if "ip -j" in c or "ping" in c]
+    assert fake_api.calls == []
+
+
+def test_gate_kvm_without_dev_kvm_fails(tmp_path):
+    results, runner = kvm_gate(tmp_path, {"/dev/kvm": RunError})
+    assert failed(results) == [CheckResult(f"{KVM}.jump_host", "fail", NO_KVM)]
+    assert results[-1] == failed(results)[0]
+    assert not [c for c in runner.ssh_commands() if "pool-" in c]
+
+
+def test_gate_kvm_missing_bridge_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, {"test -d": RunError})
+    hint = "bridge br0 not found on the host"
+    assert failed(results) == [CheckResult(f"{KVM}.mgmt.bridge", "fail", hint)]
+
+
+def test_gate_kvm_quotes_the_bridge_name(tmp_path):
+    mgmt = {**NETWORK_MGMT, "bridge": "br0; x"}
+    del mgmt["network"]
+    _, runner = kvm_gate(tmp_path, mgmt=mgmt)
+    assert "test -d '/sys/class/net/br0; x/bridge'" in runner.ssh_commands()
+
+
+def test_gate_kvm_network_only_needs_no_iproute2(tmp_path):
+    results, runner = kvm_gate(tmp_path, {"link show": RunError}, mgmt=NETWORK_MGMT)
+    assert results and not failed(results)
+    assert not [c for c in runner.ssh_commands() if "ip -j" in c or "test -d" in c]
+
+
+def test_gate_kvm_inactive_mgmt_network_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, {"net-list --name": "default\n"}, mgmt=NETWORK_MGMT)
+    hint = "network olab-mgmt is not active, run virsh net-start olab-mgmt"
+    assert failed(results) == [CheckResult(f"{KVM}.mgmt.network", "fail", hint)]
+
+
+def test_gate_kvm_session_uri_connects_to_the_session(tmp_path):
+    results, runner = kvm_gate(tmp_path, uri="qemu+ssh://root@kvm.example.net/session")
+    assert not failed(results)
+    virsh = [c for c in runner.ssh_commands() if c.startswith("virsh")]
+    assert virsh and all(c.startswith("virsh --connect qemu:///session ") for c in virsh)
+
+
+def test_gate_kvm_pool_inactive(tmp_path):
+    results, runner = kvm_gate(tmp_path, {"pool-list --name": ""})
+    hint = "pool default is not active, run virsh pool-start default"
+    assert failed(results) == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+    assert results[-1].status == "fail"
+    assert not [c for c in runner.ssh_commands() if "vol-list" in c or "test -d" in c]
+
+
+def test_gate_kvm_missing_mgmt_network_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, {"net-list": "default\n"}, mgmt=NETWORK_MGMT)
+    hint = "network olab-mgmt does not exist, run olab prepare --provider kvm"
+    assert failed(results) == [CheckResult(f"{KVM}.mgmt.network", "fail", hint)]
+    assert all(x.status != "warn" for x in results)
+
+
+def test_gate_kvm_outside_network_missing_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, outside={"network": "olab-out"})
+    hint = "network olab-out not found, the host has default, olab-mgmt"
+    assert failed(results) == [CheckResult(f"{KVM}.outside.network", "fail", hint)]
+    assert results[-1].key == f"{KVM}.outside.network"
+
+
+def test_gate_kvm_drops_warnings(tmp_path):
+    info = KVM_POOL_INFO.replace("Autostart:      yes", "Autostart:      no")
+    results, _ = kvm_gate(tmp_path, {"pool-info": info})
+    assert all(x.status == "pass" for x in results)
+
+
+def test_gate_kvm_virsh_missing_fails_on_jump_host(tmp_path):
+    results, _ = kvm_gate(tmp_path, {"version": RunError})
+    assert [(x.key, x.status) for x in results] == [
+        (f"{KVM}.jump_host", "pass"),
+        (f"{KVM}.jump_host", "fail"),
+    ]
+    assert results[-1].message.startswith("virsh failed on the host, install libvirt")
+
+
+def test_gate_kvm_missing_image_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, {"vol-list": " Name  Path\n----\n"})
+    hint = "base image not in pool default, run olab prepare --provider kvm"
+    assert failed(results) == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]

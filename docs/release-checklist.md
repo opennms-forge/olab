@@ -26,8 +26,8 @@ Run every step with `--provider $P` if it is not your default.
    ```
    olab prepare --provider $P
    ```
-2. [ ] On Proxmox only, write the config with the wizard.
-   KVM and vSphere skip this step.
+2. [ ] On Proxmox and KVM, write the config with the wizard.
+   vSphere skips this step.
    Move your `config.yml` out of `~/.config/olab` so the directory holds no config, and unset the token.
    ```
    mv ~/.config/olab/config.yml ~/olab-config.yml.keep
@@ -35,16 +35,26 @@ Run every step with `--provider $P` if it is not your default.
    olab web
    ```
    Open the `/setup` URL it prints, `http://127.0.0.1:8480/setup`.
-   Complete the seven steps against the host, pasting the token in the API token step.
+
+   On Proxmox, complete the seven steps against the host, pasting the token in the API token step.
    Every check must be green.
    Save.
    In a second shell, run the `export` line and `olab prepare` that the page prints.
    `olab prepare` reports the template from step 1 as existing.
    Press Check template and confirm it saves the template id.
+
+   On KVM, choose KVM in the Host step and complete the six steps against the host: Host, SSH access, Pool, Networks, Image and Save.
+   In the Networks step, pick the host bridge `br0`, or a new libvirt network `olab-mgmt` to test the NAT path.
+   Every check must be green, except up to two warnings that `olab prepare` clears: a libvirt network that does not exist yet, and a base image not in the pool yet.
+   Step 1 has usually run `olab prepare` already, so these warnings rarely show.
+   Save.
+   In a second shell, run `olab prepare --provider kvm` as the page prints it.
+   Press Check image and confirm it reports the base image in the pool.
+
    Stop `olab web`.
    Keep the written config and the second shell for the rest of the run.
    ```
-   olab check
+   olab check --provider $P
    ```
    `olab check` prints `ok` on every line and exits 0.
    The next step's `olab up` runs with this config.

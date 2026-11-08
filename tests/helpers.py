@@ -113,20 +113,120 @@ class FakeApi:
         return answer
 
 
+# The example KVM host's dir pool, at the libvirt default path.
+KVM_POOL_XML = POOL_XML.replace("/storage", "/var/lib/libvirt/images")
+
+# Canned answers of the example KVM host, by a substring of the remote command.
+# The order matters: the first key the command contains wins.
+KVM_HOST: dict[str, str] = {
+    "version": (
+        "Compiled against library: libvirt 11.0.0\n"
+        "Using library: libvirt 11.0.0\n"
+        "Using API: QEMU 11.0.0\n"
+        "Running hypervisor: QEMU 9.2.0\n"
+    ),
+    # Active pools only; it precedes the `--all` listing, which it is not a substring of.
+    "pool-list --name": "default\n",
+    "pool-list": "default\n",
+    "pool-dumpxml": KVM_POOL_XML,
+    "pool-info": (
+        "Name:           default\n"
+        "State:          running\n"
+        "Persistent:     yes\n"
+        "Autostart:      yes\n"
+        "Capacity:       931.32 GiB\n"
+        "Allocation:     31.32 GiB\n"
+        "Available:      900.00 GiB\n"
+    ),
+    # Active networks only, matched before the `--all` listing.
+    "net-list --name": "default\nolab-mgmt\n",
+    "net-list": "default\nolab-mgmt\n",
+    "net-dumpxml": (
+        "<network><name>olab-mgmt</name>"
+        "<ip address='198.51.100.1' netmask='255.255.255.0'/></network>"
+    ),
+    "vol-list": (
+        " Name                               Path\n"
+        "-----------------------------------------------------------------------------\n"
+        " olab-ubuntu-26.04-20260927.qcow2   "
+        "/var/lib/libvirt/images/olab-ubuntu-26.04-20260927.qcow2\n"
+    ),
+    "link show": '[{"ifname":"br0"},{"ifname":"virbr0"}]',
+    "addr show": json.dumps(
+        [
+            {
+                "ifname": "br0",
+                "addr_info": [{"family": "inet", "local": "198.51.100.10", "prefixlen": 24}],
+            }
+        ]
+    ),
+    "route show": '[{"dst":"default","gateway":"198.51.100.1","dev":"br0"}]',
+    "/dev/kvm": "",
+    "test -d": "",
+    "true": "",
+}
+
+# ssh options that take a value, so the host is not mistaken for one.
+_SSH_VALUE_OPTIONS = frozenset({"-i", "-p", "-o", "-l", "-F", "-J", "-W"})
+
+
+def remote_command(argv: list[str]) -> str:
+    """Return the remote command of an ssh argv: the arguments after the host, joined."""
+    i = 1
+    while i < len(argv) and argv[i].startswith("-"):
+        i += 2 if argv[i] in _SSH_VALUE_OPTIONS else 1
+    return " ".join(argv[i + 1 :])
+
+
+def kvm_host(overrides: dict[str, Any] | None = None) -> Callable[[list[str]], str]:
+    """Return a responder for `FakeRunner.stdout["ssh"]` that plays the example KVM host.
+
+    `overrides` replaces an answer by its KVM_HOST key; the value RunError makes it fail.
+    """
+    overrides = overrides or {}
+    assert overrides.keys() <= KVM_HOST.keys(), (
+        f"unknown KVM_HOST keys {overrides.keys() - KVM_HOST.keys()}"
+    )
+    answers = {**KVM_HOST, **overrides}
+
+    def respond(argv: list[str]) -> str:
+        command = remote_command(argv)
+        for match in KVM_HOST:
+            if match in command:
+                answer = answers[match]
+                if answer is RunError:
+                    raise RunError(argv, 1)
+                return answer
+        return ""
+
+    return respond
+
+
+# How the remote commands of the KVM gate start; the Proxmox gate only runs `true`.
+_GATE_COMMANDS = ("virsh --connect qemu:///system", "test -e", "test -d")
+
+
 def is_gate_probe(argv: list[str]) -> bool:
-    """The `olab up` gate's ssh probes end in `true`; the SSH waits also set ConnectTimeout."""
-    return argv[0] == "ssh" and argv[-1] == "true" and "ConnectTimeout=5" not in argv
+    """The `olab up` gate's ssh probes run `true`, virsh, `test -e` or `test -d`.
+
+    The SSH waits also set ConnectTimeout.
+    """
+    if argv[0] != "ssh" or "ConnectTimeout=5" in argv:
+        return False
+    command = remote_command(argv)
+    return command == "true" or command.startswith(_GATE_COMMANDS)
 
 
 class FakeRunner:
     def __init__(
         self,
         fail_on: str | Callable[[list[str]], bool] | None = None,
-        stdout: dict[str, str] | None = None,
+        stdout: dict[str, str | Callable[[list[str]], str]] | None = None,
     ):
         """`fail_on` is an argv[0], or a predicate on the argv, that makes a run fail.
 
-        `stdout` maps argv[0] to the text returned for a capture run.
+        `stdout` maps argv[0] to the text returned for a capture run, or to a callable
+        that gets the argv and returns that text.
         A `virsh pool-dumpxml` call gets a dir pool at /storage unless scripted otherwise.
         """
         self.calls: list[tuple[list[str], dict | None, Path | None]] = []
@@ -143,8 +243,13 @@ class FakeRunner:
         if not capture:
             return None
         if argv[0] in self.stdout:
-            return self.stdout[argv[0]]
+            answer = self.stdout[argv[0]]
+            return answer(list(argv)) if callable(answer) else answer
         return POOL_XML if "pool-dumpxml" in argv else ""
+
+    def ssh_commands(self) -> list[str]:
+        """The remote command of every ssh call, in order."""
+        return [remote_command(a) for a, _, _ in self.calls if a[0] == "ssh"]
 
     def argv0s(self):
         return [a[0] for a, _, _ in self.non_ssh()]

@@ -12,7 +12,7 @@ from olab.allocate import AllocationError
 from olab.config import ConfigError, load_config
 from olab.run import RunError
 from olab.setup import rehearse
-from tests.helpers import EXAMPLE, TOKEN, FakeRunner
+from tests.helpers import EXAMPLE, TOKEN, FakeRunner, kvm_host
 
 STAMP = re.compile(r"config\.yml\.\d{8}T\d{6}")
 
@@ -83,7 +83,7 @@ def test_merge_keeps_other_providers_numa_outside_and_template():
     proxmox["node"] = "pve2"
     top = {"default_provider": "kvm", "api_token": "s3cret-value"}
 
-    new = setup.merge(old, proxmox, top)
+    new = setup.merge(old, "proxmox", proxmox, top)
 
     assert old == before
     assert "numa" not in proxmox
@@ -104,7 +104,7 @@ def test_merge_new_values_win_over_old():
     proxmox = copy.deepcopy(old["providers"]["proxmox"])
     proxmox["template_vm_id"] = 9200
     top = {"ssh_public_key": "~/.ssh/lab.pub", "ssh_private_key": "~/.ssh/lab"}
-    new = setup.merge(old, proxmox, top)
+    new = setup.merge(old, "proxmox", proxmox, top)
     assert new["providers"]["proxmox"]["template_vm_id"] == 9200
     assert new["ssh_public_key"] == "~/.ssh/lab.pub"
     assert new["ssh_private_key"] == "~/.ssh/lab"
@@ -113,8 +113,33 @@ def test_merge_new_values_win_over_old():
 
 def test_merge_into_empty_config():
     proxmox = _example()["providers"]["proxmox"]
-    new = setup.merge({}, proxmox, {"default_provider": "proxmox"})
+    new = setup.merge({}, "proxmox", proxmox, {"default_provider": "proxmox"})
     assert new == {"default_provider": "proxmox", "providers": {"proxmox": proxmox}}
+
+
+def test_merge_keeps_the_other_provider():
+    old = _example()
+    numa = [{"cpus": "0-3", "memory_gib": 32}]
+    old["providers"]["kvm"]["numa"] = numa
+    kvm = copy.deepcopy(old["providers"]["kvm"])
+    del kvm["numa"]
+    kvm["storage_pool"] = "lab"
+
+    new = setup.merge(old, "kvm", kvm, {"default_provider": "kvm"})
+
+    assert new["providers"]["kvm"]["storage_pool"] == "lab"
+    assert new["providers"]["kvm"]["numa"] == numa
+    assert new["providers"]["proxmox"] == old["providers"]["proxmox"]
+    assert new["providers"]["vmware"] == old["providers"]["vmware"]
+    assert new["default_provider"] == "kvm"
+
+    proxmox = copy.deepcopy(new["providers"]["proxmox"])
+    proxmox["node"] = "pve2"
+    back = setup.merge(new, "proxmox", proxmox, {"default_provider": "proxmox"})
+
+    assert back["providers"]["proxmox"]["node"] == "pve2"
+    assert back["providers"]["kvm"] == new["providers"]["kvm"]
+    assert back["default_provider"] == "proxmox"
 
 
 def test_plan_save_diff_and_validation_error(tmp_path):
@@ -320,3 +345,63 @@ def test_rehearse_missing_tofu_root_is_a_fail(lab, tmp_path, monkeypatch):
     result = rehearse(cfg, cfg.provider("proxmox"), TOKEN, FakeRunner())
     assert result.status == "fail"
     assert result.message.startswith("no OpenTofu root at ")
+
+
+def test_rehearse_kvm_uses_pool_dir_and_no_token(lab):
+    class ReadsTfvars(FakeRunner):
+        def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
+            if argv[0] == "tofu":
+                tfvars = Path(argv[1].removeprefix("-chdir=")) / "olab.auto.tfvars.json"
+                self.tfvars = tfvars.read_text()
+            return super().run(argv, env, cwd, quiet=quiet, capture=capture)
+
+    cfg = load_config()
+    r = ReadsTfvars(stdout={"ssh": kvm_host()})
+    result = rehearse(cfg, cfg.provider("kvm"), None, r)
+    assert (result.key, result.status) == ("providers.kvm", "pass")
+    assert any("pool-dumpxml" in c for c in r.ssh_commands())
+    calls = r.non_ssh()
+    assert [c[0][2] for c in calls] == ["init", "plan"]
+    assert "/var/lib/libvirt/images/" in r.tfvars
+    for _, env, _ in calls:
+        assert "TF_VAR_proxmox_api_token" not in env
+        assert TOKEN not in env.values()
+
+
+def test_rehearse_kvm_pool_lookup_failure_is_a_fail(lab):
+    cfg = load_config()
+    r = FakeRunner(stdout={"ssh": kvm_host({"pool-dumpxml": ""})})
+    result = rehearse(cfg, cfg.provider("kvm"), None, r)
+    assert (result.key, result.status) == ("providers.kvm", "fail")
+    assert "pool" in result.message
+    assert r.non_ssh() == []
+
+
+def test_rehearse_refuses_vsphere_and_proxmox_without_token(lab):
+    cfg = load_config()
+    vmware = rehearse(cfg, cfg.provider("vmware"), None, FakeRunner())
+    assert (vmware.key, vmware.status, vmware.message) == (
+        "providers.vmware",
+        "fail",
+        "rehearse supports Proxmox and KVM only",
+    )
+    pve = rehearse(cfg, cfg.provider("proxmox"), None, FakeRunner())
+    assert (pve.key, pve.status, pve.message) == (
+        "providers.proxmox",
+        "fail",
+        "paste the token first",
+    )
+
+
+def test_rehearse_kvm_without_env_drops_the_default_token_variable(lab):
+    kvm_only = {**lab["cfg"], "default_provider": "kvm"}
+    kvm_only["providers"] = {"kvm": lab["cfg"]["providers"]["kvm"]}
+    lab["cfg_path"].write_text(yaml.safe_dump(kvm_only))
+    cfg = load_config()
+    r = FakeRunner(stdout={"ssh": kvm_host()})
+    result = rehearse(cfg, cfg.provider("kvm"), None, r)
+    assert result.status == "pass"
+    assert {c[0][0] for c in r.calls} == {"ssh", "tofu"}
+    for _, env, _ in r.calls:
+        assert "PROXMOX_VE_API_TOKEN" not in env
+        assert TOKEN not in env.values()

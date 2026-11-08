@@ -21,18 +21,23 @@ from typing import Any
 import yaml
 
 from olab.allocate import AllocationError, allocate
-from olab.checks import CheckResult
+from olab.checks import CheckResult, key
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, _key_path, load_config
 from olab.endpoints import _atomic
+from olab.libvirt_host import kvm_pool_path
 from olab.run import RunError, Runner
 from olab.spec import SpecError, load_spec
+from olab.state import state_root
 from olab.tofu import render_vars
 
 TOP_KEYS = ("ssh_public_key", "ssh_private_key", "default_provider")
 KEPT_PROXMOX_KEYS = ("numa", "outside", "template_vm_id")
+# What the wizard does not edit, so a re-save keeps it from the old section.
+KEPT_KEYS = {"proxmox": KEPT_PROXMOX_KEYS, "kvm": ("numa", "outside")}
 SSH_DIR_MESSAGE = "keep the key under ~/.ssh so the container can reach it"
-REHEARSE_KEY = "providers.proxmox"
 REHEARSE_LINES = 20
+# The Proxmox token variable when the config names none.
+DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN"
 
 
 def config_file() -> Path:
@@ -66,21 +71,22 @@ def render(raw: dict) -> str:
     return yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)
 
 
-def merge(old: dict, proxmox: dict, top: dict) -> dict:
+def merge(old: dict, provider: str, section: dict, top: dict) -> dict:
+    """Return `old` with the provider's section replaced and the top-level keys set."""
     new = copy.deepcopy(old)
-    for key in TOP_KEYS:
-        if key in top:
-            new[key] = top[key]
+    for name in TOP_KEYS:
+        if name in top:
+            new[name] = top[name]
     providers = new.get("providers")
     if not isinstance(providers, dict):
         providers = new["providers"] = {}
-    old_pve = providers.get("proxmox")
-    pve = copy.deepcopy(proxmox)
-    if isinstance(old_pve, dict):
-        for key in KEPT_PROXMOX_KEYS:
-            if key not in pve and key in old_pve:
-                pve[key] = old_pve[key]
-    providers["proxmox"] = pve
+    old_section = providers.get(provider)
+    merged = copy.deepcopy(section)
+    if isinstance(old_section, dict):
+        for name in KEPT_KEYS.get(provider, ()):
+            if name not in merged and name in old_section:
+                merged[name] = old_section[name]
+    providers[provider] = merged
     return new
 
 
@@ -145,18 +151,45 @@ def save(path: Path, new: dict) -> dict:
     return {"written": True, "backup": backup}
 
 
-def rehearse(cfg: Config, pcfg: ProviderConfig, token: str, runner: Runner) -> CheckResult:
-    """Plan, and never apply, one VM in a temporary directory with the token in the env only."""
+def rehearse(
+    cfg: Config,
+    pcfg: ProviderConfig,
+    token: str | None,
+    runner: Runner,
+    env: dict[str, str] | None = None,
+) -> CheckResult:
+    """Plan, and never apply, one VM in a temporary directory.
+
+    On Proxmox the token goes in the env only. KVM needs no token: tofu reaches the
+    host over ssh, and the storage pool's directory is asked of the host first.
+    `env` is the environment without any token variable; by default the process
+    environment without the config's token variables and the default one.
+    """
     # Imported here: olab.cli imports olab.web, which imports this module.
     from olab.cli import TFVARS, _base_env, _sync_tofu_root
 
-    if pcfg.name != "proxmox":
-        return CheckResult(REHEARSE_KEY, "fail", "rehearse supports Proxmox only")
+    where = key(pcfg.name, "")[:-1]
+    if pcfg.name not in ("proxmox", "kvm"):
+        return CheckResult(where, "fail", "rehearse supports Proxmox and KVM only")
+    if pcfg.name == "proxmox" and not token:
+        return CheckResult(where, "fail", "paste the token first")
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
         return CheckResult("ssh_public_key", "fail", e.strerror or "I/O error")
-    env = {**_base_env(cfg), "TF_VAR_proxmox_api_token": token}
+    if env is None:
+        env = {k: v for k, v in _base_env(cfg).items() if k != DEFAULT_TOKEN_ENV}
+    env = dict(env)
+    pool_dir = None
+    if pcfg.name == "kvm":
+        try:
+            pool_dir = kvm_pool_path(runner, pcfg, cfg, state_root() / "known_hosts", env)
+        except ConfigError as e:
+            return CheckResult(where, "fail", str(e))
+        except RunError as e:
+            return CheckResult(where, "fail", f"virsh pool-dumpxml failed: {e}")
+    else:
+        env["TF_VAR_proxmox_api_token"] = token
     with tempfile.TemporaryDirectory() as tmp:
         tofu_dir = Path(tmp) / "tofu"
         try:
@@ -164,8 +197,15 @@ def rehearse(cfg: Config, pcfg: ProviderConfig, token: str, runner: Runner) -> C
             alloc = allocate(spec, pcfg, Path(tmp) / "state")
             _sync_tofu_root(pcfg.name, tofu_dir)
         except (AllocationError, SpecError, ConfigError) as e:
-            return CheckResult(REHEARSE_KEY, "fail", str(e))
-        tfvars = render_vars(spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key)
+            return CheckResult(where, "fail", str(e))
+        tfvars = render_vars(
+            spec,
+            alloc,
+            pcfg,
+            public_key,
+            ssh_private_key=cfg.ssh_private_key,
+            pool_dir=pool_dir,
+        )
         _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
         for step in ("init", "plan"):
             try:
@@ -173,6 +213,8 @@ def rehearse(cfg: Config, pcfg: ProviderConfig, token: str, runner: Runner) -> C
                     ["tofu", f"-chdir={tofu_dir}", step, "-input=false"], env=env, quiet=True
                 )
             except RunError as e:
-                tail = "\n".join(e.output.splitlines()[-REHEARSE_LINES:]).replace(token, "***")
-                return CheckResult(REHEARSE_KEY, "fail", f"tofu {step} failed: {tail}")
-    return CheckResult(REHEARSE_KEY, "pass", "tofu plan succeeded for one VM")
+                tail = "\n".join(e.output.splitlines()[-REHEARSE_LINES:])
+                if token:
+                    tail = tail.replace(token, "***")
+                return CheckResult(where, "fail", f"tofu {step} failed: {tail}")
+    return CheckResult(where, "pass", "tofu plan succeeded for one VM")

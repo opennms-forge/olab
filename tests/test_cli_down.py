@@ -6,7 +6,7 @@ import yaml
 
 from olab import cli
 from olab.run import RunError
-from tests.helpers import FIXTURE, TOKEN, FakeRunner, _gateway_up, _spec
+from tests.helpers import FIXTURE, TOKEN, FakeRunner, _gateway_up, _spec, kvm_host
 
 
 def _dep(lab, name="core-single"):
@@ -161,7 +161,8 @@ def test_down_zero_byte_state_skips_tofu(lab, monkeypatch):
 def test_show_lists(lab, capsys):
     assert cli.main(["up", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
     other = _spec(lab["tmp"], name="other-lab")
-    assert cli.main(["up", "-f", str(other), "--provider", "kvm"], runner=FakeRunner()) == 0
+    kvm = FakeRunner(stdout={"ssh": kvm_host()})
+    assert cli.main(["up", "-f", str(other), "--provider", "kvm"], runner=kvm) == 0
     bad = _dep(lab, "broken")
     bad.mkdir()
     (bad / "allocation.json").write_text("{nope")

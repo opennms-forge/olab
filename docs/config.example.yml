@@ -18,6 +18,7 @@ providers:
     # numa:                              # optional; `olab prepare` prints the host's nodes
     #   [{cpus: "0-3", memory_gib: 32}, {cpus: "4-7", memory_gib: 32}]
     internal: {bridge: vmbr1, vlan_range: "3000-3099", cidr: 198.18.0.0/16}  # cidr is optional, this is the default
+  # Or run `olab web` with no config and follow the steps.
   kvm:
     uri: qemu+ssh://root@kvm.example.net/system
     jump_host: root@kvm.example.net
