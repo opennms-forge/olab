@@ -142,6 +142,20 @@ def test_merge_keeps_the_other_provider():
     assert back["default_provider"] == "proxmox"
 
 
+def test_merge_keeps_vmware_outside():
+    old = _example()
+    old["providers"]["vmware"]["outside"] = {"portgroup": "PG-LAB-OUT"}
+    vmware = copy.deepcopy(old["providers"]["vmware"])
+    del vmware["outside"]
+    vmware["folder"] = "lab"
+
+    new = setup.merge(old, "vmware", vmware, {"default_provider": "vmware"})
+
+    assert new["providers"]["vmware"]["folder"] == "lab"
+    assert new["providers"]["vmware"]["outside"] == {"portgroup": "PG-LAB-OUT"}
+    assert new["providers"]["proxmox"] == old["providers"]["proxmox"]
+
+
 def test_plan_save_diff_and_validation_error(tmp_path):
     path = tmp_path / "config.yml"
     path.write_text(EXAMPLE.read_text())
@@ -383,7 +397,7 @@ def test_rehearse_refuses_vsphere_and_proxmox_without_token(lab):
     assert (vmware.key, vmware.status, vmware.message) == (
         "providers.vmware",
         "fail",
-        "rehearse supports Proxmox and KVM only",
+        "paste the password first",
     )
     pve = rehearse(cfg, cfg.provider("proxmox"), None, FakeRunner())
     assert (pve.key, pve.status, pve.message) == (
@@ -405,3 +419,20 @@ def test_rehearse_kvm_without_env_drops_the_default_token_variable(lab):
     for _, env, _ in r.calls:
         assert "PROXMOX_VE_API_TOKEN" not in env
         assert TOKEN not in env.values()
+
+
+def test_rehearse_vmware_masks_the_password(lab):
+    class PlanFails(FakeRunner):
+        def run(self, argv, env=None, cwd=None, *, quiet=False, capture=False):
+            super().run(argv, env, cwd, quiet=quiet, capture=capture)
+            if argv[2] == "plan":
+                raise RunError(argv, 1, output=f"Error: login failed for {TOKEN}\n")
+
+    cfg = load_config()
+    r = PlanFails()
+    result = rehearse(cfg, cfg.provider("vmware"), TOKEN, r)
+    assert (result.key, result.status) == ("providers.vmware", "fail")
+    assert TOKEN not in result.message and "***" in result.message
+    for _, env, _ in r.non_ssh():
+        assert env["TF_VAR_vsphere_password"] == TOKEN
+        assert "VSPHERE_PASSWORD" not in env and "PROXMOX_VE_API_TOKEN" not in env

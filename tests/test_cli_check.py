@@ -1,8 +1,19 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+import copy
+
 from olab import cli
 from olab.run import RunError
-from tests.helpers import EXAMPLE_API, TOKEN, FakeRunner, kvm_host
+from tests.helpers import (
+    EXAMPLE_API,
+    EXAMPLE_INVENTORY,
+    TOKEN,
+    FakeInventory,
+    FakeRunner,
+    kvm_host,
+)
+
+VSPHERE_PASSWORD = "vcenter-not-a-real-password"
 
 
 def test_check_prints_one_line_per_result_and_exits_0(lab, capsys):
@@ -64,10 +75,58 @@ def test_check_kvm_pool_failure_exits_1(lab, capsys):
     assert not [x for x in lines if "base image" in x]
 
 
-def test_check_vmware_says_no_checks(lab, capsys):
-    assert cli.main(["check", "--provider", "vmware"], runner=FakeRunner()) == 0
-    assert capsys.readouterr().out == "check: no checks for vmware yet\n"
+def test_check_vmware_prints_lines_and_exits_0(lab, monkeypatch, capsys):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    ping = lambda a: a[0] == "ssh" and a[-1].startswith("ping ")  # noqa: E731
+    assert cli.main(["check", "--provider", "vmware"], runner=FakeRunner(fail_on=ping)) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[:3] == [
+        "ok    providers.vmware.jump_host  ssh as olab@jump.example.net works",
+        "ok    providers.vmware.server  vSphere API answers, version 8.0.3",
+        "ok    providers.vmware.user  login works",
+    ]
+    assert "ok    providers.vmware.datastore  900 GiB free" in lines
+    assert "ok    providers.vmware.template  template olab-ubuntu-26.04-20260927 found" in lines
+    # The networks step adds its warnings only: no port group line twice.
+    hint = "gateway 203.0.113.1 does not answer ping from the jump host"
+    assert f"warn  providers.vmware.mgmt.gateway  {hint}" in lines
+    assert len([x for x in lines if "providers.vmware.mgmt.portgroup" in x]) == 1
+    assert all(x.split()[0] in ("ok", "warn") for x in lines)
+    assert VSPHERE_PASSWORD not in out
     assert lab["api"].calls == []
+
+
+def test_check_vmware_datastore_failure_exits_1(lab, monkeypatch, capsys):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["datastores"] = {"datastore2": 100}
+    lab["vsphere"](FakeInventory(data))
+    assert cli.main(["check", "--provider", "vmware"], runner=FakeRunner()) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert "FAIL  providers.vmware.datastore  datastore datastore1 not in dc1" in lines
+    assert not [x for x in lines if "providers.vmware.template" in x]
+
+
+def test_check_vmware_login_rejected_logs_in_once(lab, monkeypatch, capsys):
+    # vCenter SSO locks the account after a few failures: no second try for the networks.
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    lab["vsphere"](FakeInventory(EXAMPLE_INVENTORY, login=False))
+    assert cli.main(["check", "--provider", "vmware"], runner=FakeRunner()) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert "FAIL  providers.vmware.user  login rejected" in lines
+    assert len(lab["vsphere"].calls) == 1
+
+
+def test_check_vmware_without_password_names_the_variable(lab, monkeypatch, capsys):
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    assert cli.main(["check", "--provider", "vmware"], runner=FakeRunner()) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        "FAIL  providers.vmware.password_env  environment variable VSPHERE_PASSWORD "
+        "is not set, export it with the vmware password"
+    ) in lines
+    assert lab["vsphere"].calls == []
 
 
 def test_check_missing_token_exits_1_and_names_the_variable(lab, monkeypatch, capsys):

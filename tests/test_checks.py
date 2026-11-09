@@ -7,25 +7,39 @@ import socket
 import pytest
 import yaml
 
+from olab import vsphere_host
 from olab.checks import (
     GUEST_AGENT_PRIVILEGES,
     MGMT_BRIDGE,
     REQUIRED_PRIVILEGES,
     STEPS,
+    STEPS_VMWARE,
     CheckResult,
     check_step,
     choices,
     failed,
     find_image,
+    find_template,
     gate,
     key,
     provider_of,
     steps_for,
 )
 from olab.config import load_config
+from olab.image import BASE_IMAGE
 from olab.proxmox import ApiError
 from olab.run import RunError
-from tests.helpers import EXAMPLE, EXAMPLE_API, KVM_HOST, TOKEN, FakeRunner, kvm_host
+from olab.vsphere_host import CERTIFICATE_NOT_TRUSTED, VsphereError
+from tests.helpers import (
+    EXAMPLE,
+    EXAMPLE_API,
+    EXAMPLE_INVENTORY,
+    KVM_HOST,
+    TOKEN,
+    FakeInventory,
+    FakeRunner,
+    kvm_host,
+)
 
 EXAMPLE_RAW = yaml.safe_load(EXAMPLE.read_text())
 
@@ -571,13 +585,6 @@ def test_gate_template_not_a_template_fails(fake_api, tmp_path, monkeypatch):
     ]
 
 
-def test_gate_vmware_is_empty(fake_api, tmp_path, monkeypatch):
-    cfg = gate_config(tmp_path, monkeypatch)
-    r = FakeRunner()
-    assert gate(cfg, cfg.provider("vmware"), r, KNOWN) == []
-    assert fake_api.calls == [] and r.calls == []
-
-
 def odd_answers():
     """API answers of an unexpected shape, as a broken proxy or a future PVE might send."""
     yield {**EXAMPLE_API, "nodes": None}
@@ -622,7 +629,23 @@ def test_key_and_steps_for():
     assert key("kvm", "mgmt.bridge") == "providers.kvm.mgmt.bridge"
     assert MGMT_BRIDGE == key("proxmox", "mgmt.bridge")
     assert steps_for("kvm") == ("host", "ssh", "pool", "networks", "image", "save")
-    assert steps_for("proxmox") == STEPS and steps_for("vmware") == ()
+    assert steps_for("proxmox") == STEPS and steps_for("nope") == ()
+
+
+def test_steps_for_vmware():
+    assert (
+        steps_for("vmware")
+        == STEPS_VMWARE
+        == (
+            "host",
+            "secret",
+            "ssh",
+            "placement",
+            "networks",
+            "template",
+            "save",
+        )
+    )
 
 
 def test_provider_of():
@@ -1169,3 +1192,481 @@ def test_gate_kvm_missing_image_fails(tmp_path):
     results, _ = kvm_gate(tmp_path, {"vol-list": " Name  Path\n----\n"})
     hint = "base image not in pool default, run olab prepare --provider kvm"
     assert failed(results) == [CheckResult(f"{KVM}.storage_pool", "fail", hint)]
+
+
+VMWARE_RAW = yaml.safe_load(EXAMPLE.read_text())
+VMWARE_RAW["default_provider"] = "vmware"
+VMW = "providers.vmware"
+PASSWORD = "olab-test-password-4e7b"
+
+
+def vmware_with_key(tmp_path, jump_host=None):
+    key = tmp_path / "id_ed25519"
+    key.write_text("not a real key\n")
+    raw = copy.deepcopy(VMWARE_RAW)
+    raw["ssh_private_key"] = str(key)
+    if jump_host:
+        raw["providers"]["vmware"]["jump_host"] = jump_host
+    return raw
+
+
+def fake_probe(monkeypatch, answer):
+    """Replace vsphere_host.probe; `answer` is the version, or a VsphereError to raise."""
+    calls = []
+
+    def probe(server, insecure):
+        calls.append((server, insecure))
+        if isinstance(answer, VsphereError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(vsphere_host, "probe", probe)
+    return calls
+
+
+def test_vsphere_host_passes(monkeypatch):
+    calls = fake_probe(monkeypatch, "8.0.3")
+    r = check_step("host", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.server", "pass", "vSphere API answers, version 8.0.3")]
+    assert calls == [("vcenter.example.net", False)]
+
+
+def test_vsphere_host_certificate_error_points_at_insecure(monkeypatch):
+    fake_probe(monkeypatch, VsphereError(CERTIFICATE_NOT_TRUSTED))
+    r = check_step("host", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.insecure", "fail", CERTIFICATE_NOT_TRUSTED)]
+    down = "vcenter.example.net does not answer: timed out"
+    fake_probe(monkeypatch, VsphereError(down))
+    r = check_step("host", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.server", "fail", down)]
+    # Only the shared certificate message points at insecure, not any text that starts alike.
+    other = "certificate store not readable: OSError"
+    fake_probe(monkeypatch, VsphereError(other))
+    r = check_step("host", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.server", "fail", other)]
+
+
+def test_secret_missing_names_the_variable(fake_vsphere):
+    hint = "paste the password, or export {} before starting olab web"
+    r = check_step("secret", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.password_env", "fail", hint.format("VSPHERE_PASSWORD"))]
+    raw = copy.deepcopy(VMWARE_RAW)
+    raw["providers"]["vmware"]["password_env"] = "LAB_VC_PASSWORD"
+    [x] = check_step("secret", raw, None, FakeRunner(), KNOWN)
+    assert x.message == hint.format("LAB_VC_PASSWORD")
+    del raw["providers"]["vmware"]["password_env"]
+    [x] = check_step("secret", raw, None, FakeRunner(), KNOWN)
+    assert x.message == hint.format("VSPHERE_PASSWORD")
+    assert fake_vsphere.calls == []
+
+
+def test_secret_passes(fake_vsphere):
+    r = check_step("secret", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.user", "pass", "login works, user may manage VMs")]
+    assert fake_vsphere.calls == [("vcenter.example.net", "olab@vsphere.local", False)]
+
+
+def test_secret_login_rejected_has_no_password(fake_vsphere):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, login=False))
+    r = check_step("secret", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.user", "fail", "login rejected")]
+    assert all(PASSWORD not in x.message for x in r)
+
+
+def test_secret_missing_privilege_is_named(fake_vsphere):
+    held = vsphere_host.REQUIRED_PRIVILEGES - {"vApp.Import", "Folder.Create"}
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, privileges=held))
+    r = check_step("secret", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.user", "fail", "user lacks Folder.Create, vApp.Import")]
+
+
+def test_secret_closes_the_inventory(fake_vsphere):
+    inventory = FakeInventory(EXAMPLE_INVENTORY)
+    fake_vsphere(inventory)
+    check_step("secret", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert inventory.closed
+    lacking = FakeInventory(EXAMPLE_INVENTORY, privileges=frozenset())
+    fake_vsphere(lacking)
+    check_step("secret", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert lacking.closed
+
+
+def test_vsphere_ssh_runs_true_on_jump_host(fake_api, tmp_path):
+    r = FakeRunner()
+    results = check_step("ssh", vmware_with_key(tmp_path), None, r, KNOWN)
+    assert results == [
+        CheckResult(f"{VMW}.jump_host", "pass", "ssh as olab@jump.example.net works")
+    ]
+    [(argv, _, _)] = r.calls
+    assert argv[0] == "ssh" and argv[-2:] == ["olab@jump.example.net", "true"]
+    assert fake_api.calls == []
+    r = FakeRunner()
+    results = check_step("ssh", vmware_with_key(tmp_path, "jump.example.net"), None, r, KNOWN)
+    assert results == [CheckResult(f"{VMW}.jump_host", "pass", "ssh as jump.example.net works")]
+    results = check_step("ssh", vmware_with_key(tmp_path, "-oProxyCommand=x"), None, r, KNOWN)
+    assert [(x.key, x.status) for x in results] == [(f"{VMW}.jump_host", "fail")]
+
+
+def test_vsphere_choices_of_first_steps_are_empty(fake_vsphere):
+    for step in ("host", "secret", "ssh"):
+        assert choices(step, VMWARE_RAW, PASSWORD, provider="vmware") == {}
+
+
+def inventory_with(**changes):
+    """EXAMPLE_INVENTORY with dc1's keys replaced by `changes`."""
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"].update(changes)
+    return FakeInventory(data)
+
+
+def test_placement_all_ok(fake_vsphere):
+    inventory = FakeInventory(EXAMPLE_INVENTORY)
+    fake_vsphere(inventory)
+    r = check_step("placement", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert failed(r) == [] and [x for x in r if x.status == "warn"] == []
+    found = by_key(r)
+    assert set(found) == {
+        f"{VMW}.datacenter",
+        f"{VMW}.cluster",
+        f"{VMW}.datastore",
+        f"{VMW}.folder",
+        f"{VMW}.host",
+    }
+    assert found[f"{VMW}.datastore"].message == "900 GiB free"
+    assert inventory.closed
+    assert all(PASSWORD not in x.message for x in r)
+
+
+def test_placement_datacenter_missing_lists_the_names(fake_vsphere):
+    raw = copy.deepcopy(VMWARE_RAW)
+    raw["providers"]["vmware"]["datacenter"] = "dc9"
+    r = check_step("placement", raw, PASSWORD, FakeRunner(), KNOWN)
+    hint = "datacenter dc9 not found, vCenter has dc1"
+    assert r == [CheckResult(f"{VMW}.datacenter", "fail", hint)]
+
+
+def test_placement_datastore_missing_fails(fake_vsphere):
+    fake_vsphere(inventory_with(datastores={"datastore2": 100}))
+    r = check_step("placement", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert failed(r) == [CheckResult(f"{VMW}.datastore", "fail", "datastore datastore1 not in dc1")]
+
+
+def test_placement_folder_missing_warns(fake_vsphere):
+    fake_vsphere(inventory_with(folders=[]))
+    r = check_step("placement", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    hint = "folder olab does not exist yet, olab prepare --provider vmware creates it"
+    assert failed(r) == []
+    assert by_key(r)[f"{VMW}.folder"] == CheckResult(f"{VMW}.folder", "warn", hint)
+
+
+def test_placement_host_not_in_cluster_fails(fake_vsphere):
+    raw = copy.deepcopy(VMWARE_RAW)
+    raw["providers"]["vmware"]["host"] = "esx9.example.net"
+    r = check_step("placement", raw, PASSWORD, FakeRunner(), KNOWN)
+    hint = "host esx9.example.net not in cluster cluster1"
+    assert failed(r) == [CheckResult(f"{VMW}.host", "fail", hint)]
+    raw["providers"]["vmware"]["host"] = "esx1.example.net"
+    r = check_step("placement", raw, PASSWORD, FakeRunner(), KNOWN)
+    assert by_key(r)[f"{VMW}.host"].status == "pass"
+
+
+def test_placement_no_drs_without_host_warns(fake_vsphere):
+    cluster = {"hosts": ["esx1.example.net"], "drs": False}
+    fake_vsphere(inventory_with(clusters={"cluster1": cluster}))
+    hint = "cluster cluster1 has no DRS, set host or enable DRS"
+    r = check_step("placement", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert by_key(r)[f"{VMW}.host"] == CheckResult(f"{VMW}.host", "warn", hint)
+    raw = copy.deepcopy(VMWARE_RAW)
+    del raw["providers"]["vmware"]["host"]
+    r = check_step("placement", raw, PASSWORD, FakeRunner(), KNOWN)
+    assert by_key(r)[f"{VMW}.host"] == CheckResult(f"{VMW}.host", "warn", hint)
+
+
+def test_placement_without_password_or_login_fails(fake_vsphere):
+    hint = "paste the password, or export VSPHERE_PASSWORD before starting olab web"
+    r = check_step("placement", VMWARE_RAW, None, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.password_env", "fail", hint)]
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, login=False))
+    r = check_step("placement", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    assert r == [CheckResult(f"{VMW}.user", "fail", "login rejected")]
+
+
+def test_networks_vmware_portgroup_missing_fails(fake_vsphere, tmp_path):
+    fake_vsphere(inventory_with(portgroups=["VM Network"]))
+    r = check_step("networks", vmware_with_key(tmp_path), PASSWORD, FakeRunner(), KNOWN)
+    hint = "port group PG-LAB-MGMT not in dc1"
+    assert failed(r) == [CheckResult(f"{VMW}.mgmt.portgroup", "fail", hint)]
+    raw = vmware_with_key(tmp_path)
+    raw["providers"]["vmware"]["outside"] = {"portgroup": "PG-LAB-OUT"}
+    fake_vsphere(inventory_with(portgroups=["PG-LAB-MGMT"]))
+    r = check_step("networks", raw, PASSWORD, FakeRunner(), KNOWN)
+    hint = "port group PG-LAB-OUT not in dc1"
+    assert failed(r) == [CheckResult(f"{VMW}.outside.portgroup", "fail", hint)]
+
+
+def test_networks_vmware_switch_missing_fails(fake_vsphere, tmp_path):
+    fake_vsphere(inventory_with(switches=[]))
+    r = check_step("networks", vmware_with_key(tmp_path), PASSWORD, FakeRunner(), KNOWN)
+    hint = "switch DSwitch-Lab not in dc1"
+    assert failed(r) == [CheckResult(f"{VMW}.internal.switch", "fail", hint)]
+    raw = vmware_with_key(tmp_path)
+    del raw["providers"]["vmware"]["internal"]["switch"]
+    r = check_step("networks", raw, PASSWORD, FakeRunner(), KNOWN)
+    hint = "internal.switch is required"
+    assert failed(r) == [CheckResult(f"{VMW}.internal.switch", "fail", hint)]
+
+
+def test_networks_vmware_pure_part_refuses_bridge(fake_vsphere, tmp_path):
+    raw = vmware_with_key(tmp_path)
+    raw["providers"]["vmware"]["mgmt"]["bridge"] = "vmbr0"
+    r = FakeRunner()
+    results = check_step("networks", raw, PASSWORD, r, KNOWN)
+    assert results == [
+        CheckResult(f"{VMW}.mgmt", "fail", "bridge is not a vmware key, use portgroup")
+    ]
+    assert r.calls == [] and fake_vsphere.calls == []
+
+
+def test_networks_vmware_pings_over_jump_host(fake_vsphere, tmp_path):
+    r = FakeRunner()
+    results = check_step("networks", vmware_with_key(tmp_path), PASSWORD, r, KNOWN)
+    assert failed(results) == []
+    found = by_key(results)
+    assert found[f"{VMW}.mgmt.portgroup"].status == "pass"
+    assert found[f"{VMW}.internal.switch"].status == "pass"
+    assert found[f"{VMW}.mgmt.gateway"] == CheckResult(
+        f"{VMW}.mgmt.gateway", "pass", "gateway 203.0.113.1 answers ping"
+    )
+    assert found[f"{VMW}.mgmt.range"].status == "pass"
+    targets = ssh_targets(r)
+    assert ("olab@jump.example.net", "ping -c 1 -W 1 203.0.113.1") in targets
+    assert any(cmd.startswith("for a in 203.0.113.100 ") for _, cmd in targets)
+    assert all(PASSWORD not in x.message for x in results)
+
+
+def test_template_found_passes(fake_vsphere):
+    r = check_step("template", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    name = "olab-ubuntu-26.04-20260927"
+    assert r == [CheckResult(f"{VMW}.template", "pass", f"template {name} found")]
+    found = find_template(VMWARE_RAW, PASSWORD)
+    assert found == {"template": name, "message": f"template {name} found"}
+
+
+def test_template_half_finished_fails(fake_vsphere):
+    name = "olab-ubuntu-26.04-20260927"
+    fake_vsphere(inventory_with(templates={name: "vm"}))
+    r = check_step("template", VMWARE_RAW, PASSWORD, FakeRunner(), KNOWN)
+    hint = f"{name} is a VM, not a template, run olab prepare --provider vmware again"
+    assert r == [CheckResult(f"{VMW}.template", "fail", hint)]
+    assert find_template(VMWARE_RAW, PASSWORD) == {"template": None, "message": hint}
+
+
+def test_template_missing_warns(fake_vsphere):
+    fake_vsphere(inventory_with(templates={}))
+    raw = copy.deepcopy(VMWARE_RAW)
+    del raw["providers"]["vmware"]["template"]
+    r = check_step("template", raw, PASSWORD, FakeRunner(), KNOWN)
+    hint = (
+        f"template {BASE_IMAGE.name} not deployed yet, "
+        "run olab prepare --provider vmware after Save, then Check template"
+    )
+    assert r == [CheckResult(f"{VMW}.template", "warn", hint)]
+
+
+def test_choices_vmware_placement_and_networks(fake_vsphere):
+    assert choices("placement", VMWARE_RAW, PASSWORD, provider="vmware") == {
+        "datacenters": ["dc1"],
+        "clusters": ["cluster1"],
+        "datastores": [{"name": "datastore1", "free_gib": 900}],
+        "folders": ["olab"],
+        "hosts": ["esx1.example.net"],
+        "drs": True,
+    }
+    raw = copy.deepcopy(VMWARE_RAW)
+    del raw["providers"]["vmware"]["datacenter"]
+    del raw["providers"]["vmware"]["cluster"]
+    assert choices("placement", raw, PASSWORD)["hosts"] == ["esx1.example.net"]
+    assert choices("networks", VMWARE_RAW, PASSWORD) == {
+        "portgroups": ["PG-LAB-MGMT", "PG-LAB-OUT", "VM Network"],
+        "switches": ["DSwitch-Lab"],
+    }
+    assert choices("networks", VMWARE_RAW, None) == {}
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, login=False))
+    assert choices("placement", VMWARE_RAW, PASSWORD) == {}
+
+
+def test_find_template_vmware_without_server_and_user_does_not_raise(fake_vsphere):
+    raw = copy.deepcopy(VMWARE_RAW)
+    del raw["providers"]["vmware"]["server"]
+    del raw["providers"]["vmware"]["user"]
+    message = f"{VMW}.server is missing"
+    assert find_template(raw, PASSWORD) == {"template": None, "message": message}
+    assert fake_vsphere.calls == []
+
+
+def test_choices_vmware_typo_in_datacenter_or_cluster_keeps_the_dropdowns(fake_vsphere):
+    full = choices("placement", VMWARE_RAW, PASSWORD)
+    for field, typo in (("datacenter", "dc9"), ("cluster", "cluster9")):
+        raw = copy.deepcopy(VMWARE_RAW)
+        raw["providers"]["vmware"][field] = typo
+        assert choices("placement", raw, PASSWORD) == full
+    raw = copy.deepcopy(VMWARE_RAW)
+    raw["providers"]["vmware"]["datacenter"] = "dc9"
+    assert choices("networks", raw, PASSWORD) == choices("networks", VMWARE_RAW, PASSWORD)
+
+
+def vmware_gate(tmp_path, monkeypatch, runner=None, mutate=None, password=PASSWORD):
+    """Run the gate on the example vmware config, `mutate` applied to its section."""
+    if password is None:
+        monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    else:
+        monkeypatch.setenv("VSPHERE_PASSWORD", password)
+    raw = vmware_with_key(tmp_path)
+    if mutate:
+        mutate(raw["providers"]["vmware"])
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(raw))
+    cfg = load_config(path)
+    return gate(cfg, cfg.provider("vmware"), runner or FakeRunner(), KNOWN)
+
+
+def test_gate_vmware_all_ok_keys(fake_vsphere, fake_api, tmp_path, monkeypatch):
+    inventory = FakeInventory(EXAMPLE_INVENTORY)
+    fake_vsphere(inventory)
+    r = FakeRunner()
+    results = vmware_gate(tmp_path, monkeypatch, r)
+    assert [x.key for x in results] == [
+        f"{VMW}.jump_host",
+        f"{VMW}.server",
+        f"{VMW}.user",
+        f"{VMW}.datacenter",
+        f"{VMW}.cluster",
+        f"{VMW}.datastore",
+        f"{VMW}.internal.switch",
+        f"{VMW}.mgmt.portgroup",
+        f"{VMW}.folder",
+        f"{VMW}.template",
+    ]
+    assert all(x.status == "pass" for x in results)
+    assert results[2].message == "login works"
+    assert all(PASSWORD not in x.message for x in results)
+    assert inventory.closed
+    # One login for the whole gate, one ssh probe, no Proxmox call.
+    assert fake_vsphere.calls == [("vcenter.example.net", "olab@vsphere.local", False)]
+    assert fake_vsphere.probes == [("vcenter.example.net", False)]
+    assert [remote for _, remote in ssh_targets(r)] == ["true"]
+    assert fake_api.calls == []
+    for _, env, _ in r.calls:
+        assert env is None or PASSWORD not in json.dumps(env)
+
+
+def test_gate_vmware_with_host_and_outside_checks_them(fake_vsphere, tmp_path, monkeypatch):
+    def mutate(section):
+        section["host"] = "esx1.example.net"
+        section["outside"] = {"portgroup": "PG-LAB-OUT"}
+
+    results = vmware_gate(tmp_path, monkeypatch, mutate=mutate)
+    keys = [x.key for x in results]
+    assert keys.index(f"{VMW}.host") == keys.index(f"{VMW}.datastore") + 1
+    assert keys.index(f"{VMW}.outside.portgroup") == keys.index(f"{VMW}.mgmt.portgroup") + 1
+    assert failed(results) == []
+
+
+def test_gate_vmware_login_rejected(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, login=False))
+    results = vmware_gate(tmp_path, monkeypatch)
+    assert failed(results) == [CheckResult(f"{VMW}.user", "fail", "login rejected")]
+    assert results[-1].key == f"{VMW}.user"
+    assert all(PASSWORD not in x.message for x in results)
+
+
+def test_gate_vmware_leaves_privileges_to_the_password_step(fake_vsphere, tmp_path, monkeypatch):
+    # The gate proves the login only; the wizard's password step reads the privileges.
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, privileges=frozenset()))
+    results = vmware_gate(tmp_path, monkeypatch)
+    assert failed(results) == []
+    assert CheckResult(f"{VMW}.user", "pass", "login works") in results
+
+
+def test_gate_vmware_missing_password_names_the_variable(fake_vsphere, tmp_path, monkeypatch):
+    results = vmware_gate(tmp_path, monkeypatch, password=None)
+    hint = "environment variable VSPHERE_PASSWORD is not set, export it with the vmware password"
+    assert failed(results) == [CheckResult(f"{VMW}.password_env", "fail", hint)]
+    assert fake_vsphere.calls == []
+
+
+def test_gate_vmware_server_down_stops_before_login(fake_vsphere, tmp_path, monkeypatch):
+    fake_probe(monkeypatch, VsphereError(CERTIFICATE_NOT_TRUSTED))
+    results = vmware_gate(tmp_path, monkeypatch)
+    assert failed(results) == [CheckResult(f"{VMW}.insecure", "fail", CERTIFICATE_NOT_TRUSTED)]
+    assert fake_vsphere.calls == []
+
+
+def test_gate_vmware_jump_host_failure_stops_first(fake_vsphere, tmp_path, monkeypatch):
+    results = vmware_gate(tmp_path, monkeypatch, FakeRunner(fail_on="ssh"))
+    assert [(x.key, x.status) for x in results] == [(f"{VMW}.jump_host", "fail")]
+    assert fake_vsphere.probes == [] and fake_vsphere.calls == []
+
+
+def test_gate_vmware_half_finished_template_fails(fake_vsphere, tmp_path, monkeypatch):
+    name = "olab-ubuntu-26.04-20260927"
+    fake_vsphere(inventory_with(templates={name: "vm"}))
+    results = vmware_gate(tmp_path, monkeypatch)
+    hint = f"{name} is a VM, not a template, run olab prepare --provider vmware again"
+    assert failed(results) == [CheckResult(f"{VMW}.template", "fail", hint)]
+    fake_vsphere(inventory_with(templates={}))
+    results = vmware_gate(tmp_path, monkeypatch)
+    hint = f"template {name} not deployed, run olab prepare --provider vmware"
+    assert failed(results) == [CheckResult(f"{VMW}.template", "fail", hint)]
+
+
+def test_gate_vmware_outside_portgroup_missing_fails(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(inventory_with(portgroups=["PG-LAB-MGMT"]))
+
+    def mutate(section):
+        section["outside"] = {"portgroup": "PG-LAB-OUT"}
+
+    results = vmware_gate(tmp_path, monkeypatch, mutate=mutate)
+    hint = "port group PG-LAB-OUT not in dc1"
+    assert failed(results) == [CheckResult(f"{VMW}.outside.portgroup", "fail", hint)]
+    assert results[-1].key == f"{VMW}.outside.portgroup"
+
+
+def test_gate_vmware_folder_missing_fails(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(inventory_with(folders=[]))
+    results = vmware_gate(tmp_path, monkeypatch)
+    hint = "folder olab does not exist, run olab prepare --provider vmware"
+    assert failed(results) == [CheckResult(f"{VMW}.folder", "fail", hint)]
+    assert results[-1].key == f"{VMW}.folder"
+
+
+def test_gate_vmware_drops_the_drs_warning(fake_vsphere, tmp_path, monkeypatch):
+    cluster = {"hosts": ["esx1.example.net"], "drs": False}
+    fake_vsphere(inventory_with(clusters={"cluster1": cluster}))
+    results = vmware_gate(tmp_path, monkeypatch)
+    assert all(x.status == "pass" for x in results)
+    assert f"{VMW}.host" not in [x.key for x in results]
+
+
+def test_gate_vmware_datastore_missing_stops_the_gate(fake_vsphere, tmp_path, monkeypatch):
+    inventory = inventory_with(datastores={"datastore2": 100})
+    fake_vsphere(inventory)
+    results = vmware_gate(tmp_path, monkeypatch)
+    hint = "datastore datastore1 not in dc1"
+    assert failed(results) == [CheckResult(f"{VMW}.datastore", "fail", hint)]
+    assert results[-1].key == f"{VMW}.datastore"
+    assert inventory.closed
+
+
+def test_gate_vmware_lookup_error_fails_on_the_group(fake_vsphere, tmp_path, monkeypatch):
+    inventory = FakeInventory(EXAMPLE_INVENTORY)
+
+    def broken(dc):
+        raise VsphereError("switches not readable: HTTPException")
+
+    inventory.switches = broken
+    fake_vsphere(inventory)
+    results = vmware_gate(tmp_path, monkeypatch)
+    hint = "switches not readable: HTTPException"
+    assert failed(results) == [CheckResult(f"{VMW}.internal.switch", "fail", hint)]
+    assert inventory.closed

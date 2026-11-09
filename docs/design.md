@@ -171,9 +171,9 @@ Provider endpoint, API token, jump host, storage pool, bridges, VLANs, SSH keys 
 ### One check module, three callers
 
 Decided for the config wizard (2026-11-08).
-`olab/checks.py` holds the checks of a Proxmox or KVM host against the config.
+`olab/checks.py` holds the checks of a Proxmox, KVM or vSphere host against the config.
 Each check names the config key it covers and returns pass, warning or failure with a one-line message that says what to fix.
-It runs with the same token and SSH arguments the real run uses.
+It runs with the same secret and SSH arguments the real run uses.
 Three callers share it:
 
 - The wizard page of `olab web` runs the checks of one step.
@@ -199,14 +199,30 @@ The wizard lists bridges with `ip -j` only when a bridge is configured.
 The wizard runs before that, so in the wizard a missing mgmt network and a missing base image are warnings.
 In the gate they fail and name `olab prepare --provider kvm`.
 
-For vSphere there are no checks yet, so the gate and `olab check` do nothing and say so.
+vSphere was added on 2026-11-09.
+Its checks read the vCenter inventory through `olab/vsphere_host.py`, the only module that imports pyvmomi.
+It hands the checks plain names and sets, and tests replace it with a fake inventory built from dicts.
+The host step reads the unauthenticated `/sdk/vimServiceVersions.xml`.
+The password step logs in and compares the user's privileges on the root folder with `REQUIRED_PRIVILEGES`, the set the vsphere provider and `ansible/prepare-vmware.yml` need.
+The vSphere gate holds: SSH to the jump host, the API answers, login, datacenter, cluster and datastore, the ESXi host in the cluster when `host` is set, the distributed switch, the mgmt port group, the outside port group when set, the VM folder, and the template.
+One login serves every inventory group, and it stops at the first group that fails.
+`olab prepare --provider vmware` creates the folder and the template, so in the wizard a missing folder and a missing template are warnings.
+In the gate they fail and name `olab prepare --provider vmware`.
+A VM of the template's name that is not marked as a template fails both.
+The distributed switch's uplinks trunking the internal VLAN range is not checked, because vCenter does not see the physical switch.
 
-The token stays in the environment.
+The secret stays in the environment: the Proxmox token in `api_token_env`, the vSphere password in `password_env`.
 The config names the variable, never the value.
-The wizard takes the token once, keeps it in process memory for the session, and never writes, logs or returns it.
-Its save step prints the `export` line with a placeholder.
+The wizard holds one secret in process memory for the session and never writes, logs or returns it.
+That secret is bound to a provider and a server: the Proxmox `endpoint` or the vSphere `server`.
+It is released only to a request for the same provider and server, so a changed address in the page cannot send it elsewhere.
+At start, `olab web` reads the variable of the config's default provider and binds it to the server that config names.
+When that variable is unset, it tries the other configured providers, Proxmox first.
+A pasted secret replaces it with its own binding.
+Every secret variable name seen is stripped from the environment of each subprocess, and tofu gets the secret only for Rehearse.
+The save step prints the `export` line with a placeholder.
 
-The wrapper changes its mounts for `web` only: the config directory is writable so the wizard can save, `~/.ssh` is read-only so the SSH checks use the caller's key, and `PROXMOX_VE_API_TOKEN` is forwarded.
+The wrapper changes its mounts for `web` only: the config directory is writable so the wizard can save, `~/.ssh` is read-only so the SSH checks use the caller's key, and `PROXMOX_VE_API_TOKEN` and `VSPHERE_PASSWORD` are forwarded.
 Every other command keeps the read-only config mount.
 The wizard rewrites the config through PyYAML, so comments are lost; the diff before Save shows that, and the old file is kept as a timestamped backup.
 

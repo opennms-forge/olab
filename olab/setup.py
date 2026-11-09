@@ -21,7 +21,7 @@ from typing import Any
 import yaml
 
 from olab.allocate import AllocationError, allocate
-from olab.checks import CheckResult, key
+from olab.checks import DEFAULT_PASSWORD_ENV, CheckResult, key
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, _key_path, load_config
 from olab.endpoints import _atomic
 from olab.libvirt_host import kvm_pool_path
@@ -33,7 +33,7 @@ from olab.tofu import render_vars
 TOP_KEYS = ("ssh_public_key", "ssh_private_key", "default_provider")
 KEPT_PROXMOX_KEYS = ("numa", "outside", "template_vm_id")
 # What the wizard does not edit, so a re-save keeps it from the old section.
-KEPT_KEYS = {"proxmox": KEPT_PROXMOX_KEYS, "kvm": ("numa", "outside")}
+KEPT_KEYS = {"proxmox": KEPT_PROXMOX_KEYS, "kvm": ("numa", "outside"), "vmware": ("outside",)}
 SSH_DIR_MESSAGE = "keep the key under ~/.ssh so the container can reach it"
 REHEARSE_LINES = 20
 # The Proxmox token variable when the config names none.
@@ -154,31 +154,35 @@ def save(path: Path, new: dict) -> dict:
 def rehearse(
     cfg: Config,
     pcfg: ProviderConfig,
-    token: str | None,
+    secret: str | None,
     runner: Runner,
     env: dict[str, str] | None = None,
 ) -> CheckResult:
     """Plan, and never apply, one VM in a temporary directory.
 
-    On Proxmox the token goes in the env only. KVM needs no token: tofu reaches the
-    host over ssh, and the storage pool's directory is asked of the host first.
-    `env` is the environment without any token variable; by default the process
-    environment without the config's token variables and the default one.
+    `secret` is the Proxmox token or the vCenter password; it goes in tofu's env only.
+    KVM needs no secret: tofu reaches the host over ssh, and the storage pool's
+    directory is asked of the host first. `env` is the environment without any secret
+    variable; by default the process environment without the config's secret
+    variables and the default ones.
     """
     # Imported here: olab.cli imports olab.web, which imports this module.
     from olab.cli import TFVARS, _base_env, _sync_tofu_root
 
     where = key(pcfg.name, "")[:-1]
-    if pcfg.name not in ("proxmox", "kvm"):
-        return CheckResult(where, "fail", "rehearse supports Proxmox and KVM only")
-    if pcfg.name == "proxmox" and not token:
+    if pcfg.name not in ("proxmox", "kvm", "vmware"):
+        return CheckResult(where, "fail", "rehearse supports proxmox, kvm and vmware")
+    if pcfg.name == "proxmox" and not secret:
         return CheckResult(where, "fail", "paste the token first")
+    if pcfg.name == "vmware" and not secret:
+        return CheckResult(where, "fail", "paste the password first")
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
         return CheckResult("ssh_public_key", "fail", e.strerror or "I/O error")
     if env is None:
-        env = {k: v for k, v in _base_env(cfg).items() if k != DEFAULT_TOKEN_ENV}
+        defaults = (DEFAULT_TOKEN_ENV, DEFAULT_PASSWORD_ENV)
+        env = {k: v for k, v in _base_env(cfg).items() if k not in defaults}
     env = dict(env)
     pool_dir = None
     if pcfg.name == "kvm":
@@ -188,8 +192,10 @@ def rehearse(
             return CheckResult(where, "fail", str(e))
         except RunError as e:
             return CheckResult(where, "fail", f"virsh pool-dumpxml failed: {e}")
+    elif pcfg.name == "vmware":
+        env["TF_VAR_vsphere_password"] = secret
     else:
-        env["TF_VAR_proxmox_api_token"] = token
+        env["TF_VAR_proxmox_api_token"] = secret
     with tempfile.TemporaryDirectory() as tmp:
         tofu_dir = Path(tmp) / "tofu"
         try:
@@ -214,7 +220,7 @@ def rehearse(
                 )
             except RunError as e:
                 tail = "\n".join(e.output.splitlines()[-REHEARSE_LINES:])
-                if token:
-                    tail = tail.replace(token, "***")
+                if secret:
+                    tail = tail.replace(secret, "***")
                 return CheckResult(where, "fail", f"tofu {step} failed: {tail}")
     return CheckResult(where, "pass", "tofu plan succeeded for one VM")

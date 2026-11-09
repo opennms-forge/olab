@@ -12,7 +12,8 @@
 #
 # `olab web` writes the config from its wizard and runs ssh checks with the
 # caller's key. For it the config dir is mounted writable, ~/.ssh is mounted
-# read-only when it exists, and PROXMOX_VE_API_TOKEN is always forwarded.
+# read-only when it exists, and PROXMOX_VE_API_TOKEN and VSPHERE_PASSWORD are
+# always forwarded.
 #
 # Image tag, first match wins: $OLAB_VERSION, a .olab-version file in the
 # current directory, the default below.
@@ -54,7 +55,8 @@ fi
 # the image name, so paths with spaces survive without word splitting.
 set -- "$IMAGE_REPO:$version" "$@"
 if [ -n "$web_port" ]; then
-  set -- -p "127.0.0.1:$web_port:$web_port" -e OLAB_WEB_BIND=0.0.0.0 -e PROXMOX_VE_API_TOKEN "$@"
+  set -- -p "127.0.0.1:$web_port:$web_port" -e OLAB_WEB_BIND=0.0.0.0 \
+    -e PROXMOX_VE_API_TOKEN -e VSPHERE_PASSWORD "$@"
   if [ -d "$HOME/.ssh" ]; then
     set -- -v "$HOME/.ssh:$HOME/.ssh:ro" "$@"
   fi

@@ -120,3 +120,12 @@ def test_other_commands_keep_readonly_config(tmp_path):
     assert f"{home}/.config/olab:{home}/.config/olab:ro" in lines
     assert f"{home}/.ssh:{home}/.ssh:ro" not in lines
     assert "PROXMOX_VE_API_TOKEN" not in lines
+    assert "VSPHERE_PASSWORD" not in lines
+
+
+def test_web_forwards_the_vsphere_password_variable(tmp_path):
+    _, out = _run_wrapper(tmp_path, "web")
+    args = out.stdout.splitlines()
+    # Only the name: docker reads the value from the caller's environment.
+    assert args[args.index("VSPHERE_PASSWORD") - 1] == "-e"
+    assert not [a for a in args if a.startswith("VSPHERE_PASSWORD=")]

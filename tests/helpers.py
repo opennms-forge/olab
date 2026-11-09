@@ -12,6 +12,8 @@ import yaml
 from olab.checks import REQUIRED_PRIVILEGES
 from olab.proxmox import ApiError
 from olab.run import RunError
+from olab.vsphere_host import REQUIRED_PRIVILEGES as VSPHERE_PRIVILEGES
+from olab.vsphere_host import VsphereError
 
 ROOT = Path(__file__).parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "core-single.yml"
@@ -307,3 +309,76 @@ def _gateway_up(lab, outside=None, runner_cls=FakeRunner):
     spec = gateway_spec_file(lab["tmp"], outside)
     r = runner_cls(stdout={"tofu": json.dumps({"gw": {"ens19": ["203.0.113.77"]}})})
     return spec, r
+
+
+# The vCenter inventory that matches docs/config.example.yml.
+EXAMPLE_INVENTORY: dict[str, Any] = {
+    "dc1": {
+        "clusters": {"cluster1": {"hosts": ["esx1.example.net"], "drs": True}},
+        "datastores": {"datastore1": 900},
+        "switches": ["DSwitch-Lab"],
+        "portgroups": ["PG-LAB-MGMT", "PG-LAB-OUT", "VM Network"],
+        "folders": ["olab"],
+        "templates": {"olab-ubuntu-26.04-20260927": "template"},
+    }
+}
+
+
+class FakeInventory:
+    """Stands in for olab.vsphere_host.PyvmomiInventory, answering from a dict.
+
+    `privileges` defaults to the required set; `login=False` makes the fake_vsphere
+    factory reject the login.
+    """
+
+    def __init__(
+        self, data: dict[str, Any], privileges: frozenset[str] | None = None, login: bool = True
+    ) -> None:
+        self.data = data
+        self._privileges = VSPHERE_PRIVILEGES if privileges is None else privileges
+        self.login = login
+        self.closed = False
+
+    def _dc(self, dc: str) -> dict[str, Any]:
+        if dc not in self.data:
+            raise VsphereError(f"datacenter {dc} not found")
+        return self.data[dc]
+
+    def _cluster(self, dc: str, cluster: str) -> dict[str, Any]:
+        clusters = self._dc(dc)["clusters"]
+        if cluster not in clusters:
+            raise VsphereError(f"cluster {cluster} not found")
+        return clusters[cluster]
+
+    def datacenters(self) -> list[str]:
+        return list(self.data)
+
+    def clusters(self, dc: str) -> list[str]:
+        return list(self._dc(dc)["clusters"])
+
+    def datastores(self, dc: str) -> list[tuple[str, int]]:
+        return list(self._dc(dc)["datastores"].items())
+
+    def switches(self, dc: str) -> list[str]:
+        return list(self._dc(dc)["switches"])
+
+    def portgroups(self, dc: str) -> list[str]:
+        return list(self._dc(dc)["portgroups"])
+
+    def folders(self, dc: str) -> list[str]:
+        return list(self._dc(dc)["folders"])
+
+    def hosts(self, dc: str, cluster: str) -> list[str]:
+        return list(self._cluster(dc, cluster)["hosts"])
+
+    def drs_enabled(self, dc: str, cluster: str) -> bool:
+        return bool(self._cluster(dc, cluster)["drs"])
+
+    def template(self, dc: str, name: str) -> str | None:
+        return self._dc(dc)["templates"].get(name)
+
+    def privileges(self) -> frozenset[str]:
+        return self._privileges
+
+    def close(self) -> None:
+        self.closed = True

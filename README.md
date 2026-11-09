@@ -4,7 +4,7 @@
 [![Release](https://code.no42.org/no42/olab/badges/release.svg)](https://code.no42.org/no42/olab/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-olab brings OpenNMS labs up on a Proxmox VE or KVM host and tears them down again.
+olab brings OpenNMS labs up on a Proxmox VE host, a KVM host or VMware vSphere and tears them down again.
 You describe a lab in a small YAML spec: which components, which versions, which sizes and which networks.
 olab creates the VMs with OpenTofu, configures them with the `indigo423.opennms` and `labmonkeys.nl6` Ansible collections, and writes an endpoints file that tells you where everything is.
 olab ships as a container image, so the only thing you install on your machine is Docker and a small wrapper script.
@@ -12,14 +12,16 @@ olab ships as a container image, so the only thing you install on your machine i
 ## Prerequisites
 
 - Docker on the machine you run olab from.
-- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`.
+- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`, or a vCenter Server with a jump host of yours on the management network.
   olab does not use `become`, and a stock Proxmox VE has no `sudo`.
 - For Proxmox, an API token for the Proxmox API.
+  For vSphere, a vCenter user and its password.
 - A management network with internet access.
   Each VM installs packages through cloud-init at first boot.
 - An SSH key pair without a passphrase.
   The container has no ssh-agent, so olab reads the private key file directly.
   Its public key must be in `root`'s `authorized_keys` on the hypervisor.
+  On vSphere, it goes on the jump host instead.
 
 ## Install the wrapper
 
@@ -55,7 +57,7 @@ Run olab from the directory that holds your spec files, and keep post-deploy pla
 
 ## First host
 
-On a new Proxmox or KVM host, let `olab web` write the config.
+On a new Proxmox, KVM or vSphere host, let `olab web` write the config.
 Run it with no config:
 
 ```sh
@@ -66,6 +68,7 @@ It prints a `/setup` URL, by default `http://127.0.0.1:8480/setup`.
 Open it in a browser and pick the hypervisor in the Host step.
 For Proxmox, the page walks through seven steps: Host, API token, SSH access, Node and storage, Networks, VM ids, and Save.
 For KVM, it walks through six: Host, SSH access, Pool, Networks, Image, and Save.
+For vSphere, it walks through seven: Host, Password, SSH access, Placement, Networks, Template, and Save.
 Each step checks its values against the host and says what to fix when a check fails.
 Next stays disabled until the step's check passes.
 A warning does not block it.
@@ -77,6 +80,7 @@ On Proxmox, the page needs the API token once.
 Paste it in the API token step, or export `PROXMOX_VE_API_TOKEN` before `olab web` and the step skips the paste.
 `olab web` keeps the token in memory for the session and never writes it to a file.
 The config stores only the name of the variable that holds it.
+`olab web` binds the token to the endpoint the config names and sends it nowhere else.
 
 After Save on Proxmox, the page prints the `export` line for the token, `olab prepare` and a first `olab up`.
 Run them in the shell you run olab from.
@@ -98,19 +102,69 @@ Neither warning blocks Next.
 After Save, the page prints `olab prepare --provider kvm` and a first `olab up`.
 Check image looks for the base image in the pool once `olab prepare` has run.
 
-On both, Rehearse runs `tofu plan` for one VM against the host.
+On vSphere, the page needs the vCenter password once.
+Paste it in the Password step, or export the variable named in `password_env` before `olab web` and the step skips the paste.
+`olab web` keeps it in memory for the session, bound to the vCenter server it was pasted for, and never writes it to a file.
+The config stores only `password_env`, the name of the variable that holds it, `VSPHERE_PASSWORD` by default.
+The jump host is a machine of yours on the management network, as `user@host`.
+olab reaches the lab VMs through it, and the Networks step pings over it.
+vCenter itself needs no SSH.
+`olab prepare --provider vmware` creates the VM folder and deploys the template.
+It reads the saved config, so it runs after Save.
+Until it has run, the Placement step warns that the folder does not exist yet and the Template step warns that the template is not deployed yet.
+Neither warning blocks Next.
+After Save, the page prints the `export` line for the password, `olab prepare --provider vmware` and a first `olab up`.
+Check template looks for the template once `olab prepare` has run and saves its name in the config.
+
+The vCenter user needs these privileges:
+
+- `Datastore.AllocateSpace`
+- `Datastore.Browse`
+- `DVPortgroup.Create`
+- `DVPortgroup.Delete`
+- `DVPortgroup.Modify`
+- `Folder.Create`
+- `Network.Assign`
+- `Resource.AssignVMToPool`
+- `vApp.ApplicationConfig`
+- `vApp.Import`
+- `VirtualMachine.Config.AddNewDisk`
+- `VirtualMachine.Config.AddRemoveDevice`
+- `VirtualMachine.Config.AdvancedConfig`
+- `VirtualMachine.Config.CPUCount`
+- `VirtualMachine.Config.DiskExtend`
+- `VirtualMachine.Config.EditDevice`
+- `VirtualMachine.Config.Memory`
+- `VirtualMachine.Config.Settings`
+- `VirtualMachine.Interact.PowerOff`
+- `VirtualMachine.Interact.PowerOn`
+- `VirtualMachine.Inventory.Create`
+- `VirtualMachine.Inventory.CreateFromExisting`
+- `VirtualMachine.Inventory.Delete`
+- `VirtualMachine.Provisioning.Clone`
+- `VirtualMachine.Provisioning.DeployTemplate`
+- `VirtualMachine.Provisioning.MarkAsTemplate`
+
+These are the privilege ids the Password step checks on the vCenter root object.
+When one is missing, the check names it.
+Set them up in the vSphere Client:
+
+1. **Administration → Single Sign On → Users and Groups → Users → Add**: user `olab` in the `vsphere.local` domain.
+   This creates `olab@vsphere.local`.
+2. **Administration → Access Control → Roles → New**: a role named `olab` with the privileges above.
+3. Grant the role to `olab@vsphere.local` on the root object with **Propagate to children** on.
+   Use **Administration → Access Control → Global Permissions → Add**, or **Permissions → Add** on the vCenter Server in the inventory.
+
+On every hypervisor, Rehearse runs `tofu plan` for one VM against the host.
 It creates nothing and takes tens of seconds.
 
 For `web` only, the wrapper mounts `~/.config/olab` writable and `~/.ssh` read-only.
 The page needs them to write the config and to run its SSH checks with your key.
 Every other command gets the config read-only.
 
-The wizard supports Proxmox and KVM in this version.
-For vSphere, write the config by hand as described below.
-
 ## Configure olab
 
-Write `~/.config/olab/config.yml`, or let `olab web` write it for Proxmox or KVM as described in [First host](#first-host).
+Write `~/.config/olab/config.yml`, or let `olab web` write it as described in [First host](#first-host).
 Start from [docs/config.example.yml](docs/config.example.yml) and keep only the provider you use.
 The config names your SSH keys, the hypervisor, its storage, the management network and an address range olab may hand out.
 It never holds the Proxmox token itself.
@@ -212,7 +266,7 @@ A network that already exists keeps its bridge.
 On VMware vSphere, `olab prepare --provider vmware` runs from your machine against vCenter.
 It creates the VM folder, deploys the same Ubuntu release as an OVA, removes the OVA's vApp configuration so clones read cloud-init from guestinfo, marks the VM as a template and prints its name.
 Put that name into the config as `providers.vmware.template`.
-vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, a jump host of yours on the management network, and a vCenter user allowed to create port groups, folders and VMs and to reconfigure the template.
+vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, a jump host of yours on the management network, and a vCenter user with the privileges listed in [First host](#first-host).
 The password comes from the environment variable named in `password_env`.
 
 ## Bring up the first lab
@@ -235,6 +289,7 @@ To check the config against the host without bringing anything up, run:
 olab check
 ```
 
+It covers Proxmox, KVM and vSphere.
 It prints one line per check: `ok`, `warn` or `FAIL`, then the config key and a message.
 It exits 1 when a check fails.
 A warning, such as an address in the mgmt range that answers ping, does not fail it.
@@ -245,7 +300,11 @@ On KVM, the checks run over SSH to the jump host.
 The gate checks that SSH works, that `virsh` answers, that `/dev/kvm` exists, that the storage pool exists and is active, that the mgmt bridge or active libvirt network exists, that the outside bridge or active network exists when one is set, and that the base image is in the pool.
 It tests a bridge under `/sys/class/net`, so it needs no iproute2.
 A missing mgmt network or base image fails it with a hint to run `olab prepare --provider kvm`.
-For vSphere, `olab check` says it has no checks yet, and `olab up` runs none.
+On vSphere, the gate checks that SSH to the jump host works, that the vSphere API answers, that the login works, and that the datacenter, cluster and datastore exist.
+It then checks that the ESXi host is in the cluster when `host` is set, that the distributed switch and the mgmt port group exist, that the outside port group exists when one is set, and that the VM folder and the template exist.
+A missing folder or template fails it with a hint to run `olab prepare --provider vmware`.
+So does a template that is still a plain VM.
+The password comes from the variable named in `password_env`.
 
 `catalog/core-minion-kafka.yml` adds Kafka and a Minion: Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
 It comes up connected but empty; create a requisition in the `minion` location to start polling.
@@ -527,8 +586,6 @@ echo 0.1.0 > .olab-version
 - `ssh_private_key` and `ssh_public_key` must be absolute paths or start with `~/`.
 - A VM larger than one NUMA node cannot be pinned.
   olab refuses it instead of splitting it.
-- The config wizard, `olab check` and the checks in `olab up` cover Proxmox and KVM.
-  vSphere gets no checks yet.
 - A config saved by the wizard loses its comments, because the wizard rewrites the file.
   The diff before Save shows it, and the backup keeps the old text.
 

@@ -3,8 +3,17 @@
 import pytest
 import yaml
 
-from olab import cli, proxmox
-from tests.helpers import EXAMPLE, EXAMPLE_API, ROOT, TOKEN, FakeApi
+from olab import cli, proxmox, vsphere_host
+from olab.vsphere_host import VsphereError
+from tests.helpers import (
+    EXAMPLE,
+    EXAMPLE_API,
+    EXAMPLE_INVENTORY,
+    ROOT,
+    TOKEN,
+    FakeApi,
+    FakeInventory,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -14,8 +23,8 @@ def _no_host_home(monkeypatch):
 
 
 @pytest.fixture
-def lab(tmp_path, monkeypatch, fake_api):
-    """A config in tmp_path, a state dir in tmp_path, OLAB_HOME at the repo, the fake API."""
+def lab(tmp_path, monkeypatch, fake_api, fake_vsphere):
+    """A config in tmp_path, a state dir in tmp_path, OLAB_HOME at the repo, the fake APIs."""
     keys = tmp_path / "keys"
     keys.mkdir()
     (keys / "id.pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey olab@example.net\n")
@@ -33,7 +42,14 @@ def lab(tmp_path, monkeypatch, fake_api):
     monkeypatch.delenv("TF_PLUGIN_CACHE_DIR", raising=False)
     monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
     monkeypatch.setattr(cli, "_sleep", lambda s: None)
-    return {"tmp": tmp_path, "state": state, "cfg": cfg, "cfg_path": cfg_path, "api": fake_api}
+    return {
+        "tmp": tmp_path,
+        "state": state,
+        "cfg": cfg,
+        "cfg_path": cfg_path,
+        "api": fake_api,
+        "vsphere": fake_vsphere,
+    }
 
 
 class _ApiFactory:
@@ -61,4 +77,44 @@ def fake_api(monkeypatch):
     """Replace olab.proxmox.api_factory with FakeApi answering EXAMPLE_API."""
     factory = _ApiFactory()
     monkeypatch.setattr(proxmox, "api_factory", factory.build)
+    return factory
+
+
+class _VsphereFactory:
+    """Hands out a FakeInventory and records each (server, user, insecure) it was given.
+
+    The password is checked to be a non-empty string and never stored.
+    Call it with a FakeInventory to change the inventory.
+    `probe` answers version 8.0.3 and records each (server, insecure) in `probes`.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, bool]] = []
+        self.probes: list[tuple[str, bool]] = []
+        self.inventory = FakeInventory(EXAMPLE_INVENTORY)
+
+    def probe(self, server, insecure):
+        self.probes.append((server, insecure))
+        return "8.0.3"
+
+    def __call__(self, inventory: FakeInventory) -> None:
+        self.inventory = inventory
+
+    def build(self, server, user, password, insecure):
+        assert isinstance(password, str) and password, "connect needs a password"
+        self.calls.append((server, user, insecure))
+        if not self.inventory.login:
+            raise VsphereError("login rejected")
+        return self.inventory
+
+
+@pytest.fixture
+def fake_vsphere(monkeypatch):
+    """Replace olab.vsphere_host.connect_factory with FakeInventory on EXAMPLE_INVENTORY.
+
+    olab.vsphere_host.probe answers too, so no test reaches the network.
+    """
+    factory = _VsphereFactory()
+    monkeypatch.setattr(vsphere_host, "connect_factory", factory.build)
+    monkeypatch.setattr(vsphere_host, "probe", factory.probe)
     return factory

@@ -21,8 +21,17 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from olab import setup
-from olab.checks import check_step, choices, find_image, find_template, provider_of, steps_for
+from olab.checks import (
+    DEFAULT_PASSWORD_ENV,
+    check_step,
+    choices,
+    find_image,
+    find_template,
+    provider_of,
+    steps_for,
+)
 from olab.config import Config, ConfigError, ProviderConfig, load_config
+from olab.image import BASE_IMAGE
 from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
 from olab.proxmox import ApiError
 from olab.run import Runner, SubprocessRunner
@@ -37,6 +46,12 @@ DEFAULT_PORT = 8480
 API = "/api/deployments"
 SETUP_API = "/api/setup"
 DEFAULT_TOKEN_ENV = setup.DEFAULT_TOKEN_ENV
+# The providers whose API olab web sends a secret to: the config key naming the server
+# the secret is bound to, the key naming its variable, and that variable's default.
+SECRET_KEYS = {
+    "proxmox": ("endpoint", "api_token_env", DEFAULT_TOKEN_ENV),
+    "vmware": ("server", "password_env", DEFAULT_PASSWORD_ENV),
+}
 MAX_BODY = 1024 * 1024
 
 # The apps a lab publishes, in table order, by their URL path.
@@ -274,24 +289,20 @@ def _page(name: str = "web.html") -> bytes:
     return resources.files("olab").joinpath(f"static/{name}").read_bytes()
 
 
-def _proxmox_value(config: Path, key: str) -> str | None:
-    """The string the config holds at providers.proxmox.<key>, or None."""
-    try:
-        value = setup.current(config)["raw"]["providers"]["proxmox"][key]
-    except (KeyError, TypeError):
-        value = None
-    return value if isinstance(value, str) and value else None
+def _value(raw: Any, provider: str, key: str) -> Any:
+    """What `raw` holds at providers.<provider>.<key>, or None."""
+    providers = raw.get("providers") if isinstance(raw, dict) else None
+    section = providers.get(provider) if isinstance(providers, dict) else None
+    return section.get(key) if isinstance(section, dict) else None
 
 
-def _token_env(config: Path) -> str:
-    """The token variable the config names, or the Proxmox default."""
-    return _proxmox_value(config, "api_token_env") or DEFAULT_TOKEN_ENV
-
-
-def _endpoint(raw: dict) -> Any:
-    """The endpoint a request's raw config names, or None."""
-    pve = (raw.get("providers") or {}).get("proxmox") if isinstance(raw, dict) else None
-    return pve.get("endpoint") if isinstance(pve, dict) else None
+def _secret_names(raw: Any) -> set[str]:
+    """The default secret variables and every one the config names."""
+    names = {default for _, _, default in SECRET_KEYS.values()}
+    for provider, (_, env_key, _) in SECRET_KEYS.items():
+        if isinstance(name := _value(raw, provider, env_key), str) and name:
+            names.add(name)
+    return names
 
 
 def _provider(raw: Any) -> str:
@@ -304,7 +315,7 @@ def _same_endpoint(a: Any, b: Any) -> bool:
 
 
 def _env_without(names: set[str]) -> dict[str, str]:
-    """The inherited environment without any of the token variables in `names`."""
+    """The inherited environment without any of the secret variables in `names`."""
     return {k: v for k, v in os.environ.items() if k not in names}
 
 
@@ -373,6 +384,10 @@ class Handler(BaseHTTPRequestHandler):
                 "path": str(srv.config),
                 "token_set": bool(srv.token),
                 "token_endpoint": srv.token_endpoint,
+                "secret_set": bool(srv.secret),
+                "secret_server": srv.secret_server,
+                "secret_provider": srv.secret_provider,
+                "image_name": BASE_IMAGE.name,
                 "provider": provider,
                 "steps": list(steps_for(provider)),
             }
@@ -431,16 +446,26 @@ class Handler(BaseHTTPRequestHandler):
         try:
             return self._setup_post(path)
         except Exception as exc:
-            # The type and route only: a message or body could carry the token.
+            # The type and route only: a message or body could carry the secret.
             print(f"olab web: {type(exc).__name__} in POST {path}", file=sys.stderr, flush=True)
             return self._error(
                 HTTPStatus.INTERNAL_SERVER_ERROR, "internal error, see the olab web terminal"
             )
 
-    def _token_for(self, endpoint: Any) -> str | None:
-        """The held token, only for the endpoint it was given for; a page cannot send it on."""
+    def _secret_for(self, provider: str, server: Any) -> str | None:
+        """The held secret, only for the provider and server it was given for.
+
+        A page cannot send it on to another host. `server` is the Proxmox endpoint or
+        the vCenter server the request names.
+        """
         srv = self.server
-        return srv.token if _same_endpoint(endpoint, srv.token_endpoint) else None
+        if provider != srv.secret_provider or not _same_endpoint(server, srv.secret_server):
+            return None
+        return srv.secret
+
+    def _token_for(self, endpoint: Any) -> str | None:
+        """The held Proxmox token, only for the endpoint it was given for."""
+        return self._secret_for("proxmox", endpoint)
 
     def _setup_post(self, path: str) -> None:
         if not path.startswith(SETUP_API + "/"):
@@ -453,15 +478,21 @@ class Handler(BaseHTTPRequestHandler):
             return None
         srv = self.server
         if what == "token":
-            token, name = body.get("token"), body.get("api_token_env")
-            endpoint = body.get("endpoint")
-            if not all(isinstance(v, str) and v for v in (token, name, endpoint)):
+            # The Proxmox page sends token, api_token_env and endpoint.
+            secret = body.get("secret") or body.get("token")
+            name = body.get("secret_env") or body.get("api_token_env")
+            server = body.get("server") or body.get("endpoint")
+            kind = body.get("provider", "proxmox")
+            if not isinstance(kind, str) or kind not in SECRET_KEYS:
+                return self._error(HTTPStatus.BAD_REQUEST, "provider must be proxmox or vmware")
+            if not all(isinstance(v, str) and v for v in (secret, name, server)):
                 return self._error(
-                    HTTPStatus.BAD_REQUEST, "token, api_token_env and endpoint are required"
+                    HTTPStatus.BAD_REQUEST, "secret, secret_env and server are required"
                 )
-            srv.token, srv.token_env, srv.token_endpoint = token, name, endpoint
-            srv.token_names.add(name)
-            srv.env = _env_without(srv.token_names)
+            srv.secret, srv.secret_env, srv.secret_server = secret, name, server
+            srv.secret_provider = kind
+            srv.secret_names.add(name)
+            srv.env = _env_without(srv.secret_names)
             return self._json({"ok": True})
         # The page names the provider it edits, which need not be the config's default.
         provider = body.get("provider")
@@ -477,19 +508,23 @@ class Handler(BaseHTTPRequestHandler):
                 pcfg = None
             if pcfg is None:
                 return self._error(HTTPStatus.CONFLICT, "save the config first")
-            token = None
-            if pcfg.name == "proxmox":
-                # tofu sends the token to the saved endpoint.
-                if (token := self._token_for(pcfg.endpoint)) is None:
-                    return self._error(HTTPStatus.CONFLICT, "paste the token first")
-            result = setup.rehearse(cfg, pcfg, token, srv.runner, srv.env)
+            secret = None
+            if pcfg.name in SECRET_KEYS:
+                # tofu sends the secret to the saved endpoint or server.
+                server = getattr(pcfg, SECRET_KEYS[pcfg.name][0])
+                if (secret := self._secret_for(pcfg.name, server)) is None:
+                    what = "token" if pcfg.name == "proxmox" else "password"
+                    return self._error(HTTPStatus.CONFLICT, f"paste the {what} first")
+            result = setup.rehearse(cfg, pcfg, secret, srv.runner, srv.env)
             return self._json(dataclasses.asdict(result))
         raw = body.get("raw")
         if not isinstance(raw, dict):
             return self._error(HTTPStatus.BAD_REQUEST, "raw must be a JSON object")
         provider = provider or _provider(raw)
-        # KVM reaches its host over ssh; no token goes anywhere for it.
-        token = self._token_for(_endpoint(raw)) if provider == "proxmox" else None
+        # KVM reaches its host over ssh; no secret goes anywhere for it.
+        token = None
+        if provider in SECRET_KEYS:
+            token = self._secret_for(provider, _value(raw, provider, SECRET_KEYS[provider][0]))
         if what in ("check", "choices"):
             step = body.get("step")
             if step not in steps_for(provider):
@@ -506,9 +541,11 @@ class Handler(BaseHTTPRequestHandler):
             except ApiError as exc:
                 return self._json({"error": str(exc)})
         if what == "template":
-            if provider != "proxmox":
-                return self._error(HTTPStatus.BAD_REQUEST, "template applies to Proxmox")
-            return self._json(find_template(raw, token))
+            if provider not in SECRET_KEYS:
+                return self._error(
+                    HTTPStatus.BAD_REQUEST, "template applies to Proxmox and vSphere"
+                )
+            return self._json(find_template(raw, token, provider=provider))
         if what == "image":
             if provider != "kvm":
                 return self._error(HTTPStatus.BAD_REQUEST, "image applies to KVM")
@@ -537,12 +574,39 @@ class WebServer(ThreadingHTTPServer):
         self.root = root
         self.runner = runner or SubprocessRunner()
         self.config = config or setup.config_file()
-        self.token_env = _token_env(self.config)
-        self.token: str | None = os.environ.get(self.token_env)
-        # The endpoint the token may go to: a pasted token's own, or the config's.
-        self.token_endpoint = _proxmox_value(self.config, "endpoint") if self.token else None
-        # Every token variable name seen, so none returns to the ssh environment.
-        self.token_names = {self.token_env}
-        self.env = _env_without(self.token_names)
+        raw = setup.current(self.config)["raw"]
+        # The secret of the config's provider, bound to the server the config names.
+        # Without one, the first other provider with a secret, Proxmox first.
+        # A pasted secret replaces it, bound to its own provider and server.
+        self.secret: str | None = None
+        self.secret_env: str | None = None
+        self.secret_server: str | None = None
+        self.secret_provider: str | None = None
+        default_provider = _provider(raw)
+        for provider in sorted(SECRET_KEYS, key=lambda p: p != default_provider):
+            server_key, env_key, default = SECRET_KEYS[provider]
+            server, name = _value(raw, provider, server_key), _value(raw, provider, env_key)
+            name = name if isinstance(name, str) and name else default
+            secret = os.environ.get(name)
+            if secret and isinstance(server, str) and server:
+                self.secret, self.secret_env = secret, name
+                self.secret_server, self.secret_provider = server, provider
+                break
+        # Every secret variable name seen, so none returns to the ssh environment.
+        self.secret_names = _secret_names(raw)
+        self.env = _env_without(self.secret_names)
         self.known_hosts = state_root() / "known_hosts"
         super().__init__((bind, port), Handler)
+
+    # The Proxmox names of the held secret, for the code and tests that use them.
+    @property
+    def token(self) -> str | None:
+        return self.secret
+
+    @property
+    def token_env(self) -> str | None:
+        return self.secret_env
+
+    @property
+    def token_endpoint(self) -> str | None:
+        return self.secret_server

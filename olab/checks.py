@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Checks of a Proxmox or KVM host against the config the wizard holds.
+"""Checks of a Proxmox, KVM or vSphere host against the config the wizard holds.
 
 Each step returns CheckResults keyed by the config path it covers. The token is
 passed to the API client only; it never appears in a result.
@@ -15,7 +15,7 @@ from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Any, Literal
 
-from olab import libvirt_host, proxmox
+from olab import libvirt_host, proxmox, vsphere_host
 from olab.allocate import AllocationError, _addresses, used
 from olab.config import (
     Config,
@@ -35,11 +35,21 @@ from olab.proxmox import ApiError
 from olab.run import RunError, Runner
 from olab.sshargs import split_port, ssh_direct_args
 from olab.state import state_root
+from olab.vsphere_host import CERTIFICATE_NOT_TRUSTED, VsphereError
 
 STEPS: tuple[str, ...] = ("host", "token", "ssh", "node", "networks", "vm_ids", "save")
 STEPS_PROXMOX = STEPS
 STEPS_KVM: tuple[str, ...] = ("host", "ssh", "pool", "networks", "image", "save")
-_STEPS_BY_PROVIDER = {"proxmox": STEPS_PROXMOX, "kvm": STEPS_KVM}
+STEPS_VMWARE: tuple[str, ...] = (
+    "host",
+    "secret",
+    "ssh",
+    "placement",
+    "networks",
+    "template",
+    "save",
+)
+_STEPS_BY_PROVIDER = {"proxmox": STEPS_PROXMOX, "kvm": STEPS_KVM, "vmware": STEPS_VMWARE}
 
 
 def key(provider: str, suffix: str) -> str:
@@ -115,6 +125,24 @@ VM_ID_RANGE = key("proxmox", "vm_id_range")
 KVM_JUMP_HOST = key("kvm", "jump_host")
 KVM_URI = key("kvm", "uri")
 KVM_POOL = key("kvm", "storage_pool")
+VSPHERE_SERVER = key("vmware", "server")
+VSPHERE_INSECURE = key("vmware", "insecure")
+VSPHERE_USER = key("vmware", "user")
+VSPHERE_PASSWORD_ENV = key("vmware", "password_env")
+VSPHERE_JUMP_HOST = key("vmware", "jump_host")
+VSPHERE_DATACENTER = key("vmware", "datacenter")
+VSPHERE_CLUSTER = key("vmware", "cluster")
+VSPHERE_DATASTORE = key("vmware", "datastore")
+VSPHERE_FOLDER = key("vmware", "folder")
+VSPHERE_HOST = key("vmware", "host")
+VSPHERE_TEMPLATE = key("vmware", "template")
+VSPHERE_SWITCH = key("vmware", "internal.switch")
+VSPHERE_MGMT_PORTGROUP = key("vmware", "mgmt.portgroup")
+VSPHERE_OUTSIDE_PORTGROUP = key("vmware", "outside.portgroup")
+# The variable olab reads the vCenter password from when the config names none.
+DEFAULT_PASSWORD_ENV = "VSPHERE_PASSWORD"
+# Steps only the vSphere wizard has.
+_VMWARE_ONLY = ("secret", "placement", "template")
 
 # The most mgmt addresses the networks step pings in one sweep.
 SWEEP_CAP = 256
@@ -147,7 +175,10 @@ def check_step(
 
     `env` is the environment of each ssh run; pass one without the token variable.
     `provider` is the one the wizard edits, by default the one `raw` names.
+    For vSphere, `token` carries the vCenter password.
     """
+    if (provider or provider_of(raw)) == "vmware" or step in _VMWARE_ONLY:
+        return _vmware_step(step, raw, token, runner, known_hosts, env)
     if (provider or provider_of(raw)) == "kvm" or step == "pool":
         return _kvm_step(step, raw, runner, known_hosts, env)
     if step == "host":
@@ -179,6 +210,8 @@ def choices(
     A KVM step reads the host over ssh, so it needs `runner` and `known_hosts`.
     `provider` is the one the wizard edits, by default the one `raw` names.
     """
+    if (provider or provider_of(raw)) == "vmware":
+        return _vsphere_choices(step, raw, token)
     kvm_networks = step == "networks" and (provider or provider_of(raw)) == "kvm"
     if step == "pool" or kvm_networks:
         if runner is None or known_hosts is None:
@@ -232,8 +265,17 @@ def choices(
         return {}
 
 
-def find_template(raw: dict, token: str | None) -> dict[str, Any]:
-    """Look for the template VM on the node `raw` names, for the wizard to prefill."""
+def find_template(raw: dict, token: str | None, provider: str | None = None) -> dict[str, Any]:
+    """Look for the template VM on the node `raw` names, for the wizard to prefill.
+
+    For vSphere, `token` carries the vCenter password and the answer names the template.
+    """
+    if (provider or provider_of(raw)) == "vmware":
+        found = _vsphere_template(raw, token)[0]
+        if found.message == "missing":
+            return {"template": None, "message": f"{found.key} is missing"}
+        name = _template_name(raw) if found.status == "pass" else None
+        return {"template": name, "message": found.message}
     if missing := _missing(raw, (ENDPOINT, NODE)):
         return {"template_vm_id": None, "message": f"{missing[0].key} is missing"}
     node = _value(raw, NODE)
@@ -283,13 +325,15 @@ def gate(
     known_hosts: Path,
     env: dict[str, str] | None = None,
 ) -> list[CheckResult]:
-    """Run the deterministic checks `olab up` needs to pass on a Proxmox or KVM host.
+    """Run the deterministic checks `olab up` needs to pass on a Proxmox, KVM or vSphere host.
 
     Pings and the VM id listing are left out: they only warn. `env` is the
     environment of each ssh run; pass one without the token variable.
     """
     if pcfg.name == "kvm":
         return _kvm_gate(cfg, pcfg, runner, known_hosts, env)
+    if pcfg.name == "vmware":
+        return _vsphere_gate(cfg, pcfg, runner, known_hosts, env)
     if pcfg.name != "proxmox":
         return []
     results = _host_answers(_connect(pcfg.endpoint, None, pcfg.insecure), pcfg.endpoint)
@@ -607,6 +651,13 @@ def _networks(
             KVM_JUMP_HOST,
             *(f"{mgmt_key}.{k}" for k in ("cidr", "gateway", "dns", "range")),
         )
+    elif provider == "vmware":
+        required = (
+            PRIVATE_KEY,
+            VSPHERE_JUMP_HOST,
+            *(f"{mgmt_key}.{k}" for k in ("cidr", "gateway", "dns", "range")),
+            key(provider, "internal.vlan_range"),
+        )
     else:
         required = (
             ENDPOINT,
@@ -624,9 +675,11 @@ def _networks(
     mgmt, results = _pure(_mgmt, mgmt_key, section["mgmt"], provider)
     internal, errors = _pure(_internal_cidr, internal_cidr, section, base)
     results += errors
-    if provider == "proxmox":
-        vlan_range = f"{INTERNAL}.vlan_range"
+    if provider in ("proxmox", "vmware"):
+        vlan_range = key(provider, "internal.vlan_range")
         results += _pure(_int_range, vlan_range, section["internal"]["vlan_range"], vlan_range)[1]
+    if provider == "vmware" and _missing(raw, (VSPHERE_SWITCH,)):
+        results.append(CheckResult(VSPHERE_SWITCH, "fail", "internal.switch is required"))
     outside = None
     if "outside" in section:
         outside, errors = _pure(_outside, key(provider, "outside"), section["outside"], provider)
@@ -638,6 +691,8 @@ def _networks(
         return results
     if provider == "kvm":
         return _kvm_networks(raw, mgmt, outside, runner, known_hosts, env)
+    if provider == "vmware":
+        return _vsphere_networks(raw, mgmt, outside, token, runner, known_hosts, env)
     wanted = [
         (MGMT_BRIDGE, mgmt.bridge, False),
         (INTERNAL_BRIDGE, section["internal"]["bridge"], True),
@@ -1112,3 +1167,373 @@ def _kvm_network_choices(
     if gateway is not None:
         suggested.update(gateway=gateway, dns=[gateway])
     return {"bridges": bridges, "networks": networks, "suggested": suggested}
+
+
+def _vmware_step(
+    step: str,
+    raw: dict,
+    password: str | None,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+) -> list[CheckResult]:
+    if step == "host":
+        return _vsphere_host(raw)
+    if step == "secret":
+        return _vsphere_secret(raw, password)
+    if step == "ssh":
+        if missing := _missing(raw, (PRIVATE_KEY, VSPHERE_JUMP_HOST)):
+            return missing
+        key_path = _key_path(_value(raw, PRIVATE_KEY))
+        jump_host = _value(raw, VSPHERE_JUMP_HOST)
+        return _ssh_jump(key_path, jump_host, runner, known_hosts, env, VSPHERE_JUMP_HOST)
+    if step == "placement":
+        return _vsphere_placement(raw, password)
+    if step == "networks":
+        return _networks(raw, "vmware", password, runner, known_hosts, env)
+    if step == "template":
+        return _vsphere_template(raw, password)
+    return []
+
+
+def _vsphere_host(raw: dict) -> list[CheckResult]:
+    """Prove the vSphere API answers; the version document needs no login."""
+    if missing := _missing(raw, (VSPHERE_SERVER,)):
+        return missing
+    return _vsphere_probe(_value(raw, VSPHERE_SERVER), bool(_value(raw, VSPHERE_INSECURE)))
+
+
+def _vsphere_probe(server: str | None, insecure: bool) -> list[CheckResult]:
+    try:
+        version = vsphere_host.probe(server, insecure)
+    except VsphereError as exc:
+        where = VSPHERE_INSECURE if exc.message == CERTIFICATE_NOT_TRUSTED else VSPHERE_SERVER
+        return [CheckResult(where, "fail", exc.message)]
+    return [CheckResult(VSPHERE_SERVER, "pass", f"vSphere API answers, version {version}")]
+
+
+def _vsphere_secret(raw: dict, password: str | None) -> list[CheckResult]:
+    """Log in with the password and check the user holds the privileges olab needs."""
+    return _vsphere_read(raw, password, VSPHERE_USER, _vsphere_privileges)
+
+
+def _vsphere_privileges(inventory: vsphere_host.Inventory) -> list[CheckResult]:
+    if lacking := sorted(vsphere_host.REQUIRED_PRIVILEGES - inventory.privileges()):
+        return [CheckResult(VSPHERE_USER, "fail", f"user lacks {', '.join(lacking)}")]
+    return [CheckResult(VSPHERE_USER, "pass", "login works, user may manage VMs")]
+
+
+def _vsphere_open(
+    raw: dict, password: str | None
+) -> tuple[vsphere_host.Inventory | None, list[CheckResult]]:
+    """Log in to the vCenter `raw` names; the caller closes the inventory it gets."""
+    if missing := _missing(raw, (VSPHERE_SERVER, VSPHERE_USER)):
+        return None, missing
+    if password is None:
+        env = _value(raw, VSPHERE_PASSWORD_ENV) or DEFAULT_PASSWORD_ENV
+        hint = f"paste the password, or export {env} before starting olab web"
+        return None, [CheckResult(VSPHERE_PASSWORD_ENV, "fail", hint)]
+    return _vsphere_login(
+        _value(raw, VSPHERE_SERVER),
+        _value(raw, VSPHERE_USER),
+        password,
+        bool(_value(raw, VSPHERE_INSECURE)),
+    )
+
+
+def _vsphere_login(
+    server: str, user: str, password: str, insecure: bool
+) -> tuple[vsphere_host.Inventory | None, list[CheckResult]]:
+    try:
+        return vsphere_host.connect(server, user, password, insecure), []
+    except VsphereError as exc:
+        return None, [CheckResult(VSPHERE_USER, "fail", exc.message)]
+
+
+def _vsphere_read(
+    raw: dict,
+    password: str | None,
+    where: str,
+    read: Callable[[vsphere_host.Inventory], list[CheckResult]],
+) -> list[CheckResult]:
+    """Open the inventory, run `read` on it and close it; a lookup error fails on `where`."""
+    inventory, results = _vsphere_open(raw, password)
+    if inventory is None:
+        return results
+    try:
+        return read(inventory)
+    except VsphereError as exc:
+        return [CheckResult(where, "fail", exc.message)]
+    finally:
+        inventory.close()
+
+
+def _vsphere_placement(raw: dict, password: str | None) -> list[CheckResult]:
+    required = (VSPHERE_DATACENTER, VSPHERE_CLUSTER, VSPHERE_DATASTORE, VSPHERE_FOLDER)
+    if missing := _missing(raw, required):
+        return missing
+    return _vsphere_read(
+        raw, password, VSPHERE_DATACENTER, lambda inventory: _placement(raw, inventory)
+    )
+
+
+def _placement(raw: dict, inventory: vsphere_host.Inventory) -> list[CheckResult]:
+    dc = str(_value(raw, VSPHERE_DATACENTER))
+    cluster = str(_value(raw, VSPHERE_CLUSTER))
+    results = _vsphere_datacenter(inventory, dc, cluster, str(_value(raw, VSPHERE_DATASTORE)))
+    if results[0].status == "fail":
+        return results
+    results.append(_vsphere_folder(inventory, dc, str(_value(raw, VSPHERE_FOLDER)), gate=False))
+    if results[1].status == "fail":
+        return results
+    return results + [_vsphere_host_in(inventory, dc, cluster, _value(raw, VSPHERE_HOST))]
+
+
+def _vsphere_datacenter(
+    inventory: vsphere_host.Inventory, dc: str, cluster: str, datastore: str
+) -> list[CheckResult]:
+    """Check the datacenter, then the cluster and the datastore in it."""
+    names = inventory.datacenters()
+    if dc not in names:
+        hint = f"datacenter {dc} not found, vCenter has {', '.join(names) or 'none'}"
+        return [CheckResult(VSPHERE_DATACENTER, "fail", hint)]
+    results = [CheckResult(VSPHERE_DATACENTER, "pass", f"datacenter {dc} found")]
+    if cluster in inventory.clusters(dc):
+        results.append(CheckResult(VSPHERE_CLUSTER, "pass", f"cluster {cluster} found"))
+    else:
+        results.append(CheckResult(VSPHERE_CLUSTER, "fail", f"cluster {cluster} not in {dc}"))
+    free = dict(inventory.datastores(dc))
+    if datastore in free:
+        results.append(CheckResult(VSPHERE_DATASTORE, "pass", f"{free[datastore]} GiB free"))
+    else:
+        hint = f"datastore {datastore} not in {dc}"
+        results.append(CheckResult(VSPHERE_DATASTORE, "fail", hint))
+    return results
+
+
+def _vsphere_folder(
+    inventory: vsphere_host.Inventory, dc: str, folder: str, gate: bool
+) -> CheckResult:
+    """A missing folder warns in the wizard, where olab prepare has not run yet; the gate fails."""
+    if folder.strip("/") in inventory.folders(dc):
+        return CheckResult(VSPHERE_FOLDER, "pass", f"folder {folder} found")
+    if gate:
+        hint = f"folder {folder} does not exist, run olab prepare --provider vmware"
+        return CheckResult(VSPHERE_FOLDER, "fail", hint)
+    hint = f"folder {folder} does not exist yet, olab prepare --provider vmware creates it"
+    return CheckResult(VSPHERE_FOLDER, "warn", hint)
+
+
+def _vsphere_host_in(
+    inventory: vsphere_host.Inventory, dc: str, cluster: str, host: str | None
+) -> CheckResult:
+    """Check the host is in the cluster; without one, DRS has to place the VMs."""
+    if host:
+        if host in inventory.hosts(dc, cluster):
+            return CheckResult(VSPHERE_HOST, "pass", f"host {host} in cluster {cluster}")
+        return CheckResult(VSPHERE_HOST, "fail", f"host {host} not in cluster {cluster}")
+    if inventory.drs_enabled(dc, cluster):
+        return CheckResult(VSPHERE_HOST, "pass", f"DRS places the VMs in cluster {cluster}")
+    hint = f"cluster {cluster} has no DRS, set host or enable DRS"
+    return CheckResult(VSPHERE_HOST, "warn", hint)
+
+
+def _vsphere_networks(
+    raw: dict,
+    mgmt: MgmtNet,
+    outside: OutsideNet | None,
+    password: str | None,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+) -> list[CheckResult]:
+    """Check the port groups and the switch exist, then ping over the jump host."""
+    if missing := _missing(raw, (VSPHERE_DATACENTER,)):
+        results = missing
+    else:
+        dc = str(_value(raw, VSPHERE_DATACENTER))
+        wanted = [(VSPHERE_MGMT_PORTGROUP, mgmt.portgroup)]
+        if outside is not None:
+            wanted.append((VSPHERE_OUTSIDE_PORTGROUP, outside.portgroup))
+
+        def read(inventory: vsphere_host.Inventory) -> list[CheckResult]:
+            found = [_vsphere_portgroup(inventory, dc, where, name) for where, name in wanted]
+            return found + [_vsphere_switch(inventory, dc, _value(raw, VSPHERE_SWITCH))]
+
+        results = _vsphere_read(raw, password, VSPHERE_MGMT_PORTGROUP, read)
+    jump_host = _value(raw, VSPHERE_JUMP_HOST)
+    if bad := _option_host(jump_host, VSPHERE_JUMP_HOST):
+        return results + bad
+    jump = _jump_argv(_key_path(_value(raw, PRIVATE_KEY)), jump_host, known_hosts)
+    return results + _ping_and_sweep(jump, mgmt, "vmware", runner, env)
+
+
+def _vsphere_portgroup(
+    inventory: vsphere_host.Inventory, dc: str, where: str, name: str | None
+) -> CheckResult:
+    if name in inventory.portgroups(dc):
+        return CheckResult(where, "pass", f"port group {name} found")
+    return CheckResult(where, "fail", f"port group {name} not in {dc}")
+
+
+def _vsphere_switch(inventory: vsphere_host.Inventory, dc: str, switch: str | None) -> CheckResult:
+    if switch in inventory.switches(dc):
+        return CheckResult(VSPHERE_SWITCH, "pass", f"switch {switch} found")
+    return CheckResult(VSPHERE_SWITCH, "fail", f"switch {switch} not in {dc}")
+
+
+def _template_name(raw: dict) -> str:
+    """The template `raw` names, else the one olab prepare deploys."""
+    return str(_value(raw, VSPHERE_TEMPLATE) or BASE_IMAGE.name)
+
+
+def _vsphere_template(raw: dict, password: str | None) -> list[CheckResult]:
+    if missing := _missing(raw, (VSPHERE_DATACENTER,)):
+        return missing
+    dc = str(_value(raw, VSPHERE_DATACENTER))
+    name = _template_name(raw)
+    return _vsphere_read(
+        raw,
+        password,
+        VSPHERE_TEMPLATE,
+        lambda inventory: [_vsphere_template_kind(inventory, dc, name, gate=False)],
+    )
+
+
+def _vsphere_template_kind(
+    inventory: vsphere_host.Inventory, dc: str, name: str, gate: bool
+) -> CheckResult:
+    """A template not deployed warns in the wizard, where olab prepare runs after Save."""
+    kind = inventory.template(dc, name)
+    if kind == "template":
+        return CheckResult(VSPHERE_TEMPLATE, "pass", f"template {name} found")
+    if kind == "vm":
+        hint = f"{name} is a VM, not a template, run olab prepare --provider vmware again"
+        return CheckResult(VSPHERE_TEMPLATE, "fail", hint)
+    if gate:
+        hint = f"template {name} not deployed, run olab prepare --provider vmware"
+        return CheckResult(VSPHERE_TEMPLATE, "fail", hint)
+    hint = (
+        f"template {name} not deployed yet, "
+        "run olab prepare --provider vmware after Save, then Check template"
+    )
+    return CheckResult(VSPHERE_TEMPLATE, "warn", hint)
+
+
+def _vsphere_gate(
+    cfg: Config,
+    pcfg: ProviderConfig,
+    runner: Runner,
+    known_hosts: Path,
+    env: dict[str, str] | None,
+) -> list[CheckResult]:
+    """Run the vSphere checks group by group and stop after the first group that fails.
+
+    One login serves every inventory group. Warnings are dropped.
+    """
+    key_path, jump_host = cfg.ssh_private_key, pcfg.jump_host
+    results = _ssh_jump(key_path, jump_host, runner, known_hosts, env, VSPHERE_JUMP_HOST)
+    if failed(results):
+        return results
+    results += _vsphere_probe(pcfg.server, pcfg.insecure)
+    if failed(results):
+        return results
+    try:
+        password = pcfg.secret()
+    except ConfigError as exc:
+        return [*results, CheckResult(VSPHERE_PASSWORD_ENV, "fail", exc.message)]
+    inventory, errors = _vsphere_login(str(pcfg.server), str(pcfg.user), password, pcfg.insecure)
+    if inventory is None:
+        return results + errors
+    # The gate proves the login only; the wizard's password step reads the privileges.
+    results.append(CheckResult(VSPHERE_USER, "pass", "login works"))
+    try:
+        return results + _vsphere_inventory_gate(pcfg, inventory)
+    finally:
+        inventory.close()
+
+
+def _vsphere_inventory_gate(
+    pcfg: ProviderConfig, inventory: vsphere_host.Inventory
+) -> list[CheckResult]:
+    """The gate's groups that read the inventory; a lookup error fails on the group's key."""
+    dc, cluster = str(pcfg.datacenter), str(pcfg.cluster)
+    groups: list[tuple[str, Callable[[], list[CheckResult]]]] = [
+        (
+            VSPHERE_DATACENTER,
+            lambda: _vsphere_datacenter(inventory, dc, cluster, str(pcfg.datastore)),
+        ),
+    ]
+    if pcfg.host:
+        groups.append((VSPHERE_HOST, lambda: [_vsphere_host_in(inventory, dc, cluster, pcfg.host)]))
+    groups += [
+        (VSPHERE_SWITCH, lambda: [_vsphere_switch(inventory, dc, pcfg.switch)]),
+        (
+            VSPHERE_MGMT_PORTGROUP,
+            lambda: [
+                _vsphere_portgroup(inventory, dc, VSPHERE_MGMT_PORTGROUP, pcfg.mgmt.portgroup)
+            ],
+        ),
+    ]
+    if pcfg.outside is not None:
+        outside = pcfg.outside.portgroup
+        groups.append(
+            (
+                VSPHERE_OUTSIDE_PORTGROUP,
+                lambda: [_vsphere_portgroup(inventory, dc, VSPHERE_OUTSIDE_PORTGROUP, outside)],
+            )
+        )
+    name = pcfg.template or BASE_IMAGE.name
+    groups += [
+        (VSPHERE_FOLDER, lambda: [_vsphere_folder(inventory, dc, str(pcfg.folder), gate=True)]),
+        (VSPHERE_TEMPLATE, lambda: [_vsphere_template_kind(inventory, dc, name, gate=True)]),
+    ]
+    results: list[CheckResult] = []
+    for where, group in groups:
+        try:
+            found = group()
+        except VsphereError as exc:
+            found = [CheckResult(where, "fail", exc.message)]
+        results += [r for r in found if r.status != "warn"]
+        if failed(results):
+            break
+    return results
+
+
+def _pick(wanted: Any, names: list[str]) -> str | None:
+    """`wanted` when the inventory has it, else the first name; a typo keeps the dropdowns."""
+    if wanted in names:
+        return wanted
+    return names[0] if names else None
+
+
+def _vsphere_choices(step: str, raw: dict, password: str | None) -> dict[str, Any]:
+    """Read the dropdowns of the placement and networks steps; {} when the vCenter does not."""
+    if step not in ("placement", "networks"):
+        return {}
+    inventory, _ = _vsphere_open(raw, password)
+    if inventory is None:
+        return {}
+    try:
+        datacenters = inventory.datacenters()
+        dc = _pick(_value(raw, VSPHERE_DATACENTER), datacenters)
+        if dc is None:
+            return {}
+        if step == "networks":
+            return {"portgroups": inventory.portgroups(dc), "switches": inventory.switches(dc)}
+        clusters = inventory.clusters(dc)
+        cluster = _pick(_value(raw, VSPHERE_CLUSTER), clusters)
+        return {
+            "datacenters": datacenters,
+            "clusters": clusters,
+            "datastores": [
+                {"name": name, "free_gib": free} for name, free in inventory.datastores(dc)
+            ],
+            "folders": inventory.folders(dc),
+            "hosts": inventory.hosts(dc, cluster) if cluster else [],
+            "drs": inventory.drs_enabled(dc, cluster) if cluster else False,
+        }
+    except VsphereError:
+        return {}
+    finally:
+        inventory.close()

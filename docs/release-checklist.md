@@ -11,7 +11,7 @@ Record each run in the History table at the end.
 - [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
 - [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
 - [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
-- [ ] Your config has a section for the provider under test, and `PROXMOX_VE_API_TOKEN` is exported for Proxmox.
+- [ ] Your config has a section for the provider under test, `PROXMOX_VE_API_TOKEN` is exported for Proxmox, and `VSPHERE_PASSWORD` for vSphere.
 - [ ] `jq` is installed on the controller, for step 6.
 
 ## Per provider
@@ -26,12 +26,12 @@ Run every step with `--provider $P` if it is not your default.
    ```
    olab prepare --provider $P
    ```
-2. [ ] On Proxmox and KVM, write the config with the wizard.
-   vSphere skips this step.
-   Move your `config.yml` out of `~/.config/olab` so the directory holds no config, and unset the token.
+2. [ ] Write the config with the wizard.
+   Move your `config.yml` out of `~/.config/olab` so the directory holds no config, and unset the secret variable (`PROXMOX_VE_API_TOKEN` or `VSPHERE_PASSWORD`).
+   Run `olab web` from the wrapper.
    ```
    mv ~/.config/olab/config.yml ~/olab-config.yml.keep
-   unset PROXMOX_VE_API_TOKEN
+   unset PROXMOX_VE_API_TOKEN VSPHERE_PASSWORD
    olab web
    ```
    Open the `/setup` URL it prints, `http://127.0.0.1:8480/setup`.
@@ -50,6 +50,15 @@ Run every step with `--provider $P` if it is not your default.
    Save.
    In a second shell, run `olab prepare --provider kvm` as the page prints it.
    Press Check image and confirm it reports the base image in the pool.
+
+   On vSphere, choose vSphere in the Host step and complete the seven steps against vCenter: Host, Password, SSH access, Placement, Networks, Template and Save.
+   Paste the password in the Password step.
+   Every check must be green, except up to two warnings that `olab prepare` clears: a VM folder that does not exist yet, and a template not deployed yet.
+   Step 1 has usually run `olab prepare` already, so these warnings rarely show.
+   Save.
+   In a second shell, run the `export` line for `VSPHERE_PASSWORD` and `olab prepare --provider vmware` as the page prints them.
+   Press Check template and confirm it saves the template name.
+   The next step runs `olab up -f catalog/core-single.yml --provider vmware` with this config.
 
    Stop `olab web`.
    Keep the written config and the second shell for the rest of the run.

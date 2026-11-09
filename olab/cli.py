@@ -22,7 +22,7 @@ import yaml
 import olab
 from olab import libvirt_host
 from olab.allocate import Allocation, AllocationError, allocate, release
-from olab.checks import check_step, failed, gate
+from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, failed, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.image import BASE_IMAGE
@@ -412,11 +412,8 @@ _STATUS = {"pass": "ok", "warn": "warn", "fail": "FAIL"}
 def cmd_check(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
-    if pcfg.name not in ("proxmox", "kvm"):
-        print(f"check: no checks for {pcfg.name} yet")
-        return 0
     token = None
-    if pcfg.name == "proxmox":
+    if pcfg.name in ("proxmox", "vmware"):
         try:
             token = pcfg.secret()
         except ConfigError:
@@ -429,7 +426,14 @@ def cmd_check(args, runner: Runner) -> int:
     )
     # The steps read the provider from the config; check the one asked for.
     raw = {**raw, "default_provider": pcfg.name}
-    steps = ("networks",) if pcfg.name == "kvm" else ("networks", "vm_ids") if token else ()
+    login = (VSPHERE_USER, VSPHERE_PASSWORD_ENV)
+    if pcfg.name == "vmware" and any(r.key in login for r in failed(results)):
+        # A second login with a rejected password brings the vCenter SSO lockout closer.
+        steps: tuple[str, ...] = ()
+    elif pcfg.name in ("kvm", "vmware"):
+        steps = ("networks",)
+    else:
+        steps = ("networks", "vm_ids") if token else ()
     for step in steps:
         results += [
             r

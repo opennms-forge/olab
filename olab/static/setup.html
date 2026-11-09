@@ -248,7 +248,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <select id="hypervisor">
           <option value="proxmox" selected>Proxmox VE</option>
           <option value="kvm">KVM (libvirt)</option>
-          <option value="vmware" disabled>vSphere, not in this version</option>
+          <option value="vmware">vSphere</option>
         </select>
         <small>Changing it starts the later steps over.</small>
       </label>
@@ -267,19 +267,36 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
           <p>The host name or address you reach it with over SSH, for example <code>kvm.example.net</code>. olab logs in as <code>root</code>; write <code>user@host</code> for another user. Add <code>:port</code> when SSH does not listen on port 22.</p>
         </div>
       </div>
+      <div data-provider="vmware">
+        <p>The vCenter Server that manages the cluster olab creates the lab VMs in. olab talks to its API over HTTPS. The check asks the API for its version, which needs no login.</p>
+        <div class="where">
+          <h3>Where it comes from</h3>
+          <p>The address you open the vSphere Client with, without <code>https://</code>, for example <code>vcenter.example.net</code>.</p>
+          <p>Tick <b>insecure</b> only when vCenter still uses the self-signed certificate it installs with. olab then skips the certificate check for the API, so anyone between you and vCenter could read the password.</p>
+        </div>
+      </div>
       <label class="field"><span>Address</span>
-        <input type="text" id="address" autocomplete="off" spellcheck="false" placeholder="pve.example.net" data-ph-kvm="kvm.example.net">
+        <input type="text" id="address" autocomplete="off" spellcheck="false" placeholder="pve.example.net" data-ph-kvm="kvm.example.net" data-ph-vmware="vcenter.example.net">
       </label>
-      <label class="check-field" data-provider="proxmox">
+      <label class="check-field" data-provider="proxmox vmware">
         <input type="checkbox" data-key="providers.{p}.insecure" data-type="bool">
         <span><b>insecure</b>: accept the host's self-signed certificate</span>
       </label>
     </section>
 
-    <section data-step="token" hidden>
-      <h2 tabindex="-1">API token</h2>
-      <p>olab manages VMs through a Proxmox API token. Paste it once. olab web keeps it in memory for this session and never writes it to the config.</p>
-      <div class="where">
+    <!-- The token step of Proxmox and the secret step of vSphere; applyProvider sets data-step. -->
+    <section data-step="token" id="secret-section" hidden>
+      <h2 tabindex="-1"><span data-provider="proxmox">API token</span><span data-provider="vmware">Password</span></h2>
+      <p data-provider="proxmox">olab manages VMs through a Proxmox API token. Paste it once. olab web keeps it in memory for this session and never writes it to the config.</p>
+      <p data-provider="vmware">olab logs in to vCenter as a user with a password. Paste the password once. olab web keeps it in memory for this session and never writes it to the config.</p>
+      <div class="where" data-provider="vmware">
+        <h3>Where it comes from</h3>
+        <ol>
+          <li><b>Administration → Single Sign On → Users and Groups → Users → Add</b>: a user for olab, for example <code>olab</code> in the <code>vsphere.local</code> domain. This creates <code>olab@vsphere.local</code>.</li>
+          <li><b>Administration → Access Control → Global Permissions → Add</b>: that user, a role that carries the privileges the check names, and <b>Propagate to children</b>. When one is missing, the check lists it.</li>
+        </ol>
+      </div>
+      <div class="where" data-provider="proxmox">
         <h3>Where it comes from</h3>
         <ol>
           <li><b>Datacenter → Permissions → Users → Add</b>: user name <code>olab</code>, realm <code>pve</code>. This creates <code>olab@pve</code>.</li>
@@ -288,13 +305,20 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         </ol>
         <p>Paste the token as <code>olab@pve!olab=</code> followed by the secret.</p>
       </div>
-      <p id="token-set" hidden></p>
-      <label class="field" id="token-field"><span>Token</span>
-        <input type="password" id="token" autocomplete="new-password" spellcheck="false" placeholder="olab@pve!olab=…">
+      <label class="field" data-provider="vmware"><span>User</span>
+        <input type="text" data-key="providers.{p}.user" autocomplete="off" spellcheck="false" placeholder="olab@vsphere.local">
       </label>
-      <label class="field"><span>Variable name</span>
+      <p id="token-set" hidden></p>
+      <label class="field" id="token-field"><span><span data-provider="proxmox">Token</span><span data-provider="vmware">Password</span></span>
+        <input type="password" id="token" autocomplete="new-password" spellcheck="false" placeholder="olab@pve!olab=…" data-ph-vmware="">
+      </label>
+      <label class="field" data-provider="proxmox"><span>Variable name</span>
         <input type="text" data-key="providers.{p}.api_token_env" autocomplete="off" spellcheck="false" placeholder="PROXMOX_VE_API_TOKEN">
         <small>The config stores this name, never the token. Export the token under it before <code>olab up</code>.</small>
+      </label>
+      <label class="field" data-provider="vmware"><span>Variable name</span>
+        <input type="text" data-key="providers.{p}.password_env" autocomplete="off" spellcheck="false" placeholder="VSPHERE_PASSWORD">
+        <small>The config stores this name, never the password. Export the password under it before <code>olab up</code>.</small>
       </label>
     </section>
 
@@ -302,6 +326,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <h2 tabindex="-1">SSH access</h2>
       <p data-provider="proxmox">olab uploads cloud-init snippets to the node and reaches the lab VMs through a jump host. Both need SSH as root with one key.</p>
       <p data-provider="kvm">olab runs <code>virsh</code> on the host over SSH and reaches the lab VMs through it. Both need SSH as root with one key. The host needs libvirt installed.</p>
+      <p data-provider="vmware">olab reaches the lab VMs through a jump host, a machine of yours on the management network. It needs SSH with one key. vCenter itself needs no SSH.</p>
       <div class="where">
         <h3>Where it comes from</h3>
         <p>Run these on this machine. Skip the first line when the key exists.</p>
@@ -326,6 +351,37 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
           <small>How OpenTofu reaches libvirt. Follows the jump host until you edit it.</small>
         </label>
       </div>
+      <label class="field" data-provider="vmware"><span>Jump host</span>
+        <input type="text" data-key="providers.{p}.jump_host" autocomplete="off" spellcheck="false" placeholder="olab@jump.example.net">
+        <small>a machine of yours on the management network, as user@host</small>
+      </label>
+    </section>
+
+    <section data-step="placement" hidden>
+      <h2 tabindex="-1">Placement</h2>
+      <p>Where in vCenter the VMs live: the datacenter and cluster, the datastore for their disks, the VM folder, and optionally one ESXi host.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p>olab lists what the user can see. Leave the host at <b>none</b> on a cluster with DRS, which then places the VMs. A cluster without DRS needs a host. The folder may be new: <code>olab prepare --provider vmware</code> creates it.</p>
+      </div>
+      <p class="hint" id="choices-placement"></p>
+      <label class="field"><span>Datacenter</span>
+        <select id="vmware-datacenter" data-key="providers.{p}.datacenter"></select>
+      </label>
+      <label class="field"><span>Cluster</span>
+        <select id="vmware-cluster" data-key="providers.{p}.cluster"></select>
+      </label>
+      <label class="field"><span>Datastore</span>
+        <select id="vmware-datastore" data-key="providers.{p}.datastore"></select>
+      </label>
+      <label class="field"><span>Folder</span>
+        <input type="text" list="vmware-folder-list" data-key="providers.{p}.folder" autocomplete="off" spellcheck="false" placeholder="olab">
+        <datalist id="vmware-folder-list"></datalist>
+        <small>An existing VM folder, or a new name.</small>
+      </label>
+      <label class="field"><span>Host</span>
+        <select id="vmware-host" data-key="providers.{p}.host"></select>
+      </label>
     </section>
 
     <section data-step="node" hidden>
@@ -364,6 +420,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <h2 tabindex="-1">Networks</h2>
       <p data-provider="proxmox">Every VM gets an address on the mgmt network. The lab's own networks run as VLANs on the internal bridge.</p>
       <p data-provider="kvm">Every VM gets an address on the mgmt network. olab creates the lab's own networks on the host. They only need an address block here.</p>
+      <p data-provider="vmware">Every VM gets an address on the mgmt port group. The lab's own networks run as VLANs on a distributed switch.</p>
+      <div class="where" data-provider="vmware">
+        <h3>Where it comes from</h3>
+        <p>The port groups and switches come from the datacenter. The mgmt cidr, gateway and DNS are those of the mgmt port group's network. Pick a range of addresses in it that nothing else uses. The jump host must sit on that network.</p>
+        <p>olab creates one port group per lab network on the distributed switch, with VLAN ids from the range. The outside port group is optional. A gateway VM uses it to reach the outside.</p>
+      </div>
       <div class="where" data-provider="proxmox">
         <h3>Where it comes from</h3>
         <p>The bridges come from the node. The mgmt cidr, gateway and DNS are prefilled from the node's own management interface. Pick a range of addresses in that network that nothing else uses.</p>
@@ -389,6 +451,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
             <label class="field"><span>Bridge</span><select id="mgmt-bridge" data-key="providers.{p}.mgmt.bridge"></select></label>
             <label class="field"><span>VLAN</span><input type="text" inputmode="numeric" data-key="providers.{p}.mgmt.vlan" data-type="int" placeholder="none"></label>
           </div>
+          <div data-provider="vmware">
+            <label class="field"><span>Port group</span><select id="vmware-mgmt-portgroup" data-key="providers.{p}.mgmt.portgroup"></select></label>
+          </div>
           <div data-provider="kvm">
             <label class="field" id="kvm-bridge-field"><span>Bridge</span><select id="kvm-mgmt-bridge" data-key="providers.{p}.mgmt.bridge"></select></label>
             <label class="field" id="kvm-network-field" hidden><span>Network</span>
@@ -397,10 +462,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
               <small>An existing network, or a new name.</small>
             </label>
           </div>
-          <label class="field"><span>cidr</span><input type="text" data-key="providers.{p}.mgmt.cidr" spellcheck="false" placeholder="192.0.2.0/24" data-ph-kvm="198.51.100.0/24"></label>
-          <label class="field"><span>Gateway</span><input type="text" data-key="providers.{p}.mgmt.gateway" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1"></label>
-          <label class="field"><span>DNS</span><input type="text" data-key="providers.{p}.mgmt.dns" data-type="list" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1"><small>Comma separated.</small></label>
-          <label class="field"><span>Range</span><input type="text" data-key="providers.{p}.mgmt.range" spellcheck="false" placeholder="192.0.2.100-192.0.2.199" data-ph-kvm="198.51.100.100-198.51.100.199"></label>
+          <label class="field"><span>cidr</span><input type="text" data-key="providers.{p}.mgmt.cidr" spellcheck="false" placeholder="192.0.2.0/24" data-ph-kvm="198.51.100.0/24" data-ph-vmware="203.0.113.0/24"></label>
+          <label class="field"><span>Gateway</span><input type="text" data-key="providers.{p}.mgmt.gateway" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1" data-ph-vmware="203.0.113.1"></label>
+          <label class="field"><span>DNS</span><input type="text" data-key="providers.{p}.mgmt.dns" data-type="list" spellcheck="false" placeholder="192.0.2.1" data-ph-kvm="198.51.100.1" data-ph-vmware="203.0.113.1"><small>Comma separated.</small></label>
+          <label class="field"><span>Range</span><input type="text" data-key="providers.{p}.mgmt.range" spellcheck="false" placeholder="192.0.2.100-192.0.2.199" data-ph-kvm="198.51.100.100-198.51.100.199" data-ph-vmware="203.0.113.100-203.0.113.199"></label>
         </div>
       </fieldset>
       <fieldset>
@@ -410,6 +475,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
             <label class="field"><span>Bridge</span><select id="internal-bridge" data-key="providers.{p}.internal.bridge"></select></label>
             <label class="field"><span>VLAN range</span><input type="text" data-key="providers.{p}.internal.vlan_range" spellcheck="false" placeholder="3000-3099"></label>
           </div>
+          <div data-provider="vmware">
+            <label class="field"><span>Distributed switch</span><select id="vmware-switch" data-key="providers.{p}.internal.switch"></select></label>
+            <label class="field"><span>VLAN range</span><input type="text" data-key="providers.{p}.internal.vlan_range" spellcheck="false" placeholder="3000-3099"></label>
+          </div>
           <label class="field"><span>cidr</span><input type="text" data-key="providers.{p}.internal.cidr" spellcheck="false" placeholder="198.18.0.0/16"></label>
         </div>
       </fieldset>
@@ -417,6 +486,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <legend>outside (optional)</legend>
         <label class="field" data-provider="proxmox"><span>Bridge</span><select id="outside-bridge"></select></label>
         <label class="field" data-provider="kvm"><span>Bridge or network</span><select id="kvm-outside"></select></label>
+        <label class="field" data-provider="vmware"><span>Port group</span><select id="vmware-outside"></select></label>
       </fieldset>
     </section>
 
@@ -442,6 +512,20 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       </div>
     </section>
 
+    <section data-step="template" hidden>
+      <h2 tabindex="-1">Template</h2>
+      <p>olab clones every VM from one template in vCenter. <code>olab prepare --provider vmware</code> deploys the base image as that template and prints its name.</p>
+      <div class="where">
+        <h3>Where it comes from</h3>
+        <p><code>olab prepare</code> reads the saved config, so on a new vCenter the template is not there yet. The check then warns and you go on to Save. Run this there after Save, then press <b>Check template</b> on the Save step.</p>
+        <pre>olab prepare --provider vmware</pre>
+      </div>
+      <label class="field"><span>Template</span>
+        <input type="text" data-key="providers.{p}.template" autocomplete="off" spellcheck="false">
+        <small>The name <code>olab prepare</code> gives it, unless you made your own.</small>
+      </label>
+    </section>
+
     <section data-step="save" hidden>
       <h2 tabindex="-1">Save and next steps</h2>
       <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost; the diff shows it.</p>
@@ -454,12 +538,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <h3>Next</h3>
         <p data-provider="proxmox">Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
         <p data-provider="kvm">Run these in the shell you run olab from. <code>olab prepare --provider kvm</code> puts the base image into the pool and creates a missing mgmt network.</p>
+        <p data-provider="vmware">Run these in the shell you run olab from. Replace <code>&lt;password&gt;</code> with the password from step 2. <code>olab prepare --provider vmware</code> deploys the template and creates the folder.</p>
         <pre id="cmds"></pre>
-        <div class="row" data-provider="proxmox">
+        <div class="row" data-provider="proxmox vmware">
           <button type="button" id="template">Check template</button>
-          <span class="hint">after <code>olab prepare</code>: finds the template VM and saves its id</span>
+          <span class="hint" data-provider="proxmox">after <code>olab prepare</code>: finds the template VM and saves its id</span>
+          <span class="hint" data-provider="vmware">after <code>olab prepare --provider vmware</code>: looks for the template and saves its name</span>
         </div>
-        <ul class="results" id="template-result" data-provider="proxmox"></ul>
+        <ul class="results" id="template-result" data-provider="proxmox vmware"></ul>
         <div class="row" data-provider="kvm">
           <button type="button" id="image">Check image</button>
           <span class="hint">after <code>olab prepare --provider kvm</code>: looks for the base image in the pool</span>
@@ -490,10 +576,12 @@ const $ = id => document.getElementById(id);
 const STEPS_BY_PROVIDER = {
   proxmox: ["host", "token", "ssh", "node", "networks", "vm_ids", "save"],
   kvm: ["host", "ssh", "pool", "networks", "image", "save"],
+  vmware: ["host", "secret", "ssh", "placement", "networks", "template", "save"],
 };
 const LABELS = {
   host: "Host", token: "API token", ssh: "SSH access", node: "Node and storage", pool: "Pool",
   networks: "Networks", vm_ids: "VM ids", image: "Image", save: "Save",
+  secret: "Password", placement: "Placement", template: "Template",
 };
 const PROVIDER_NAMES = { proxmox: "Proxmox VE", kvm: "KVM", vmware: "vSphere" };
 const PVE = "providers.proxmox";
@@ -505,7 +593,12 @@ const KVM = "providers.kvm";
 const KVM_JUMP_HOST = `${KVM}.jump_host`;
 const KVM_URI = `${KVM}.uri`;
 const KVM_POOL = `${KVM}.storage_pool`;
+const VSPHERE = "providers.vmware";
+const VSPHERE_SERVER = `${VSPHERE}.server`;
+const PASSWORD_ENV = `${VSPHERE}.password_env`;
+const VSPHERE_TEMPLATE = `${VSPHERE}.template`;
 const DEFAULT_TOKEN_ENV = "PROXMOX_VE_API_TOKEN";
+const DEFAULT_PASSWORD_ENV = "VSPHERE_PASSWORD";
 const DEFAULT_KEY = "~/.ssh/olab_ed25519";
 // Split so the page carries no full URL; the endpoint is built from what the person types.
 const SCHEME = "https:" + "//";
@@ -520,9 +613,12 @@ const state = {
   ownsDefault: false,  // this page set default_provider, the file had none, so it follows the provider
   kvmMgmt: "bridge",   // "bridge" or "network": what the KVM mgmt network is
   uriTouched: false,   // the person edited the KVM uri, so it no longer follows the jump host
-  tokenSet: false,
-  tokenPasted: false,
-  tokenEndpoint: null,  // the endpoint olab web uses the held token for
+  secretSet: false,
+  secretPasted: false,
+  secretServer: null,    // the Proxmox endpoint or vCenter server olab web uses the held secret for
+  secretProvider: null,  // the provider the held secret is for
+  imageName: "",         // the template name olab prepare deploys for vSphere
+  loads: {},             // step -> the latest dropdown request, so an older answer is dropped
   current: 0,
   busy: false,
   status: {},   // step -> "todo" | "pass" | "warn" | "fail"
@@ -563,10 +659,15 @@ function keyOf(el) {
   return el.dataset.key.replaceAll("{p}", state.provider);
 }
 
+// Whether a data-provider block, which may name several providers, shows for the selected one.
+function shows(el) {
+  return el.dataset.provider.split(" ").includes(state.provider);
+}
+
 // Whether an element belongs to the selected provider, or to every provider.
 function active(el) {
   const block = el.closest("[data-provider]");
-  return !block || block.dataset.provider === state.provider;
+  return !block || shows(block);
 }
 
 function blank(v) {
@@ -584,9 +685,27 @@ function sameEndpoint(a, b) {
   return Boolean(a) && Boolean(b) && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 }
 
-// Whether olab web holds a token it uses for the endpoint step 1 names.
-function tokenHeld() {
-  return state.tokenSet && sameEndpoint(state.tokenEndpoint, getPath(state.raw, ENDPOINT));
+// The key of the address the secret is bound to, and the key and default of its variable.
+function serverKey() {
+  return state.provider === "vmware" ? VSPHERE_SERVER : ENDPOINT;
+}
+
+function secretEnvKey() {
+  return state.provider === "vmware" ? PASSWORD_ENV : TOKEN_ENV;
+}
+
+function secretEnv() {
+  return getPath(state.raw, secretEnvKey()) || (state.provider === "vmware" ? DEFAULT_PASSWORD_ENV : DEFAULT_TOKEN_ENV);
+}
+
+function secretWord() {
+  return state.provider === "vmware" ? "password" : "token";
+}
+
+// Whether olab web holds a secret it uses for this provider and the address step 1 names.
+function secretHeld() {
+  return state.secretSet && state.secretProvider === state.provider
+    && sameEndpoint(state.secretServer, getPath(state.raw, serverKey()));
 }
 
 function addressFor(endpoint) {
@@ -627,6 +746,7 @@ function readAddress() {
     const { user, host } = splitJump(jump);
     return user === "root" ? host : jump;
   }
+  if (state.provider === "vmware") return getPath(state.raw, VSPHERE_SERVER) || "";
   return addressFor(getPath(state.raw, ENDPOINT));
 }
 
@@ -635,6 +755,8 @@ function writeAddress(a) {
     // An address with a user is the jump host as it is; root@ otherwise.
     setPath(state.raw, KVM_JUMP_HOST, !a ? undefined : a.includes("@") ? a : `root@${a}`);
     syncUri();
+  } else if (state.provider === "vmware") {
+    setPath(state.raw, VSPHERE_SERVER, a || undefined);
   } else {
     setPath(state.raw, ENDPOINT, a ? endpointFor(a) : undefined);
   }
@@ -703,6 +825,10 @@ function fill() {
     ensureOutsideOption(outside, kvmOutsideValue());
     outside.value = kvmOutsideValue();
     renderKvmMgmt();
+  } else if (state.provider === "vmware") {
+    const outside = $("vmware-outside");
+    if (!outside.options.length) outside.append(new Option("none", ""));
+    writeInput(outside, getPath(state.raw, `${VSPHERE}.outside.portgroup`));
   } else {
     writeInput($("outside-bridge"), getPath(state.raw, `${PVE}.outside.bridge`));
   }
@@ -712,11 +838,15 @@ function fill() {
 // Show the blocks of the selected provider and hide the others.
 function applyProvider() {
   $("address").closest("label").hidden = !state.supported;
-  for (const el of document.querySelectorAll("#pane [data-provider]")) el.hidden = el.dataset.provider !== state.provider;
-  for (const el of document.querySelectorAll("[data-ph-kvm]")) {
+  for (const el of document.querySelectorAll("#pane [data-provider]")) el.hidden = !shows(el);
+  // A data-ph-<provider> placeholder replaces the default one for that provider.
+  const ph = `ph${state.provider.charAt(0).toUpperCase()}${state.provider.slice(1)}`;
+  for (const el of document.querySelectorAll("[data-ph-kvm], [data-ph-vmware]")) {
     el.dataset.phDefault ??= el.placeholder;
-    el.placeholder = state.provider === "kvm" ? el.dataset.phKvm : el.dataset.phDefault;
+    el.placeholder = el.dataset[ph] ?? el.dataset.phDefault;
   }
+  // Proxmox calls the secret step token, vSphere secret; both use one section.
+  $("secret-section").dataset.step = state.provider === "vmware" ? "secret" : "token";
 }
 
 // Values a step starts from when the config has none.
@@ -745,6 +875,20 @@ const DEFAULTS = {
       [KVM_URI, uriFor(getPath(state.raw, KVM_JUMP_HOST))],
     ],
     networks: () => [[`${KVM}.internal.cidr`, "198.18.0.0/16"]],
+  },
+  vmware: {
+    host: () => [[`${VSPHERE}.insecure`, false]],
+    secret: () => [[PASSWORD_ENV, DEFAULT_PASSWORD_ENV]],
+    ssh: () => [
+      ["ssh_private_key", DEFAULT_KEY],
+      ["ssh_public_key", `${getPath(state.raw, "ssh_private_key") || DEFAULT_KEY}.pub`],
+    ],
+    placement: () => [[`${VSPHERE}.folder`, "olab"]],
+    networks: () => [
+      [`${VSPHERE}.internal.vlan_range`, "3000-3099"],
+      [`${VSPHERE}.internal.cidr`, "198.18.0.0/16"],
+    ],
+    template: () => [[VSPHERE_TEMPLATE, state.imageName || undefined]],
   },
 };
 
@@ -883,32 +1027,33 @@ function updateNav() {
 }
 
 function checkLabel(step) {
-  return step === "image" ? "Check image" : "Check";
+  return step === "image" ? "Check image" : step === "template" ? "Check template" : "Check";
 }
 
 function updateSshHelp() {
   const key = getPath(state.raw, "ssh_private_key") || DEFAULT_KEY;
-  const jump = getPath(state.raw, pkey("jump_host")) || "root@<address>";
+  const jump = getPath(state.raw, pkey("jump_host")) || (state.provider === "vmware" ? "user@<jump host>" : "root@<address>");
   $("ssh-cmds").textContent = `ssh-keygen -t ed25519 -f ${key}\nssh-copy-id -i ${key}.pub ${jump}`;
   $("pub").textContent = getPath(state.raw, "ssh_public_key") || `${key}.pub`;
 }
 
 function renderToken() {
-  const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
+  const env = secretEnv();
+  const word = secretWord();
   const p = $("token-set");
-  const held = tokenHeld();
+  const held = secretHeld();
   p.hidden = !held;
-  // A pasted token may be the wrong one, so the field stays to paste another.
-  $("token-field").hidden = held && !state.tokenPasted;
-  p.textContent = state.tokenPasted
-    ? "olab web holds the pasted token in memory for this session. Paste again to replace it."
-    : `The token is already in the environment olab web started with (${env}).`;
+  // A pasted secret may be the wrong one, so the field stays to paste another.
+  $("token-field").hidden = held && !state.secretPasted;
+  p.textContent = state.secretPasted
+    ? `olab web holds the pasted ${word} in memory for this session. Paste again to replace it.`
+    : `The ${word} is already in the environment olab web started with (${env}).`;
 }
 
 function stepNote(step) {
   if (step === "host" && !state.supported) {
     const name = PROVIDER_NAMES[state.provider] || state.provider;
-    return `The config names ${name}, which this wizard does not set up in this version. Pick Proxmox VE or KVM, or edit the file by hand.`;
+    return `The config names ${name}, which this wizard does not set up in this version. Pick Proxmox VE, KVM or vSphere, or edit the file by hand.`;
   }
   return state.notes[step] || "";
 }
@@ -930,7 +1075,7 @@ function show(i) {
   renderRail();
   updateNav();
   document.querySelector(`#pane section[data-step="${step}"] h2`).focus();
-  if (step === "node" || step === "networks" || step === "pool") loadChoices(step);
+  if (["node", "networks", "pool", "placement"].includes(step)) loadChoices(step);
   if (step === "save") planSave();
 }
 
@@ -1041,12 +1186,15 @@ function applySuggested(suggested) {
 function loadingText(step) {
   if (step === "node") return "Reading the nodes and storages…";
   if (step === "pool") return "Reading the storage pools…";
+  if (step === "placement") return "Reading the datacenters, clusters and datastores…";
+  if (state.provider === "vmware") return "Reading the port groups and switches…";
   return state.provider === "kvm" ? "Reading the bridges and networks…" : "Reading the bridges…";
 }
 
 function emptyText(step) {
   if (step === "node") return "olab could not list the nodes. Check the host and token steps.";
   if (step === "pool") return "olab could not list the pools. Check the SSH access step.";
+  if (state.provider === "vmware") return "olab could not read the vCenter inventory. Check the host and password steps.";
   return state.provider === "kvm"
     ? "olab could not list the bridges and networks. Check the SSH access step."
     : "olab could not list the bridges. Check the node step.";
@@ -1056,9 +1204,10 @@ async function loadChoices(step) {
   const note = $(`choices-${step}`);
   note.textContent = loadingText(step);
   const current = still(step);
+  const load = state.loads[step] = (state.loads[step] || 0) + 1;
   const d = await post("/api/setup/choices", { step, raw: state.raw });
-  // An answer for another provider or step must not write into this one.
-  if (!current()) return;
+  // An answer for another provider or step, or one a newer request replaced, must not write here.
+  if (!current() || load !== state.loads[step]) return;
   if (d === null) {
     note.textContent = "";
     return;
@@ -1068,6 +1217,10 @@ async function loadChoices(step) {
   else note.textContent = "";
   if (step === "pool") {
     fillSelect($("pool"), (d.pools || []).map(n => ({ value: n, label: n })), KVM_POOL);
+    return;
+  }
+  if (step === "placement") {
+    fillPlacement(d);
     return;
   }
   if (step === "node") {
@@ -1082,6 +1235,11 @@ async function loadChoices(step) {
   }
   if (state.provider === "kvm") {
     fillKvmNetworks(d.bridges || [], d.networks || []);
+  } else if (state.provider === "vmware") {
+    const names = list => (list || []).map(n => ({ value: n, label: n }));
+    fillSelect($("vmware-mgmt-portgroup"), names(d.portgroups), `${VSPHERE}.mgmt.portgroup`);
+    fillSelect($("vmware-switch"), names(d.switches), `${VSPHERE}.internal.switch`);
+    fillSelect($("vmware-outside"), names(d.portgroups), `${VSPHERE}.outside.portgroup`, "none");
   } else {
     const bridges = (d.bridges || []).map(b => ({
       value: b.name,
@@ -1093,6 +1251,19 @@ async function loadChoices(step) {
   }
   applySuggested(d.suggested || {});
 }
+
+function fillPlacement(d) {
+  const names = list => (list || []).map(n => ({ value: n, label: n }));
+  fillSelect($("vmware-datacenter"), names(d.datacenters), `${VSPHERE}.datacenter`);
+  fillSelect($("vmware-cluster"), names(d.clusters), `${VSPHERE}.cluster`);
+  const datastores = (d.datastores || []).map(s => ({ value: s.name, label: `${s.name} (${s.free_gib} GiB free)` }));
+  fillSelect($("vmware-datastore"), datastores, `${VSPHERE}.datastore`);
+  $("vmware-folder-list").replaceChildren(...(d.folders || []).map(n => new Option(n, n)));
+  fillSelect($("vmware-host"), names(d.hosts), `${VSPHERE}.host`, "none, let DRS place the VMs");
+}
+
+// The keys that name something inside a vSphere datacenter or cluster, cleared when it changes.
+const IN_DATACENTER = ["cluster", "datastore", "host", "mgmt.portgroup", "outside", "internal.switch"];
 
 function fillKvmNetworks(bridges, networks) {
   const names = list => list.map(n => ({ value: n, label: n }));
@@ -1133,18 +1304,18 @@ async function onCheck() {
   renderRail();
   updateNav();
   try {
-    const token = $("token").value;
-    if (step === "token" && token) {
-      const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
-      // olab web uses the token for this endpoint only.
-      const endpoint = getPath(state.raw, ENDPOINT);
-      const ok = await post("/api/setup/token", { token, api_token_env: env, endpoint });
+    const secret = $("token").value;
+    if ((step === "token" || step === "secret") && secret) {
+      // olab web uses the secret for this provider and server only.
+      const server = getPath(state.raw, serverKey());
+      const ok = await post("/api/setup/token", { secret, secret_env: secretEnv(), server });
       if (ok === null) return;
       $("token").value = "";
-      state.tokenSet = true;
-      state.tokenPasted = true;
-      state.tokenEndpoint = endpoint;
-      delete state.notes.token;
+      state.secretSet = true;
+      state.secretPasted = true;
+      state.secretServer = server;
+      state.secretProvider = state.provider;
+      delete state.notes[step];
       $("step-notice").textContent = "";
       renderToken();
     }
@@ -1178,6 +1349,8 @@ async function planSave() {
 function showCommands() {
   if (state.provider === "kvm") {
     $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core-single.yml --provider kvm";
+  } else if (state.provider === "vmware") {
+    $("cmds").textContent = `export ${secretEnv()}='<password>'\nolab prepare --provider vmware\nolab up -f catalog/core-single.yml --provider vmware`;
   } else {
     const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
     $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
@@ -1203,18 +1376,23 @@ async function onSave() {
 
 async function onTemplate() {
   const ul = $("template-result");
+  // Proxmox answers a template VM id, vSphere a template name.
+  const vmware = state.provider === "vmware";
+  const key = vmware ? VSPHERE_TEMPLATE : TEMPLATE;
+  const field = vmware ? "template" : "template_vm_id";
   $("template").disabled = true;
-  ul.replaceChildren(plainItem("Looking for the template VM…"));
+  ul.replaceChildren(plainItem(vmware ? "Looking for the template…" : "Looking for the template VM…"));
   try {
     const current = still();
     const d = await post("/api/setup/template", { raw: state.raw });
     if (d === null || !current()) return ul.replaceChildren();
-    const found = d.template_vm_id !== null && d.template_vm_id !== undefined;
-    ul.replaceChildren(resultItem({ key: TEMPLATE, status: found ? "pass" : "warn", message: d.message }));
+    const value = d[field];
+    const found = value !== null && value !== undefined;
+    ul.replaceChildren(resultItem({ key, status: found ? "pass" : "warn", message: d.message }));
     if (!found) return;
-    setPath(state.raw, TEMPLATE, d.template_vm_id);
+    setPath(state.raw, key, value);
     const s = await post("/api/setup/save", { raw: state.raw, dry_run: false });
-    if (s !== null && current()) ul.append(plainItem(s.written ? "Saved template_vm_id to the config." : "The config already holds this template_vm_id."));
+    if (s !== null && current()) ul.append(plainItem(s.written ? `Saved ${field} to the config.` : `The config already holds this ${field}.`));
   } finally {
     $("template").disabled = false;
   }
@@ -1256,6 +1434,9 @@ function stepForPath(path) {
     node: "node", storage: "node", snippets_datastore: "node", storage_pool: "pool",
     mgmt: "networks", internal: "networks", outside: "networks",
     vm_id_range: "vm_ids", template_vm_id: "vm_ids",
+    server: "host", user: "secret", password_env: "secret",
+    datacenter: "placement", cluster: "placement", datastore: "placement", folder: "placement", host: "placement",
+    template: "template",
   }[p.split(".")[0]];
   return Math.max(state.steps.indexOf(owner || "host"), 0);
 }
@@ -1272,10 +1453,16 @@ async function editMode(stopAt) {
       const step = state.steps[i];
       state.current = i;
       renderRail();
-      if (step === "token" && !tokenHeld()) {
-        state.notes.token = state.tokenSet
+      if (step === "token" && !secretHeld()) {
+        state.notes.token = state.secretSet
           ? "olab web holds a token for another address. Paste the token for this host to go on."
           : "olab web started without the token in its environment, so it cannot check the host. Paste the token to go on.";
+        return i;
+      }
+      if (step === "secret" && !secretHeld()) {
+        state.notes.secret = state.secretSet
+          ? "olab web holds a secret for another address. Paste the password for this vCenter to go on."
+          : "olab web started without the password in its environment, so it cannot log in to vCenter. Paste the password to go on.";
         return i;
       }
       progress.textContent = `Checking the saved config, step ${i + 1} of ${last}…`;
@@ -1306,8 +1493,10 @@ async function load() {
   b.textContent = s.path || "the config file";
   meta.replaceChildren(s.exists ? "editing " : "creating ", b);
   state.raw = s.raw && typeof s.raw === "object" ? s.raw : {};
-  state.tokenSet = Boolean(s.token_set);
-  state.tokenEndpoint = s.token_endpoint || null;
+  state.secretSet = Boolean(s.secret_set);
+  state.secretServer = s.secret_server || null;
+  state.secretProvider = s.secret_provider || null;
+  state.imageName = typeof s.image_name === "string" ? s.image_name : "";
   state.provider = typeof s.provider === "string" && s.provider ? s.provider : "proxmox";
   const steps = Array.isArray(s.steps) ? s.steps : STEPS_BY_PROVIDER[state.provider] || [];
   const section = getPath(state.raw, `providers.${state.provider}`);
@@ -1341,6 +1530,9 @@ document.addEventListener("input", e => {
     changeProvider(el.value);
   } else if (el.id === "address") {
     writeAddress(el.value.trim());
+  } else if (el.id === "vmware-outside") {
+    if (el.value) setPath(state.raw, `${VSPHERE}.outside.portgroup`, el.value);
+    else setPath(state.raw, `${VSPHERE}.outside`, undefined);
   } else if (el.id === "outside-bridge") {
     if (el.value) setPath(state.raw, `${PVE}.outside.bridge`, el.value);
     else setPath(state.raw, `${PVE}.outside`, undefined);
@@ -1359,9 +1551,12 @@ document.addEventListener("input", e => {
   } else if (el.dataset.key) {
     const key = keyOf(el);
     const value = readInput(el);
+    // What the old datacenter or cluster held is not in the new one; the next load picks again.
+    if (el.id === "vmware-datacenter") for (const k of IN_DATACENTER) setPath(state.raw, `${VSPHERE}.${k}`, undefined);
+    if (el.id === "vmware-cluster") setPath(state.raw, `${VSPHERE}.host`, undefined);
     setPath(state.raw, key, Array.isArray(value) && !value.length ? undefined : value);
     if (key === "ssh_private_key") setPath(state.raw, "ssh_public_key", value ? `${value}.pub` : undefined);
-    if (key === TOKEN_ENV) renderToken();
+    if (key === TOKEN_ENV || key === PASSWORD_ENV) renderToken();
     if (key === KVM_URI) state.uriTouched = value !== undefined;
     if (key === KVM_JUMP_HOST) {
       syncUri();
@@ -1373,6 +1568,7 @@ document.addEventListener("input", e => {
   touched(step);
   if (step === "ssh") updateSshHelp();
   if (el.id === "node") loadChoices("node");
+  if (el.id === "vmware-datacenter" || el.id === "vmware-cluster") loadChoices("placement");
   // A new mgmt bridge may fill a blank cidr and gateway.
   if (el.id === "kvm-mgmt-bridge" || el.name === "kvm-mgmt-kind") loadChoices("networks");
 });

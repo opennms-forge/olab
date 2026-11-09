@@ -625,6 +625,24 @@ def test_setup_page_has_kvm_blocks(server):
     assert b'<option value="kvm"' in body
 
 
+def test_setup_page_has_vmware_blocks(server):
+    _, _, body = _get(server + "/setup")
+    assert b'data-provider="vmware"' in body
+    for label in ("Host", "Password", "SSH access", "Placement", "Networks", "Template", "Save"):
+        assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
+    # The Proxmox and KVM steps stay.
+    for label in ("API token", "Node and storage", "VM ids", "Pool", "Image"):
+        assert label.encode() in body
+    assert b'data-provider="proxmox"' in body
+    assert b'data-provider="kvm"' in body
+    assert b'<option value="vmware">' in body
+    assert b"vmware: [" in body
+    assert b"VSPHERE_PASSWORD" in body
+    assert b"olab prepare --provider vmware" in body
+    assert b"olab up -f catalog/core-single.yml --provider vmware" in body
+    assert b"a machine of yours on the management network" in body
+
+
 def test_setup_state_has_no_token(setup_server):
     state = json.loads(_get(setup_server.url + "/api/setup")[2])
     assert state["path"] == str(setup_server.config)
@@ -800,7 +818,7 @@ def test_setup_template_without_endpoint(setup_server):
 
 
 def test_setup_post_unexpected_error_is_500(setup_server, monkeypatch, capsys):
-    def boom(raw, token):
+    def boom(raw, token, provider=None):
         raise RuntimeError(f"secret detail {TOKEN}")
 
     monkeypatch.setattr("olab.web.find_template", boom)
@@ -999,7 +1017,7 @@ def test_setup_image_endpoint(kvm_setup_server):
 
 def test_setup_template_on_kvm_is_400(kvm_setup_server, fake_api):
     status, body = _post(kvm_setup_server.url + "/api/setup/template", {"raw": _kvm_raw()})
-    assert (status, body) == (400, {"error": "template applies to Proxmox"})
+    assert (status, body) == (400, {"error": "template applies to Proxmox and vSphere"})
     assert fake_api.calls == []
 
 
@@ -1061,7 +1079,7 @@ def test_setup_body_provider_routes_a_proxmox_default_raw_to_kvm(kvm_setup_serve
     assert fake_api.calls == []
 
 
-@pytest.mark.parametrize("provider", ["vmware", "", 3])
+@pytest.mark.parametrize("provider", ["hyperv", "", 3])
 def test_setup_unknown_body_provider_is_400(kvm_setup_server, provider):
     body = {"step": "pool", "raw": _kvm_raw(), "provider": provider}
     status, answer = _post(kvm_setup_server.url + "/api/setup/check", body)
@@ -1094,3 +1112,187 @@ def test_setup_page_names_the_provider_and_keeps_the_default(server):
     assert body.count(b"state.raw.default_provider = ") == 2
     assert b"if (!state.raw.default_provider) {" in body
     assert b"if (state.ownsDefault) state.raw.default_provider = provider;" in body
+
+
+SERVER = "vcenter.example.net"
+OTHER_SERVER = "esx1.example.net"
+
+
+def _vmware_raw(server=SERVER):
+    raw = _example_raw()
+    raw["default_provider"] = "vmware"
+    raw["providers"] = {"vmware": raw["providers"]["vmware"]}
+    raw["providers"]["vmware"]["server"] = server
+    return raw
+
+
+def _secret_body(server=SERVER, provider="vmware"):
+    return {
+        "secret": TOKEN,
+        "secret_env": "VSPHERE_PASSWORD",
+        "provider": provider,
+        "server": server,
+    }
+
+
+def _paste_password(url, server=SERVER):
+    """Hand olab web the vCenter password, as the page does in the secret step."""
+    assert _post(url + "/api/setup/token", _secret_body(server)) == (200, {"ok": True})
+
+
+@pytest.fixture
+def vmware_setup_server(state, tmp_path, monkeypatch, fake_vsphere):
+    """olab web on a vSphere-only copy of the example config, with the fake vCenter."""
+    config = _setup_config(tmp_path, monkeypatch)
+    config.write_text(yaml.safe_dump(_vmware_raw(), sort_keys=False))
+    monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path / "olab-state"))
+    monkeypatch.setenv("OLAB_HOME", str(ROOT))
+    monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    runner = FakeRunner()
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield SimpleNamespace(url=url, config=config, runner=runner, srv=srv, vsphere=fake_vsphere)
+    srv.shutdown()
+    srv.server_close()
+
+
+def _secret_check(url, raw):
+    [r] = _post(url + "/api/setup/check", {"step": "secret", "raw": raw})[1]["results"]
+    return r
+
+
+def test_secret_is_bound_to_the_server(vmware_setup_server):
+    s = vmware_setup_server
+    _paste_password(s.url)
+    assert (s.srv.secret_provider, s.srv.secret_server) == ("vmware", SERVER)
+    assert _secret_check(s.url, _vmware_raw())["status"] == "pass"
+    assert _secret_check(s.url, _vmware_raw(SERVER + "/"))["status"] == "pass"
+    assert [server for server, _, _ in s.vsphere.calls] == [SERVER, SERVER + "/"]
+    other = _secret_check(s.url, _vmware_raw(OTHER_SERVER))
+    assert (other["status"], other["key"]) == ("fail", "providers.vmware.password_env")
+    assert other["message"].startswith("paste the password")
+    # A secret pasted for Proxmox never goes to a vCenter of the same name.
+    assert _post(s.url + "/api/setup/token", _secret_body(provider="proxmox"))[0] == 200
+    assert _secret_check(s.url, _vmware_raw())["status"] == "fail"
+    state = json.loads(text := _get(s.url + "/api/setup")[2])
+    assert (state["secret_set"], state["secret_provider"]) == (True, "proxmox")
+    assert TOKEN.encode() not in text
+
+
+def test_secret_endpoint_accepts_proxmox_aliases(setup_server):
+    url = setup_server.url + "/api/setup"
+    _paste_token(setup_server.url)
+    state = json.loads(_get(url)[2])
+    assert (state["secret_provider"], state["secret_server"]) == ("proxmox", ENDPOINT)
+    assert (state["token_set"], state["token_endpoint"]) == (True, ENDPOINT)
+    body = {"secret": TOKEN, "secret_env": "OTHER_TOKEN", "server": OTHER_ENDPOINT}
+    assert _post(url + "/token", body) == (200, {"ok": True})
+    state = json.loads(_get(url)[2])
+    assert (state["secret_provider"], state["secret_server"]) == ("proxmox", OTHER_ENDPOINT)
+    assert _post(url + "/token", {**body, "server": ""})[0] == 400
+    assert _post(url + "/token", {**body, "provider": "kvm"})[0] == 400
+    assert _post(url + "/token", {**body, "provider": ["vmware"]})[0] == 400
+
+
+def test_setup_state_vmware_steps(vmware_setup_server):
+    state = json.loads(_get(vmware_setup_server.url + "/api/setup")[2])
+    assert state["provider"] == "vmware"
+    steps = ["host", "secret", "ssh", "placement", "networks", "template", "save"]
+    assert state["steps"] == steps
+    assert (state["secret_set"], state["secret_server"], state["secret_provider"]) == (
+        False,
+        None,
+        None,
+    )
+    assert state["image_name"] == "olab-ubuntu-26.04-20260927"
+
+
+def test_setup_check_vmware_passes_the_secret(vmware_setup_server):
+    s = vmware_setup_server
+    url = s.url + "/api/setup"
+    before = _secret_check(s.url, _vmware_raw())
+    assert before["status"] == "fail" and "VSPHERE_PASSWORD" in before["message"]
+    assert s.vsphere.calls == []
+    _paste_password(s.url)
+    status, after = _post(url + "/check", {"step": "placement", "raw": _vmware_raw()})
+    assert status == 200 and {r["status"] for r in after["results"]} == {"pass"}
+    status, found = _post(url + "/choices", {"step": "placement", "raw": _vmware_raw()})
+    assert status == 200 and "dc1" in json.dumps(found)
+    assert TOKEN not in json.dumps([after, found])
+    assert _post(url + "/check", {"step": "ssh", "raw": _vmware_raw()})[0] == 200
+    envs = [env for argv, env, _ in s.runner.calls if argv[0] == "ssh"]
+    assert envs and all(TOKEN not in env.values() for env in envs)
+
+
+def test_setup_template_vmware(vmware_setup_server):
+    url = vmware_setup_server.url + "/api/setup/template"
+    status, body = _post(url, {"raw": _vmware_raw()})
+    assert status == 200 and body["template"] is None
+    _paste_password(vmware_setup_server.url)
+    status, body = _post(url, {"raw": _vmware_raw()})
+    assert (status, body["template"]) == (200, "olab-ubuntu-26.04-20260927")
+
+
+def test_setup_rehearse_vmware_sets_tf_var_only(vmware_setup_server):
+    s = vmware_setup_server
+    url = s.url + "/api/setup/rehearse"
+    assert _post(url, {}) == (409, {"error": "paste the password first"})
+    _paste_password(s.url, OTHER_SERVER)
+    assert _post(url, {}) == (409, {"error": "paste the password first"})
+    assert s.runner.calls == []
+    _paste_password(s.url)
+    status, result = _post(url, {})
+    assert (status, result) == (
+        200,
+        {"key": "providers.vmware", "status": "pass", "message": "tofu plan succeeded for one VM"},
+    )
+    tofu = s.runner.non_ssh()
+    assert [c[0][2] for c in tofu] == ["init", "plan"]
+    for _, env, _ in tofu:
+        assert env["TF_VAR_vsphere_password"] == TOKEN
+        assert [k for k, v in env.items() if v == TOKEN] == ["TF_VAR_vsphere_password"]
+        assert "VSPHERE_PASSWORD" not in env and "TF_VAR_proxmox_api_token" not in env
+
+
+def test_kvm_default_picks_up_the_proxmox_token_from_env(state, tmp_path, monkeypatch):
+    config = _setup_config(tmp_path, monkeypatch)
+    raw = _example_raw()
+    raw["default_provider"] = "kvm"
+    config.write_text(yaml.safe_dump(raw, sort_keys=False))
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
+    srv = _serve(state, config, FakeRunner())
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert (srv.secret_provider, srv.secret_server) == ("proxmox", ENDPOINT)
+        setup = json.loads(text := _get(url + "/api/setup")[2])
+        assert (setup["secret_set"], setup["secret_provider"]) == (True, "proxmox")
+        assert TOKEN.encode() not in text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_vmware_default_secret_from_env_is_bound_to_server(
+    state, tmp_path, monkeypatch, fake_vsphere
+):
+    config = _setup_config(tmp_path, monkeypatch)
+    config.write_text(yaml.safe_dump(_vmware_raw(), sort_keys=False))
+    monkeypatch.setenv("VSPHERE_PASSWORD", TOKEN)
+    monkeypatch.setenv("PROXMOX_VE_API_TOKEN", TOKEN)
+    runner = FakeRunner()
+    srv = _serve(state, config, runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert (srv.secret_provider, srv.secret_server) == ("vmware", SERVER)
+        assert _secret_check(url, _vmware_raw())["status"] == "pass"
+        assert _secret_check(url, _vmware_raw(OTHER_SERVER))["status"] == "fail"
+        assert _post(url + "/api/setup/check", {"step": "ssh", "raw": _vmware_raw()})[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    envs = [env for argv, env, _ in runner.calls if argv[0] == "ssh"]
+    assert envs
+    for env in envs:
+        assert "VSPHERE_PASSWORD" not in env and "PROXMOX_VE_API_TOKEN" not in env

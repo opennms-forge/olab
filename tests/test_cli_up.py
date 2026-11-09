@@ -1,5 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
+import copy
 import json
 import shlex
 import shutil
@@ -19,11 +20,13 @@ from olab.secrets import KEYS
 from olab.spec import load_spec
 from tests.helpers import (
     EXAMPLE_API,
+    EXAMPLE_INVENTORY,
     FIXTURE,
     OUTSIDE_API,
     POOL_XML,
     ROOT,
     TOKEN,
+    FakeInventory,
     FakeRunner,
     _gateway_up,
     _spec,
@@ -369,6 +372,41 @@ def test_up_vmware_needs_password_before_tofu(lab, monkeypatch, capsys):
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
     assert r.calls == []
     assert "VSPHERE_PASSWORD" in capsys.readouterr().err
+
+
+VSPHERE_PASSWORD = "vcenter-not-a-real-password"
+
+
+def test_up_vmware_gate_passes_and_runs_tofu(lab, monkeypatch):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 0
+    assert lab["vsphere"].calls == [("vcenter.example.net", "olab@vsphere.local", False)]
+    assert lab["api"].calls == []
+    probes = r.gate_probes()
+    assert [remote_command(a) for a, _, _ in probes] == ["true"]
+    assert r.calls.index(probes[0]) < [a[0] for a, _, _ in r.calls].index("tofu")
+    assert r.argv0s() == ["tofu", "tofu", "ansible-playbook"]
+    for argv, env, _ in r.calls:
+        if argv[0] != "tofu":
+            assert env is None or VSPHERE_PASSWORD not in json.dumps(env)
+    tofu_env = next(env for a, env, _ in r.calls if a[0] == "tofu")
+    assert tofu_env["TF_VAR_vsphere_password"] == VSPHERE_PASSWORD
+
+
+def test_up_vmware_gate_stops_before_tofu_on_missing_template(lab, monkeypatch, capsys):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["templates"] = {}
+    lab["vsphere"](FakeInventory(data))
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
+    assert r.argv0s() == []
+    err = capsys.readouterr().err
+    hint = "template olab-ubuntu-26.04-20260927 not deployed, run olab prepare --provider vmware"
+    assert f"check failed: {hint}" in err
+    assert "providers.vmware.template" in err
+    assert VSPHERE_PASSWORD not in err
 
 
 def test_up_with_monitoring_adds_monitoring_secrets(lab):
