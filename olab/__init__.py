@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 """olab: bring OpenNMS labs up on Proxmox and KVM."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
