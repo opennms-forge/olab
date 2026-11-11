@@ -42,7 +42,7 @@
     },
     "nl6": {
       "kind": "nl6",
-      "version": "0.40.1",
+      "version": "0.40.2",
       "hosts": [
         {
           "name": "core-single-nl6",

@@ -5,6 +5,6 @@ olab: 1
 name: olab-rehearse
 description: One nl6 VM that olab setup plans, and never applies, to rehearse a deployment.
 components:
-  probe: {kind: nl6, version: "0.40.1", size: c1-m1, networks: [sim]}
+  probe: {kind: nl6, version: "0.40.2", size: c1-m1, networks: [sim]}
 external: {}
 post_deploy: []
