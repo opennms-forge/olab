@@ -2,7 +2,7 @@
 collections:
   - name: https://github.com/opennms-forge/ansible-opennms.git
     type: git
-    version: 08926ed5150dad27eacab06ee048a8308c4ea464  # v0.16.0
+    version: d346f5bdfd235cbacd2c704ed53bba4309a03ee2  # v0.16.1
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
