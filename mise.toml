@@ -13,5 +13,5 @@ docker-cli = "29.10.0"
 uv = "0.13.8"
 hadolint = "2.15.1" # container
 trivy = "0.76.2"
-syft = "1.57.1"
+syft = "1.57.2"
 cosign = "3.1.4"
