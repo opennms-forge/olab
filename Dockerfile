@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b
+FROM python:3.14-slim-bookworm@sha256:b3239c3decf32ac32957604130bb546bcd5a4c8952070ed02ebfa2dd5cc1114b
 
 # The single source of the OpenTofu pin; the Makefile reads it for `make tofu`.
 ARG TOFU_VERSION=1.13.2
