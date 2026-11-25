@@ -14,4 +14,4 @@ uv = "0.13.10"
 hadolint = "2.15.1" # container
 trivy = "0.76.2"
 syft = "1.57.2"
-cosign = "3.1.5"
+cosign = "3.1.6"
