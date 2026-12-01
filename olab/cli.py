@@ -371,6 +371,7 @@ def cmd_up(args, runner: Runner) -> int:
             f"providers.{pcfg.name}.outside",
         )
     _check_outside_address(spec, pcfg)
+    _check_jump_host(spec, pcfg)
     if pcfg.name == "proxmox" and pcfg.template_vm_id is None:
         raise ConfigError(
             "template_vm_id is not set, run `olab prepare` and set it in the config",
@@ -443,6 +444,25 @@ def cmd_check(args, runner: Runner) -> int:
     for r in results:
         print(f"{_STATUS[r.status]:<5} {r.key}  {r.message}")
     return 1 if failed(results) else 0
+
+
+def _check_jump_host(spec: Spec, pcfg: ProviderConfig) -> None:
+    """Refuse a spec that needs the provider jump host when the vSphere config has none.
+
+    A lab without a gateway sits on the routed mgmt network, and external hosts are
+    reached through the provider jump host, so both need one.
+    """
+    if pcfg.jump_host is not None:
+        return
+    where = f"providers.{pcfg.name}.jump_host"
+    if gateway_component(spec) is None:
+        raise ConfigError(
+            "jump_host is not set, "
+            "so only a spec with a gateway component can run on this provider",
+            where,
+        )
+    if spec.external:
+        raise ConfigError("jump_host is not set, and olab reaches external hosts through it", where)
 
 
 def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:

@@ -326,7 +326,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <h2 tabindex="-1">SSH access</h2>
       <p data-provider="proxmox">olab uploads cloud-init snippets to the node and reaches the lab VMs through a jump host. Both need SSH as root with one key.</p>
       <p data-provider="kvm">olab runs <code>virsh</code> on the host over SSH and reaches the lab VMs through it. Both need SSH as root with one key. The host needs libvirt installed.</p>
-      <p data-provider="vmware">olab reaches the lab VMs through a jump host, a machine of yours on the management network. It needs SSH with one key. vCenter itself needs no SSH.</p>
+      <p data-provider="vmware">olab reaches the lab VMs through a jump host, a machine of yours on the management network. It needs SSH with one key. vCenter itself needs no SSH. With a gateway in every lab, olab reaches the lab through the gateway and needs no jump host.</p>
       <div class="where">
         <h3>Where it comes from</h3>
         <p>Run these on this machine. Skip the first line when the key exists.</p>
@@ -353,7 +353,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       </div>
       <label class="field" data-provider="vmware"><span>Jump host</span>
         <input type="text" data-key="providers.{p}.jump_host" autocomplete="off" spellcheck="false" placeholder="olab@jump.example.net">
-        <small>a machine of yours on the management network, as user@host</small>
+        <small>a machine of yours on the management network, as user@host. Leave empty when every lab on this vCenter has a gateway this machine can reach.</small>
       </label>
     </section>
 
@@ -1032,8 +1032,15 @@ function checkLabel(step) {
 
 function updateSshHelp() {
   const key = getPath(state.raw, "ssh_private_key") || DEFAULT_KEY;
-  const jump = getPath(state.raw, pkey("jump_host")) || (state.provider === "vmware" ? "user@<jump host>" : "root@<address>");
-  $("ssh-cmds").textContent = `ssh-keygen -t ed25519 -f ${key}\nssh-copy-id -i ${key}.pub ${jump}`;
+  const set = getPath(state.raw, pkey("jump_host"));
+  const keygen = `ssh-keygen -t ed25519 -f ${key}`;
+  // A vSphere config without a jump host logs into the gateway only, nothing to copy the key to.
+  if (state.provider === "vmware" && !set) {
+    $("ssh-cmds").textContent = keygen;
+  } else {
+    const jump = set || "root@<address>";
+    $("ssh-cmds").textContent = `${keygen}\nssh-copy-id -i ${key}.pub ${jump}`;
+  }
   $("pub").textContent = getPath(state.raw, "ssh_public_key") || `${key}.pub`;
 }
 

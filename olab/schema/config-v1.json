@@ -232,7 +232,6 @@
         "cluster",
         "datastore",
         "folder",
-        "jump_host",
         "mgmt",
         "internal"
       ],

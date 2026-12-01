@@ -409,6 +409,52 @@ def test_up_vmware_gate_stops_before_tofu_on_missing_template(lab, monkeypatch, 
     assert VSPHERE_PASSWORD not in err
 
 
+STATIC_OUT = {"address": "192.0.2.10/24", "gateway": "192.0.2.1", "dns": ["192.0.2.1"]}
+
+
+def _vmware_without_jump_host(lab, monkeypatch):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    vmw = lab["cfg"]["providers"]["vmware"]
+    del vmw["jump_host"]
+    vmw["outside"] = {"portgroup": "PG-LAB-OUT"}
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+
+
+def test_up_vmware_gateway_lab_without_jump_host(lab, monkeypatch):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"], STATIC_OUT)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 0
+    assert r.gate_probes() == []
+    assert "tofu" in r.argv0s()
+    [endpoints] = lab["state"].rglob("endpoints.json")
+    assert json.loads(endpoints.read_text())["jump_host"] == "olab@192.0.2.10"
+
+
+def test_up_vmware_without_jump_host_refuses_a_spec_without_gateway(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "vmware"], runner=r) == 2
+    assert r.calls == [] and lab["vsphere"].calls == []
+    err = capsys.readouterr().err
+    assert "only a spec with a gateway component can run on this provider" in err
+    assert "providers.vmware.jump_host" in err
+
+
+def test_up_vmware_without_jump_host_refuses_external_hosts(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"], STATIC_OUT)
+    data = yaml.safe_load(spec.read_text())
+    data["external"] = {"ext1": {"address": "192.0.2.50", "user": "admin"}}
+    spec.write_text(yaml.safe_dump(data))
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 2
+    assert r.calls == [] and lab["vsphere"].calls == []
+    err = capsys.readouterr().err
+    assert "olab reaches external hosts through it" in err
+    assert "providers.vmware.jump_host" in err
+
+
 def test_up_with_monitoring_adds_monitoring_secrets(lab):
     lab["cfg"]["providers"]["proxmox"]["outside"] = {"bridge": "vmbr2", "vlan": 20}
     lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))

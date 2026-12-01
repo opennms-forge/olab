@@ -12,7 +12,8 @@ olab ships as a container image, so the only thing you install on your machine i
 ## Prerequisites
 
 - Docker on the machine you run olab from.
-- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`, or a vCenter Server with a jump host of yours on the management network.
+- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`, or a vCenter Server.
+  On vSphere, labs without a gateway also need a jump host of yours on the management network.
   olab does not use `become`, and a stock Proxmox VE has no `sudo`.
 - For Proxmox, an API token for the Proxmox API.
   For vSphere, a vCenter user and its password.
@@ -21,7 +22,7 @@ olab ships as a container image, so the only thing you install on your machine i
 - An SSH key pair without a passphrase.
   The container has no ssh-agent, so olab reads the private key file directly.
   Its public key must be in `root`'s `authorized_keys` on the hypervisor.
-  On vSphere, it goes on the jump host instead.
+  On vSphere, it goes on the jump host instead, when you use one.
 
 ## Install the wrapper
 
@@ -108,6 +109,8 @@ Paste it in the Password step, or export the variable named in `password_env` be
 The config stores only `password_env`, the name of the variable that holds it, `VSPHERE_PASSWORD` by default.
 The jump host is a machine of yours on the management network, as `user@host`.
 olab reaches the lab VMs through it, and the Networks step pings over it.
+Leave the field empty when every lab on this vCenter has a gateway your machine can reach.
+The SSH step then checks the key pair, and the Networks step skips the ping. Both warn that only labs with a gateway can run.
 vCenter itself needs no SSH.
 `olab prepare --provider vmware` creates the VM folder and deploys the template.
 It reads the saved config, so it runs after Save.
@@ -266,8 +269,10 @@ A network that already exists keeps its bridge.
 On VMware vSphere, `olab prepare --provider vmware` runs from your machine against vCenter.
 It creates the VM folder, deploys the same Ubuntu release as an OVA, removes the OVA's vApp configuration so clones read cloud-init from guestinfo, marks the VM as a template and prints its name.
 Put that name into the config as `providers.vmware.template`.
-vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, a jump host of yours on the management network, and a vCenter user with the privileges listed in [First host](#first-host).
+vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, and a vCenter user with the privileges listed in [First host](#first-host).
 The password comes from the environment variable named in `password_env`.
+Set `jump_host` to a host of yours on the management network for labs without a gateway or with external hosts.
+Leave it out when every lab has a gateway whose outside address your machine reaches: `olab up` then refuses a spec without a gateway or with external hosts.
 
 ## Bring up the first lab
 
@@ -300,7 +305,8 @@ On KVM, the checks run over SSH to the jump host.
 The gate checks that SSH works, that `virsh` answers, that `/dev/kvm` exists, that the storage pool exists and is active, that the mgmt bridge or active libvirt network exists, that the outside bridge or active network exists when one is set, and that the base image is in the pool.
 It tests a bridge under `/sys/class/net`, so it needs no iproute2.
 A missing mgmt network or base image fails it with a hint to run `olab prepare --provider kvm`.
-On vSphere, the gate checks that SSH to the jump host works, that the vSphere API answers, that the login works, and that the datacenter, cluster and datastore exist.
+On vSphere, the gate checks that SSH to the jump host works, or that the private key exists when no jump host is set.
+It then checks that the vSphere API answers, that the login works, and that the datacenter, cluster and datastore exist.
 It then checks that the ESXi host is in the cluster when `host` is set, that the distributed switch and the mgmt port group exist, that the outside port group exists when one is set, and that the VM folder and the template exist.
 A missing folder or template fails it with a hint to run `olab prepare --provider vmware`.
 So does a template that is still a plain VM.

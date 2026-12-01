@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
 
+import yaml
+
 from olab import cli
 from olab.run import RunError
 from tests.helpers import (
@@ -95,6 +97,19 @@ def test_check_vmware_prints_lines_and_exits_0(lab, monkeypatch, capsys):
     assert all(x.split()[0] in ("ok", "warn") for x in lines)
     assert VSPHERE_PASSWORD not in out
     assert lab["api"].calls == []
+
+
+def test_check_vmware_without_jump_host_warns_once(lab, monkeypatch, capsys):
+    monkeypatch.setenv("VSPHERE_PASSWORD", VSPHERE_PASSWORD)
+    del lab["cfg"]["providers"]["vmware"]["jump_host"]
+    lab["cfg_path"].write_text(yaml.safe_dump(lab["cfg"]))
+    r = FakeRunner()
+    assert cli.main(["check", "--provider", "vmware"], runner=r) == 0
+    lines = capsys.readouterr().out.splitlines()
+    key = lab["cfg"]["ssh_private_key"]
+    assert lines[0] == f"ok    ssh_private_key  {key} found"
+    assert len([x for x in lines if x.startswith("warn  providers.vmware.jump_host")]) == 1
+    assert r.calls == []
 
 
 def test_check_vmware_datastore_failure_exits_1(lab, monkeypatch, capsys):

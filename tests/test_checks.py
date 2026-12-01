@@ -11,6 +11,7 @@ from olab import vsphere_host
 from olab.checks import (
     GUEST_AGENT_PRIVILEGES,
     MGMT_BRIDGE,
+    NO_JUMP_HOST,
     REQUIRED_PRIVILEGES,
     STEPS,
     STEPS_VMWARE,
@@ -1307,6 +1308,79 @@ def test_vsphere_ssh_runs_true_on_jump_host(fake_api, tmp_path):
     assert [(x.key, x.status) for x in results] == [(f"{VMW}.jump_host", "fail")]
 
 
+def _vmware_without_jump_host(tmp_path):
+    raw = vmware_with_key(tmp_path)
+    del raw["providers"]["vmware"]["jump_host"]
+    raw["ssh_public_key"] = str(tmp_path / "id_ed25519.pub")
+    return raw
+
+
+def test_vsphere_ssh_without_jump_host_checks_the_keys(tmp_path):
+    raw = _vmware_without_jump_host(tmp_path)
+    (tmp_path / "id_ed25519.pub").write_text("not a real key\n")
+    r = FakeRunner()
+    results = check_step("ssh", raw, None, r, KNOWN)
+    assert [(x.key, x.status) for x in results] == [
+        ("ssh_private_key", "pass"),
+        ("ssh_public_key", "pass"),
+        (f"{VMW}.jump_host", "warn"),
+    ]
+    assert results[-1].message == NO_JUMP_HOST
+    assert r.calls == []
+
+
+def test_vsphere_ssh_without_jump_host_or_public_key_fails(tmp_path):
+    raw = _vmware_without_jump_host(tmp_path)
+    results = check_step("ssh", raw, None, FakeRunner(), KNOWN)
+    pub = tmp_path / "id_ed25519.pub"
+    assert CheckResult("ssh_public_key", "fail", f"{pub} not found") in results
+
+
+def test_vsphere_ssh_without_jump_host_or_private_key_stops_there(tmp_path):
+    raw = _vmware_without_jump_host(tmp_path)
+    (tmp_path / "id_ed25519").unlink()
+    results = check_step("ssh", raw, None, FakeRunner(), KNOWN)
+    assert [(x.key, x.status) for x in results] == [("ssh_private_key", "fail")]
+
+
+def test_vsphere_ssh_without_jump_host_reads_the_configured_public_key(tmp_path):
+    raw = _vmware_without_jump_host(tmp_path)
+    pub = tmp_path / "olab.pub"
+    pub.write_text("not a real key\n")
+    raw["ssh_public_key"] = str(pub)
+    results = check_step("ssh", raw, None, FakeRunner(), KNOWN)
+    assert CheckResult("ssh_public_key", "pass", f"{pub} found") in results
+
+
+EMPTY_JUMP = "jump_host is empty, remove it from the config to run without a jump host"
+
+
+@pytest.mark.parametrize("step", ["ssh", "networks"])
+def test_vsphere_empty_jump_host_fails_like_the_config_loader(fake_vsphere, tmp_path, step):
+    raw = vmware_with_key(tmp_path)
+    raw["providers"]["vmware"]["jump_host"] = ""
+    r = FakeRunner()
+    results = check_step(step, raw, PASSWORD, r, KNOWN)
+    assert CheckResult(f"{VMW}.jump_host", "fail", EMPTY_JUMP) in results
+    assert not [x for x in results if x.status == "warn" and x.key == f"{VMW}.jump_host"]
+    assert r.calls == []
+
+
+def test_networks_vmware_without_jump_host_skips_the_ping(fake_vsphere, tmp_path):
+    raw = _vmware_without_jump_host(tmp_path)
+    r = FakeRunner()
+    results = check_step("networks", raw, PASSWORD, r, KNOWN)
+    found = by_key(results)
+    assert found[f"{VMW}.mgmt.portgroup"].status == "pass"
+    assert found[f"{VMW}.internal.switch"].status == "pass"
+    assert found[f"{VMW}.jump_host"] == CheckResult(
+        f"{VMW}.jump_host",
+        "warn",
+        "no jump host: mgmt ping skipped, only labs with a gateway can run on this provider",
+    )
+    assert failed(results) == [] and r.calls == []
+
+
 def test_vsphere_choices_of_first_steps_are_empty(fake_vsphere):
     for step in ("host", "secret", "ssh"):
         assert choices(step, VMWARE_RAW, PASSWORD, provider="vmware") == {}
@@ -1558,6 +1632,34 @@ def test_gate_vmware_all_ok_keys(fake_vsphere, fake_api, tmp_path, monkeypatch):
     assert fake_api.calls == []
     for _, env, _ in r.calls:
         assert env is None or PASSWORD not in json.dumps(env)
+
+
+def test_gate_vmware_without_jump_host_runs_no_ssh(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY))
+    r = FakeRunner()
+    results = vmware_gate(tmp_path, monkeypatch, r, mutate=lambda s: s.pop("jump_host"))
+    key = tmp_path / "id_ed25519"
+    assert results[0] == CheckResult("ssh_private_key", "pass", f"{key} found")
+    assert [x.key for x in results][1:3] == [f"{VMW}.server", f"{VMW}.user"]
+    assert all(x.status == "pass" for x in results)
+    assert r.calls == []
+
+
+def test_gate_vmware_without_jump_host_or_key_stops_before_login(
+    fake_vsphere, tmp_path, monkeypatch
+):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY))
+    r = FakeRunner()
+
+    def mutate(section):
+        section.pop("jump_host")
+        (tmp_path / "id_ed25519").unlink()
+
+    results = vmware_gate(tmp_path, monkeypatch, r, mutate=mutate)
+    key = tmp_path / "id_ed25519"
+    hint = f"{key} not found, run ssh-keygen -t ed25519 -f {key}"
+    assert results == [CheckResult("ssh_private_key", "fail", hint)]
+    assert fake_vsphere.calls == [] and r.calls == []
 
 
 def test_gate_vmware_with_host_and_outside_checks_them(fake_vsphere, tmp_path, monkeypatch):

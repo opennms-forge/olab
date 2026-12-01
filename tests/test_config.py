@@ -381,3 +381,27 @@ def test_proxmox_password_env_is_unknown(tmp_path):
     err = _error(tmp_path, mutate)
     assert err.path == "providers.proxmox.password_env"
     assert "not a known key" in str(err)
+
+
+def test_vmware_without_jump_host_loads(tmp_path):
+    def mutate(d):
+        del d["providers"]["vmware"]["jump_host"]
+
+    assert _load_modified(tmp_path, mutate).provider("vmware").jump_host is None
+
+
+def test_vmware_empty_jump_host_is_an_error(tmp_path):
+    def mutate(d):
+        d["providers"]["vmware"]["jump_host"] = ""
+
+    assert _error(tmp_path, mutate).path == "providers.vmware.jump_host"
+
+
+@pytest.mark.parametrize("provider", ["proxmox", "kvm"])
+def test_jump_host_still_required_off_vmware(tmp_path, provider):
+    def mutate(d):
+        del d["providers"][provider]["jump_host"]
+
+    error = _error(tmp_path, mutate)
+    assert "jump_host" in str(error)
+    assert error.path == f"providers.{provider}.jump_host"

@@ -264,6 +264,7 @@ The key of each entry is the inventory host name.
 In a gateway lab, olab connects to the gateway directly on its outside address and to every other lab VM through it.
 The endpoints file then has `jump_host: olab@<outside>` and an `outside` key on the gateway host.
 External hosts in a gateway lab keep the provider `jump_host`.
+A vSphere provider without `jump_host` refuses a spec with external hosts.
 Lab VMs reach them through NAT with the gateway's outside address as source, and they cannot reach lab VMs.
 In a gateway lab the `urls` map sits on the gateway component, and every URL is on the gateway's outside address.
 In a routed lab with a monitor, the `urls` map sits on the monitor component, with URLs on its mgmt address.

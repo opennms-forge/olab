@@ -68,7 +68,8 @@ class NumaNode:
 @dataclass(frozen=True)
 class ProviderConfig:
     name: str
-    jump_host: str
+    # None only on vmware: a vCenter without one runs gateway labs only.
+    jump_host: str | None
     mgmt: MgmtNet
     internal_cidr: IPv4Network = DEFAULT_INTERNAL_CIDR
     outside: OutsideNet | None = None
@@ -306,16 +307,17 @@ def _internal_cidr(raw: dict, base: str) -> IPv4Network:
 
 def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
-    if str(raw["jump_host"]).startswith("-"):
+    jump_host = raw.get("jump_host")
+    if jump_host is not None and str(jump_host).startswith("-"):
         # ssh would read it as an option.
-        raise ConfigError(f"{raw['jump_host']} is not a host name", f"{base}.jump_host")
+        raise ConfigError(f"{jump_host} is not a host name", f"{base}.jump_host")
     mgmt = _mgmt(raw["mgmt"], name)
     internal_cidr = _internal_cidr(raw, base)
     outside = _outside(raw["outside"], name) if "outside" in raw else None
     if name == "proxmox":
         return ProviderConfig(
             name=name,
-            jump_host=raw["jump_host"],
+            jump_host=jump_host,
             mgmt=mgmt,
             internal_cidr=internal_cidr,
             outside=outside,
@@ -334,7 +336,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
     if name == "vmware":
         return ProviderConfig(
             name=name,
-            jump_host=raw["jump_host"],
+            jump_host=jump_host,
             mgmt=mgmt,
             internal_cidr=internal_cidr,
             outside=outside,
@@ -353,7 +355,7 @@ def _provider(name: str, raw: dict) -> ProviderConfig:
         )
     return ProviderConfig(
         name=name,
-        jump_host=raw["jump_host"],
+        jump_host=jump_host,
         mgmt=mgmt,
         internal_cidr=internal_cidr,
         outside=outside,

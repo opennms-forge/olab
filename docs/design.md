@@ -119,6 +119,7 @@ The jobs are split:
 - A spec with a gateway gets its own isolated mgmt network, carved from `internal.cidr` like `db` and `msgbus`, with its own VLAN.
   Nothing outside the lab sits on it, so every path into the lab is symmetric by construction.
 - A spec without a gateway keeps the provider's routed mgmt network and the provider's jump host, as before.
+  On vSphere the jump host is optional. A provider without one runs only specs with a gateway and without external hosts.
 - No VM other than the gateway may sit on both an isolated network and a routed one, because that would bring the asymmetric path back.
 
 Rejected for egress: an HTTP proxy (every role and tool would have to honour it), NAT on the hypervisor (different per provider, none on vSphere), a second uplink NIC per VM (multi-homing again), and no internet at all (pre-baked images per version).
@@ -204,7 +205,7 @@ Its checks read the vCenter inventory through `olab/vsphere_host.py`, the only m
 It hands the checks plain names and sets, and tests replace it with a fake inventory built from dicts.
 The host step reads the unauthenticated `/sdk/vimServiceVersions.xml`.
 The password step logs in and compares the user's privileges on the root folder with `REQUIRED_PRIVILEGES`, the set the vsphere provider and `ansible/prepare-vmware.yml` need.
-The vSphere gate holds: SSH to the jump host, the API answers, login, datacenter, cluster and datastore, the ESXi host in the cluster when `host` is set, the distributed switch, the mgmt port group, the outside port group when set, the VM folder, and the template.
+The vSphere gate holds: SSH to the jump host, or the private key when no jump host is set, the API answers, login, datacenter, cluster and datastore, the ESXi host in the cluster when `host` is set, the distributed switch, the mgmt port group, the outside port group when set, the VM folder, and the template.
 One login serves every inventory group, and it stops at the first group that fails.
 `olab prepare --provider vmware` creates the folder and the template, so in the wizard a missing folder and a missing template are warnings.
 In the gate they fail and name `olab prepare --provider vmware`.

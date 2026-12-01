@@ -112,6 +112,7 @@ INSECURE = key("proxmox", "insecure")
 TOKEN_ENV = key("proxmox", "api_token_env")
 JUMP_HOST = key("proxmox", "jump_host")
 PRIVATE_KEY = "ssh_private_key"
+PUBLIC_KEY = "ssh_public_key"
 NODE = key("proxmox", "node")
 STORAGE = key("proxmox", "storage")
 SNIPPETS = key("proxmox", "snippets_datastore")
@@ -130,6 +131,10 @@ VSPHERE_INSECURE = key("vmware", "insecure")
 VSPHERE_USER = key("vmware", "user")
 VSPHERE_PASSWORD_ENV = key("vmware", "password_env")
 VSPHERE_JUMP_HOST = key("vmware", "jump_host")
+NO_JUMP_HOST = "no jump host: only labs with a gateway can run on this provider"
+NO_JUMP_PING = "no jump host: mgmt ping skipped, only labs with a gateway can run on this provider"
+# The config loader rejects an empty jump_host, so the wizard steps do too.
+EMPTY_JUMP_HOST = "jump_host is empty, remove it from the config to run without a jump host"
 VSPHERE_DATACENTER = key("vmware", "datacenter")
 VSPHERE_CLUSTER = key("vmware", "cluster")
 VSPHERE_DATASTORE = key("vmware", "datastore")
@@ -463,6 +468,25 @@ def _option_host(value: str, where: str = JUMP_HOST) -> list[CheckResult]:
 _jump_argv = jump_argv
 
 
+def _private_key(key: Path) -> list[CheckResult]:
+    if not key.is_file():
+        hint = f"{key} not found, run ssh-keygen -t ed25519 -f {key}"
+        return [CheckResult(PRIVATE_KEY, "fail", hint)]
+    return [CheckResult(PRIVATE_KEY, "pass", f"{key} found")]
+
+
+def _no_jump_host_keys(raw: dict, key: Path) -> list[CheckResult]:
+    """Without a jump host olab still logs into the gateway with this key pair."""
+    if failed(results := _private_key(key)):
+        return results
+    pub = _key_path(_value(raw, PUBLIC_KEY)) if _value(raw, PUBLIC_KEY) else Path(f"{key}.pub")
+    if pub.is_file():
+        results.append(CheckResult(PUBLIC_KEY, "pass", f"{pub} found"))
+    else:
+        results.append(CheckResult(PUBLIC_KEY, "fail", f"{pub} not found"))
+    return [*results, CheckResult(VSPHERE_JUMP_HOST, "warn", NO_JUMP_HOST)]
+
+
 def _ssh_jump(
     key: Path,
     jump_host: str,
@@ -473,9 +497,8 @@ def _ssh_jump(
 ) -> list[CheckResult]:
     if bad := _option_host(jump_host, where):
         return bad
-    if not key.is_file():
-        hint = f"{key} not found, run ssh-keygen -t ed25519 -f {key}"
-        return [CheckResult(PRIVATE_KEY, "fail", hint)]
+    if failed(found := _private_key(key)):
+        return found
     host, port = split_port(jump_host)
     try:
         runner.run([*_jump_argv(key, jump_host, known_hosts), "true"], env=env, quiet=True)
@@ -654,7 +677,6 @@ def _networks(
     elif provider == "vmware":
         required = (
             PRIVATE_KEY,
-            VSPHERE_JUMP_HOST,
             *(f"{mgmt_key}.{k}" for k in ("cidr", "gateway", "dns", "range")),
             key(provider, "internal.vlan_range"),
         )
@@ -1182,10 +1204,14 @@ def _vmware_step(
     if step == "secret":
         return _vsphere_secret(raw, password)
     if step == "ssh":
-        if missing := _missing(raw, (PRIVATE_KEY, VSPHERE_JUMP_HOST)):
+        if missing := _missing(raw, (PRIVATE_KEY,)):
             return missing
         key_path = _key_path(_value(raw, PRIVATE_KEY))
         jump_host = _value(raw, VSPHERE_JUMP_HOST)
+        if jump_host == "":
+            return [CheckResult(VSPHERE_JUMP_HOST, "fail", EMPTY_JUMP_HOST)]
+        if jump_host is None:
+            return _no_jump_host_keys(raw, key_path)
         return _ssh_jump(key_path, jump_host, runner, known_hosts, env, VSPHERE_JUMP_HOST)
     if step == "placement":
         return _vsphere_placement(raw, password)
@@ -1362,6 +1388,10 @@ def _vsphere_networks(
 
         results = _vsphere_read(raw, password, VSPHERE_MGMT_PORTGROUP, read)
     jump_host = _value(raw, VSPHERE_JUMP_HOST)
+    if jump_host == "":
+        return [*results, CheckResult(VSPHERE_JUMP_HOST, "fail", EMPTY_JUMP_HOST)]
+    if jump_host is None:
+        return [*results, CheckResult(VSPHERE_JUMP_HOST, "warn", NO_JUMP_PING)]
     if bad := _option_host(jump_host, VSPHERE_JUMP_HOST):
         return results + bad
     jump = _jump_argv(_key_path(_value(raw, PRIVATE_KEY)), jump_host, known_hosts)
@@ -1432,7 +1462,11 @@ def _vsphere_gate(
     One login serves every inventory group. Warnings are dropped.
     """
     key_path, jump_host = cfg.ssh_private_key, pcfg.jump_host
-    results = _ssh_jump(key_path, jump_host, runner, known_hosts, env, VSPHERE_JUMP_HOST)
+    if jump_host is None:
+        # olab reaches a gateway lab on the gateway's outside address, not over SSH here.
+        results = _private_key(key_path)
+    else:
+        results = _ssh_jump(key_path, jump_host, runner, known_hosts, env, VSPHERE_JUMP_HOST)
     if failed(results):
         return results
     results += _vsphere_probe(pcfg.server, pcfg.insecure)
