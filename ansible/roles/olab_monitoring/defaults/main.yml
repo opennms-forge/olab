@@ -4,7 +4,7 @@
 # Images are pinned by tag and digest, and Renovate updates both (#198).
 # Traefik is pinned in ansible/group_vars/all.yml, for the gateway too.
 olab_monitoring_prometheus_image: quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
-olab_monitoring_pyroscope_image: docker.io/grafana/pyroscope:2.4.4@sha256:288da0b9b73193b5aee0843b6f1f5d033ee697d4afa280efb95de338d1409870
+olab_monitoring_pyroscope_image: docker.io/grafana/pyroscope:2.5.0@sha256:113228a4b093d099a9dda2f345e55316865d2e9486dc21d5f03ce29035ebaa30
 olab_monitoring_grafana_image: docker.io/grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
 olab_monitoring_traefik_image: "{{ olab_traefik_image }}"
 olab_monitoring_pgadmin_image: docker.io/dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
