@@ -59,7 +59,7 @@ endif
 # olab reports this version; check-version and image-smoke compare against it.
 OLAB_VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' olab/__init__.py)
 # The OpenTofu pin lives in the Dockerfile; `make tofu` reads it from there.
-TOFU_VERSION      := $(shell sed -n 's/^ARG TOFU_VERSION=//p' Dockerfile)
+TOFU_VERSION      := $(shell sed -n 's/^ARG TOFU_VERSION=v//p' Dockerfile)
 TOFU_SHA256_AMD64 := $(shell sed -n 's/^ARG TOFU_SHA256_AMD64=//p' Dockerfile)
 TOFU_SHA256_ARM64 := $(shell sed -n 's/^ARG TOFU_SHA256_ARM64=//p' Dockerfile)
 # A tofu already on PATH wins over the one `make tofu` installs.

@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
 
-# The single source of the OpenTofu pin; the Makefile reads it for `make tofu`.
-ARG TOFU_VERSION=1.13.2
+# The single source of the OpenTofu pin, as the release tag; the Makefile reads it for `make tofu`.
+# Renovate moves the version and both checksums from the release's SHA256SUMS file.
+# The comment above the arm64 checksum repeats the version, so each checksum is its own Renovate dependency.
+ARG TOFU_VERSION=v1.13.2
 ARG TOFU_SHA256_AMD64=ac05d9952662c7db28dd57e93f0a68018837bfdf9342384ec0987977c16a9645
+# OpenTofu v1.13.2 linux_arm64
 ARG TOFU_SHA256_ARM64=88e2d9e3f94f97b76ab2faf55ade87578f56aed19c5e45fa139d70e994366d1f
 ARG TARGETARCH
 # Build version from `make image` (git describe); olab itself reports olab/__init__.py.
@@ -29,8 +32,8 @@ RUN set -eu; \
       arm64) sum="$TOFU_SHA256_ARM64" ;; \
       *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    tgz="tofu_${TOFU_VERSION}_linux_${TARGETARCH:-amd64}.tar.gz"; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "/tmp/$tgz" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/$tgz"; \
+    tgz="tofu_${TOFU_VERSION#v}_linux_${TARGETARCH:-amd64}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "/tmp/$tgz" "https://github.com/opentofu/opentofu/releases/download/${TOFU_VERSION}/$tgz"; \
     echo "$sum  /tmp/$tgz" | sha256sum -c -; \
     tar -xzf "/tmp/$tgz" -C /usr/local/bin tofu; \
     rm "/tmp/$tgz"; \

@@ -1,6 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "OpenTofu itself stays manual: the Dockerfile ARGs pin TOFU_VERSION with two SHA-256 checksums that Renovate cannot compute.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests"
@@ -40,6 +39,20 @@
         "(?:^|\\n)\\w+_image: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "OpenTofu in the Dockerfile: the release tag and the per-architecture SHA-256 of the release tarball, read from the release's SHA256SUMS file. Each checksum is one dependency, grouped below",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG TOFU_VERSION=(?<currentValue>\\S+)\\nARG TOFU_SHA256_AMD64=(?<currentDigest>[0-9a-f]{64})",
+        "# OpenTofu (?<currentValue>v\\S+) linux_arm64\\nARG TOFU_SHA256_ARM64=(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "opentofu/opentofu",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
@@ -137,6 +150,13 @@
         "ghcr.io/astral-sh/uv"
       ],
       "groupName": "uv"
+    },
+    {
+      "description": "OpenTofu moves as one PR: the version and both checksums. Re-check the OpenTofu entries in .trivyignore when it lands",
+      "matchDepNames": [
+        "opentofu/opentofu"
+      ],
+      "groupName": "OpenTofu"
     }
   ]
 }
