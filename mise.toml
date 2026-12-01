@@ -12,6 +12,6 @@ docker-cli = "29.10.1"
 "pipx:pip-audit" = "2.10.1" # python
 uv = "0.13.10"
 hadolint = "2.15.1" # container
-trivy = "0.76.2"
+trivy = "0.77.0"
 syft = "1.57.2"
 cosign = "3.1.6"
