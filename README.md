@@ -276,7 +276,7 @@ Leave it out when every lab has a gateway whose outside address your machine rea
 
 ## Bring up the first lab
 
-`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.5 and the nl6 network simulator:
+`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.6 and the nl6 network simulator:
 
 ```sh
 olab validate -f catalog/core-single.yml
@@ -521,7 +521,7 @@ olab offers three hooks, and olab code never changes for one lab.
 components:
   core:
     kind: opennms-core
-    version: "36.0.5"
+    version: "36.0.6"
     size: c4-m16
     networks: [db, sim]
     vars:

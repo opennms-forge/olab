@@ -3,12 +3,12 @@
 ---
 olab: 1
 name: core-single
-description: PostgreSQL 18, Horizon Core 36.0.5 and nl6.
+description: PostgreSQL 18, Horizon Core 36.0.6 and nl6.
 components:
   database: {kind: postgresql, version: "18", size: c2-m4, networks: [db]}
   core:
     kind: opennms-core
-    version: "36.0.5"
+    version: "36.0.6"
     size: c4-m16
     networks: [db, sim]
     routes: [{via: nl6}]

@@ -16,21 +16,21 @@ def test_catalog_specs_validate():
         assert spec.name == name, f"{name}.yml declares name {spec.name}"
 
     kinds = {(c.kind.name, c.version) for c in loaded["core-single"].components.values()}
-    assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.5"), ("nl6", "0.40.2")}
+    assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.6"), ("nl6", "0.40.2")}
     kinds = {(c.kind.name, c.version) for c in loaded["core-minion-kafka"].components.values()}
     assert kinds == {
         ("postgresql", "18"),
         ("kafka", "4.4.0"),
-        ("opennms-core", "36.0.5"),
-        ("opennms-minion", "36.0.5"),
+        ("opennms-core", "36.0.6"),
+        ("opennms-minion", "36.0.6"),
         ("nl6", "0.40.2"),
     }
     kinds = {(c.kind.name, c.version) for c in loaded["core-kafka-monitor"].components.values()}
     assert kinds == {
         ("postgresql", "18"),
         ("kafka", "4.4.0"),
-        ("opennms-core", "36.0.5"),
-        ("opennms-minion", "36.0.5"),
+        ("opennms-core", "36.0.6"),
+        ("opennms-minion", "36.0.6"),
         ("nl6", "0.40.2"),
         ("monitoring", "1"),
     }

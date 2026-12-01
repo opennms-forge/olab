@@ -85,7 +85,7 @@ def test_sizes_come_from_tfvars_with_the_kind_default_disk(dep):
     core = _vm(build_model(dep, _proxmox()), "core")
     # c4-m16 without -d, opennms-core default disk 40 GB.
     assert (core["vcpu"], core["memory_gib"], core["disk_gb"]) == (4, 16, 40)
-    assert (core["kind"], core["version"]) == ("opennms-core", "36.0.5")
+    assert (core["kind"], core["version"]) == ("opennms-core", "36.0.6")
 
 
 def test_networks_keep_allocation_order_with_vlan(dep):

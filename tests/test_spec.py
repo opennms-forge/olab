@@ -26,7 +26,7 @@ def test_loads_core_single():
     spec = load_spec(FIXTURE)
     assert list(spec.components) == ["database", "core", "nl6"]
     assert spec.components["core"].kind.name == "opennms-core"
-    assert spec.components["core"].version == "36.0.5"
+    assert spec.components["core"].version == "36.0.6"
     assert spec.components["core"].count == 1
     assert spec.components["core"].routes[0].via == "nl6"
     assert spec.networks == ["db", "sim"]
@@ -352,7 +352,7 @@ def test_mimir_reached_over_two_segments_rejected(tmp_path):
         d["components"]["core"]["networks"].append("metrics")
         d["components"]["core2"] = {
             "kind": "opennms-core",
-            "version": "36.0.5",
+            "version": "36.0.6",
             "size": "c4-m16",
             "networks": ["db", "msgbus", "es"],
         }

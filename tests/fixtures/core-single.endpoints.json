@@ -22,7 +22,7 @@
     },
     "core": {
       "kind": "opennms-core",
-      "version": "36.0.5",
+      "version": "36.0.6",
       "hosts": [
         {
           "name": "core-single-core",

@@ -26,7 +26,7 @@ def _setup(tmp_path, provider="proxmox", mutate=None, fixture=FIXTURE):
 def test_core_db_host(tmp_path):
     v = host_vars(*_setup(tmp_path)[:2])["core-single-core"]
     assert v["opennms_datasource_db_host"] == "198.18.0.10"
-    assert v["opennms_version"] == "36.0.5"
+    assert v["opennms_version"] == "36.0.6"
 
 
 def test_pg_hba(tmp_path):
@@ -123,7 +123,7 @@ def test_core_without_kafka_keeps_default(tmp_path):
 
 def test_minion_vars(tmp_path):
     v = _distributed(tmp_path)[2]["core-minion-kafka-minion"]
-    assert v["opennms_version"] == "36.0.5"
+    assert v["opennms_version"] == "36.0.6"
     assert v["opennms_minion_kafka"] == {"bootstrap.servers": f"{KAFKA_MSGBUS}:9092"}
     assert v["opennms_minion_controller"] == {
         "id": "core-minion-kafka-minion",
