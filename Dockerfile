@@ -5,10 +5,10 @@ FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f910
 # The single source of the OpenTofu pin, as the release tag; the Makefile reads it for `make tofu`.
 # Renovate moves the version and both checksums from the release's SHA256SUMS file.
 # The comment above the arm64 checksum repeats the version, so each checksum is its own Renovate dependency.
-ARG TOFU_VERSION=v1.13.2
-ARG TOFU_SHA256_AMD64=ac05d9952662c7db28dd57e93f0a68018837bfdf9342384ec0987977c16a9645
-# OpenTofu v1.13.2 linux_arm64
-ARG TOFU_SHA256_ARM64=88e2d9e3f94f97b76ab2faf55ade87578f56aed19c5e45fa139d70e994366d1f
+ARG TOFU_VERSION=v1.13.11
+ARG TOFU_SHA256_AMD64=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
+# OpenTofu v1.13.11 linux_arm64
+ARG TOFU_SHA256_ARM64=f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa
 ARG TARGETARCH
 # Build version from `make image` (git describe); olab itself reports olab/__init__.py.
 ARG VERSION=dev
