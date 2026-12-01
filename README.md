@@ -581,8 +581,9 @@ echo 0.1.0 > .olab-version
 
 ## Known limitations
 
-- The VMware vSphere provider has had no run against a real vCenter yet.
-  Its config, allocation, OpenTofu root and `prepare` are tested without one; the release checklist on vSphere is pending (#120).
+- On vSphere, `olab prepare` has not completed against a real vCenter.
+  It uploads the OVA disk straight to an ESXi host, so the controller must reach the hosts on TCP 443, not only vCenter.
+  An existing Ubuntu 26.04 cloud-init template without vApp configuration works in its place.
 - On KVM, olab does not verify the hypervisor's SSH host key for the libvirt connection.
   The libvirt provider only supports `known_hosts_verify=ignore`.
 - Passphrase-protected SSH keys do not work, because the container has no ssh-agent.
