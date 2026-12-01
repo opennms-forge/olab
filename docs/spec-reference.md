@@ -231,6 +231,7 @@ Its DNS servers come from DHCP or from the spec's `dns`.
 Every other VM in a gateway lab has the gateway's mgmt address as default gateway and only nameserver.
 
 Guests name NIC *n* (0 is `mgmt`) `ens{18+n}` on Proxmox, `enp{n+1}s0` on KVM and `ens{160+32n}` on vSphere (`ens160`, `ens192`, `ens224`).
+On vSphere, cloud-init renames each NIC to that name by its MAC, so the names hold for a template whose own controllers take a PCI slot from the NICs.
 
 ### Routes
 

@@ -91,6 +91,14 @@ run "apply_core_single" {
     error_message = "the netplan document in metadata must match NICs by MAC"
   }
   assert {
+    # A template's own controllers can shift the kernel names; the guest takes the names olab computed.
+    condition = alltrue([
+      for name, nic in yamldecode(base64decode(yamldecode(base64decode(vsphere_virtual_machine.vm["core"].extra_config["guestinfo.metadata"]))["network"])).ethernets :
+      lookup(nic, "set-name", null) == name
+    ])
+    error_message = "every netplan NIC must be renamed to the name olab computed"
+  }
+  assert {
     condition     = vsphere_virtual_machine.vm["core"].disk[0].size == 40 && vsphere_virtual_machine.vm["core"].disk[0].thin_provisioned
     error_message = "core gets a thin 40 GiB disk"
   }

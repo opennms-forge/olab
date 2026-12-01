@@ -109,13 +109,16 @@ locals {
     }
   }
 
-  # No rename: netplan matches each NIC by the MAC the VM was created with.
+  # Netplan matches each NIC by the MAC the VM was created with and renames it to the name
+  # olab computed (ens160, ens192, ...). A template's own controllers can take those PCI
+  # slots, so the kernel names alone would be off by one; the gateway's NAT and firewall
+  # and nl6 depend on the computed names.
   network_config = {
     for key, n in var.nodes : key => yamlencode({
       version = 2
       ethernets = {
         for nic in n.nics : nic.name => merge(
-          { match = { macaddress = nic.mac }, dhcp4 = nic.dhcp },
+          { match = { macaddress = nic.mac }, set-name = nic.name, dhcp4 = nic.dhcp },
           # A DHCP NIC (a gateway node's outside NIC) takes its address from the network.
           nic.dhcp ? {} : { addresses = ["${nic.address}/${nic.prefix}"] },
           nic.gateway == null ? {} : { nameservers = { addresses = n.dns } },
