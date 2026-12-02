@@ -48,10 +48,11 @@ def test_every_catalog_spec_has_an_identical_fixture():
         assert fixture.read_text() == spec.read_text(), f"{fixture} differs from {spec}"
 
 
-def test_catalog_specs_are_listed_in_readme():
-    readme = (CATALOG.parent / "README.md").read_text()
+def test_catalog_specs_are_listed_in_the_docs():
+    page = CATALOG.parent / "website" / "docs" / "build-your-own-lab" / "catalog.md"
+    text = page.read_text()
     for spec in CATALOG.glob("*.yml"):
-        assert f"catalog/{spec.name}" in readme
+        assert f"catalog/{spec.name}" in text
 
 
 def test_core_single_nl6_matches_collection_pin():

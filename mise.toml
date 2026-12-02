@@ -11,6 +11,7 @@ semgrep = "1.187.0"
 docker-cli = "29.10.1"
 "pipx:pip-audit" = "2.10.1" # python
 uv = "0.13.12"
+node = "24.23.0"
 hadolint = "2.15.1" # container
 trivy = "0.77.0"
 syft = "1.57.2"

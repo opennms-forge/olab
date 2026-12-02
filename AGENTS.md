@@ -9,6 +9,9 @@
 - The Makefile is the ci-standard contract: never edit `mk/` or the root Makefile above the `include` line; olab's targets go below it.
 - `make image-smoke`: build the image for the host and check it.
   `PLATFORM=linux/amd64` checks another platform.
+- `make docs` builds the user docs site from `website/`, and `make docs-serve` previews it.
+  Both install the site packages on first use, with `npm ci --ignore-scripts`; `make setup` does not, so jobs that never build the site run no npm.
+  `make check` includes the build, and a broken link fails it.
 - `make help` lists every target.
   CI calls make targets only, never the tools directly.
 
@@ -45,5 +48,8 @@
 - Proxmox guests name NIC n `ens{18+n}` on q35, with `enp6s*` only as an altname.
   KVM guests name it `enp{n+1}s0`.
 - Every new source file starts with the SPDX header `Apache-2.0` and `Copyright <year> Ronny Trommer <ronny@no42.org>`.
+- User docs live in `website/docs/` as plain Markdown, with no MDX and no admonitions, so they also render on Forgejo.
+  A topic lives in one place: a section that moves there is cut from the README, which links to the page.
+  `tests/test_docs.py` enforces the quickstart shape, that every `olab` command in an `sh` block exists in the CLI, and that a page and the README share no prose.
 - `openspec/` and `docs/superpowers/` are local-only and ignored by git.
   Design documents stay on the machine that wrote them; the repo records decisions in code, docs and PRs.

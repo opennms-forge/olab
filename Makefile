@@ -68,10 +68,17 @@ export PATH := $(PATH):$(CURDIR)/build/bin
 PLATFORM ?=
 DOCKER_PLATFORM = $(if $(PLATFORM),--platform $(PLATFORM))
 
-.PHONY: tofu collections check-identifiers check-version image-smoke
+.PHONY: tofu collections check-identifiers check-version image-smoke docs docs-serve
+
+# The npm download cache and the site lockfile, for `make cache-info`.
+CACHE_PATHS += ~/.npm
+LOCKFILES += website/package-lock.json
 
 setup::
 	@$(MAKE) --no-print-directory tofu collections
+
+build::
+	@$(MAKE) --no-print-directory docs
 
 lint::
 	git ls-files -z '*.yml' '*.yaml' | xargs -0 $(UV) run --locked yamllint -c .yamllint.yml
@@ -132,3 +139,19 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 # runs `make checksums` again after the SBOM steps, so the sums never list it.
 release-build::
 	@rm -f dist/.gitignore
+
+# The site packages are installed by the targets that need them, not by `make setup`: every CI job
+# runs setup, the release job with its tokens included, and only `make check` builds the site.
+# Install scripts stay off, so a dependency cannot run code at install time.
+website/node_modules/.package-lock.json: website/package-lock.json
+	@$(call require,npm)
+	cd website && npm ci --ignore-scripts
+
+docs: website/node_modules/.package-lock.json ## Build the docs site into website/build
+	cd website && npm run build
+
+docs-serve: website/node_modules/.package-lock.json ## Preview the docs site on localhost
+	cd website && npm run start
+
+clean::
+	rm -rf website/build website/.docusaurus website/node_modules

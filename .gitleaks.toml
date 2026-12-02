@@ -3,9 +3,10 @@
 #
 # `make lint` runs `gitleaks dir .`, which also reads untracked, generated directories.
 # build/collections holds third-party Ansible collections with test fixtures; .venv holds packages.
+# website/node_modules, website/build and website/.docusaurus hold the docs site's packages and output.
 [extend]
 useDefault = true
 
 [[allowlists]]
 description = "Generated and third-party content, never tracked"
-paths = ['''^build/''', '''^\.venv/''']
+paths = ['''^build/''', '''^\.venv/''', '''^website/node_modules/''', '''^website/build/''', '''^website/\.docusaurus/''']

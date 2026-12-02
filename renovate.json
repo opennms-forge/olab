@@ -14,7 +14,8 @@
     "ansible-galaxy",
     "terraform",
     "custom.regex",
-    "mise"
+    "mise",
+    "npm"
   ],
   "customManagers": [
     {

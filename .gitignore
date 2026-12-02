@@ -18,6 +18,10 @@ docs/superpowers/
 .claude/commands/opsx/
 .claude/skills/openspec-*/
 
+# Docs site
+website/node_modules/
+website/.docusaurus/
+
 # OpenTofu
 .terraform/
 dist/

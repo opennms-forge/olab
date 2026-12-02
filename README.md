@@ -9,20 +9,24 @@ You describe a lab in a small YAML spec: which components, which versions, which
 olab creates the VMs with OpenTofu, configures them with the `indigo423.opennms` and `labmonkeys.nl6` Ansible collections, and writes an endpoints file that tells you where everything is.
 olab ships as a container image, so the only thing you install on your machine is Docker and a small wrapper script.
 
-## Prerequisites
+## Quickstart
 
-- Docker on the machine you run olab from.
-- A Proxmox VE or KVM/libvirt host that you can reach over SSH as `root`, or a vCenter Server.
-  On vSphere, labs without a gateway also need a jump host of yours on the management network.
-  olab does not use `become`, and a stock Proxmox VE has no `sudo`.
-- For Proxmox, an API token for the Proxmox API.
-  For vSphere, a vCenter user and its password.
-- A management network with internet access.
-  Each VM installs packages through cloud-init at first boot.
-- An SSH key pair without a passphrase.
-  The container has no ssh-agent, so olab reads the private key file directly.
-  Its public key must be in `root`'s `authorized_keys` on the hypervisor.
-  On vSphere, it goes on the jump host instead, when you use one.
+Pick your hypervisor.
+Each page takes you from nothing to a running first lab.
+
+- [KVM](website/docs/quickstart/kvm.md)
+- [Proxmox VE](website/docs/quickstart/proxmox.md)
+- [vSphere (vCenter)](website/docs/quickstart/vsphere.md)
+
+## Documentation
+
+The user documentation lives in [website/docs](website/docs/intro.md).
+`make docs-serve` previews it as a site on your machine.
+
+- The [catalog](website/docs/build-your-own-lab/catalog.md) lists the ready-made lab specs.
+- The [config reference](website/docs/reference/config.md) explains `~/.config/olab/config.yml`.
+- The [setup wizard](website/docs/reference/setup-wizard.md), [prepare](website/docs/reference/prepare.md) and [checks](website/docs/reference/checks.md) pages cover `olab web`, `olab prepare` and `olab check`.
+- The privileges olab needs are listed for [Proxmox VE](website/docs/reference/proxmox-privileges.md) and [vSphere](website/docs/reference/vsphere-privileges.md).
 
 ## Install the wrapper
 
@@ -56,172 +60,6 @@ sudo chown -R "$(id -u):$(id -g)" ~/.local/share/olab
 ```
 Run olab from the directory that holds your spec files, and keep post-deploy playbooks below it.
 
-## First host
-
-On a new Proxmox, KVM or vSphere host, let `olab web` write the config.
-Run it with no config:
-
-```sh
-olab web
-```
-
-It prints a `/setup` URL, by default `http://127.0.0.1:8480/setup`.
-Open it in a browser and pick the hypervisor in the Host step.
-For Proxmox, the page walks through seven steps: Host, API token, SSH access, Node and storage, Networks, VM ids, and Save.
-For KVM, it walks through six: Host, SSH access, Pool, Networks, Image, and Save.
-For vSphere, it walks through seven: Host, Password, SSH access, Placement, Networks, Template, and Save.
-Each step checks its values against the host and says what to fix when a check fails.
-Next stays disabled until the step's check passes.
-A warning does not block it.
-Save writes `~/.config/olab/config.yml`.
-When the file exists, Save shows the diff first and keeps the old file next to it as `config.yml.<timestamp>`.
-Save keeps the file's `default_provider`, so editing the other hypervisor does not change what a plain `olab up` targets.
-
-On Proxmox, the page needs the API token once.
-Paste it in the API token step, or export `PROXMOX_VE_API_TOKEN` before `olab web` and the step skips the paste.
-`olab web` keeps the token in memory for the session and never writes it to a file.
-The config stores only the name of the variable that holds it.
-`olab web` binds the token to the endpoint the config names and sends it nowhere else.
-
-After Save on Proxmox, the page prints the `export` line for the token, `olab prepare` and a first `olab up`.
-Run them in the shell you run olab from.
-Check template finds the template VM that `olab prepare` built and saves its id in the config.
-
-On KVM, the checks run `virsh` and `ip` on the host over SSH.
-The host needs libvirt installed, and iproute2 when the mgmt or outside network is a bridge.
-A host without `/dev/kvm` fails the SSH access step.
-olab defines KVM domains with a host-passthrough CPU, which libvirt refuses without acceleration.
-Enable virtualization in the firmware, or nested virtualization when the host is itself a VM.
-A libvirt network or storage pool that exists but is not active fails, with the `virsh net-start` or `virsh pool-start` command to run.
-The mgmt network is either a Linux bridge on the host, such as `br0`, or a libvirt network, such as `olab-mgmt`.
-For a bridge, the Networks step prefills the cidr from the bridge's address and the gateway from the host's default route on it.
-`olab prepare --provider kvm` creates a libvirt network that does not exist yet as a NAT network, with the cidr and gateway from the config.
-It also downloads the base image into the storage pool.
-`olab prepare` reads the saved config, so it runs after Save.
-Until it has run, the Networks step warns about a missing libvirt network and the Image step warns that the base image is not in the pool.
-Neither warning blocks Next.
-After Save, the page prints `olab prepare --provider kvm` and a first `olab up`.
-Check image looks for the base image in the pool once `olab prepare` has run.
-
-On vSphere, the page needs the vCenter password once.
-Paste it in the Password step, or export the variable named in `password_env` before `olab web` and the step skips the paste.
-`olab web` keeps it in memory for the session, bound to the vCenter server it was pasted for, and never writes it to a file.
-The config stores only `password_env`, the name of the variable that holds it, `VSPHERE_PASSWORD` by default.
-The jump host is a machine of yours on the management network, as `user@host`.
-olab reaches the lab VMs through it, and the Networks step pings over it.
-Leave the field empty when every lab on this vCenter has a gateway your machine can reach.
-The SSH step then checks the key pair, and the Networks step skips the ping. Both warn that only labs with a gateway can run.
-vCenter itself needs no SSH.
-`olab prepare --provider vmware` creates the VM folder and deploys the template.
-It reads the saved config, so it runs after Save.
-Until it has run, the Placement step warns that the folder does not exist yet and the Template step warns that the template is not deployed yet.
-Neither warning blocks Next.
-After Save, the page prints the `export` line for the password, `olab prepare --provider vmware` and a first `olab up`.
-Check template looks for the template once `olab prepare` has run and saves its name in the config.
-
-The vCenter user needs these privileges:
-
-- `Datastore.AllocateSpace`
-- `Datastore.Browse`
-- `DVPortgroup.Create`
-- `DVPortgroup.Delete`
-- `DVPortgroup.Modify`
-- `Folder.Create`
-- `Network.Assign`
-- `Resource.AssignVMToPool`
-- `vApp.ApplicationConfig`
-- `vApp.Import`
-- `VirtualMachine.Config.AddNewDisk`
-- `VirtualMachine.Config.AddRemoveDevice`
-- `VirtualMachine.Config.AdvancedConfig`
-- `VirtualMachine.Config.CPUCount`
-- `VirtualMachine.Config.DiskExtend`
-- `VirtualMachine.Config.EditDevice`
-- `VirtualMachine.Config.Memory`
-- `VirtualMachine.Config.Settings`
-- `VirtualMachine.Interact.PowerOff`
-- `VirtualMachine.Interact.PowerOn`
-- `VirtualMachine.Inventory.Create`
-- `VirtualMachine.Inventory.CreateFromExisting`
-- `VirtualMachine.Inventory.Delete`
-- `VirtualMachine.Provisioning.Clone`
-- `VirtualMachine.Provisioning.DeployTemplate`
-- `VirtualMachine.Provisioning.MarkAsTemplate`
-
-These are the privilege ids the Password step checks on the vCenter root object.
-When one is missing, the check names it.
-Set them up in the vSphere Client:
-
-1. **Administration → Single Sign On → Users and Groups → Users → Add**: user `olab` in the `vsphere.local` domain.
-   This creates `olab@vsphere.local`.
-2. **Administration → Access Control → Roles → New**: a role named `olab` with the privileges above.
-3. Grant the role to `olab@vsphere.local` on the root object with **Propagate to children** on.
-   Use **Administration → Access Control → Global Permissions → Add**, or **Permissions → Add** on the vCenter Server in the inventory.
-
-On every hypervisor, Rehearse runs `tofu plan` for one VM against the host.
-It creates nothing and takes tens of seconds.
-
-For `web` only, the wrapper mounts `~/.config/olab` writable and `~/.ssh` read-only.
-The page needs them to write the config and to run its SSH checks with your key.
-Every other command gets the config read-only.
-
-## Configure olab
-
-Write `~/.config/olab/config.yml`, or let `olab web` write it as described in [First host](#first-host).
-Start from [docs/config.example.yml](docs/config.example.yml) and keep only the provider you use.
-The config names your SSH keys, the hypervisor, its storage, the management network and an address range olab may hand out.
-It never holds the Proxmox token itself.
-`api_token_env` names the environment variable that holds it:
-
-```sh
-export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
-```
-
-The token needs these privileges on path `/`:
-
-- `VM.Allocate`
-- `VM.Clone`
-- `VM.Config.CDROM`
-- `VM.Config.CPU`
-- `VM.Config.Cloudinit`
-- `VM.Config.Disk`
-- `VM.Config.HWType`
-- `VM.Config.Memory`
-- `VM.Config.Network`
-- `VM.Config.Options`
-- `VM.Audit`
-- `VM.GuestAgent.Audit`
-- `VM.PowerMgmt`
-- `Datastore.Allocate`
-- `Datastore.AllocateSpace`
-- `Datastore.AllocateTemplate`
-- `Datastore.Audit`
-- `SDN.Use`
-- `Sys.Audit`
-
-Proxmox VE 9 removed `VM.Monitor`.
-`VM.GuestAgent.Audit` replaces it for the guest-agent reads that tell the provider each VM's addresses.
-On Proxmox VE 8, grant `VM.Monitor` instead of `VM.GuestAgent.Audit`.
-Create the token in the Proxmox web interface:
-
-1. **Datacenter → Permissions → Users → Add**: user name `olab`, realm `pve`.
-   This creates `olab@pve`.
-2. **Datacenter → Permissions → Roles → Create**: a role named `olab` with the privileges above.
-3. **Datacenter → Permissions → Add → User Permission**: path `/`, user `olab@pve`, role `olab`.
-4. **Datacenter → Permissions → API Tokens → Add**: user `olab@pve`, token ID `olab`, **Privilege Separation** off.
-   Proxmox shows the secret once.
-   The token is `olab@pve!olab=` followed by that secret.
-
-With privilege separation off, the token has the privileges of its user.
-
-Internal lab networks get their addresses from `internal.cidr`, which defaults to `198.18.0.0/16`.
-Each lab network takes the next `/24` of that block, so the first one is `198.18.0.0/24`.
-Set a different block when `198.18.0.0/16` already exists on your network.
-It must be a `/24` or shorter.
-`olab up` refuses a lab network that overlaps `mgmt.cidr` or holds a mgmt DNS server.
-A changed block applies to new labs only.
-Run `olab down` and `olab up` to move a lab that already exists.
-
 ## NUMA placement
 
 Use this on a multi-socket host when you want repeatable benchmark runs.
@@ -249,78 +87,6 @@ On KVM the pinning is part of the domain definition.
 On Proxmox the VM's memory is bound to the node by its guest NUMA topology, and `olab up` pins the vCPU threads from the host with `taskset` over the jump host after the VMs are created, because Proxmox VE accepts its own `affinity` option only from `root@pam` with a password.
 That pinning is not in the VM config: a VM stopped and started from the Proxmox side runs unpinned until the next `olab up`, which pins it again.
 `olab up` and `olab show` print a `numa node` line per VM.
-
-## Prepare the host
-
-Run this once per hypervisor:
-
-```sh
-olab prepare
-```
-
-It downloads the pinned Ubuntu 26.04 cloud image to the host.
-On Proxmox it creates a VM template from it and prints the template id.
-Put that id into the config as `providers.proxmox.template_vm_id`.
-On KVM it creates the `mgmt.network` libvirt network as NAT when you set one and it does not exist yet.
-When olab creates it, its bridge is named `olab` plus 7 hex digits of the SHA-1 of the network name, so `ip link` shows it as olab's.
-A network that already exists keeps its bridge.
-`olab prepare` never changes host networking on Proxmox, so the bridges in the config must already exist.
-
-On VMware vSphere, `olab prepare --provider vmware` runs from your machine against vCenter.
-It creates the VM folder, deploys the same Ubuntu release as an OVA, removes the OVA's vApp configuration so clones read cloud-init from guestinfo, marks the VM as a template and prints its name.
-Put that name into the config as `providers.vmware.template`.
-vSphere needs, before you start: a distributed switch whose uplinks trunk every VLAN in `internal.vlan_range` (or set `host` to keep each lab on one ESXi host), an existing port group for `mgmt`, and a vCenter user with the privileges listed in [First host](#first-host).
-The password comes from the environment variable named in `password_env`.
-Set `jump_host` to a host of yours on the management network for labs without a gateway or with external hosts.
-Leave it out when every lab has a gateway whose outside address your machine reaches: `olab up` then refuses a spec without a gateway or with external hosts.
-
-## Bring up the first lab
-
-`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.6 and the nl6 network simulator:
-
-```sh
-olab validate -f catalog/core-single.yml
-olab up -f catalog/core-single.yml
-```
-
-The image carries the same file as `/opt/olab/catalog/core-single.yml`, so `olab up -f /opt/olab/catalog/core-single.yml` works from any directory.
-`olab up` prints a summary when it is done.
-Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
-Changing the components, their `count` or their networks needs `olab down` first.
-
-To check the config against the host without bringing anything up, run:
-
-```sh
-olab check
-```
-
-It covers Proxmox, KVM and vSphere.
-It prints one line per check: `ok`, `warn` or `FAIL`, then the config key and a message.
-It exits 1 when a check fails.
-A warning, such as an address in the mgmt range that answers ping, does not fail it.
-`olab up` runs the same deterministic checks every time before it creates anything.
-It leaves out the ping sweep and the VM id listing, which only warn.
-On a failure it stops with an error that names the config key to fix, for example `olab: error: providers.proxmox.node: check failed: node pve not found, the host has pve1`.
-On KVM, the checks run over SSH to the jump host.
-The gate checks that SSH works, that `virsh` answers, that `/dev/kvm` exists, that the storage pool exists and is active, that the mgmt bridge or active libvirt network exists, that the outside bridge or active network exists when one is set, and that the base image is in the pool.
-It tests a bridge under `/sys/class/net`, so it needs no iproute2.
-A missing mgmt network or base image fails it with a hint to run `olab prepare --provider kvm`.
-On vSphere, the gate checks that SSH to the jump host works, or that the private key exists when no jump host is set.
-It then checks that the vSphere API answers, that the login works, and that the datacenter, cluster and datastore exist.
-It then checks that the ESXi host is in the cluster when `host` is set, that the distributed switch and the mgmt port group exist, that the outside port group exists when one is set, and that the VM folder and the template exist.
-A missing folder or template fails it with a hint to run `olab prepare --provider vmware`.
-So does a template that is still a plain VM.
-The password comes from the variable named in `password_env`.
-
-`catalog/core-minion-kafka.yml` adds Kafka and a Minion: Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
-It comes up connected but empty; create a requisition in the `minion` location to start polling.
-
-`catalog/core-kafka-monitor.yml` adds a monitoring VM to that lab.
-It serves Grafana, Prometheus, Pyroscope and, for what the lab has, OpenNMS, nl6, Kafka and pgAdmin, all behind one HTTPS address on the mgmt network.
-
-`catalog/core-kafka-gateway.yml` is the same lab with a gateway.
-The lab sits on its own isolated mgmt network and everything enters through the gateway.
-It needs an `outside` network in the provider config, see [Gateway](#gateway).
 
 ## Gateway
 
@@ -477,7 +243,7 @@ External hosts are dashed cards.
 A picker switches between deployments.
 The Host config link in the header opens the config wizard at `/setup` in edit mode, prefilled from the config, on the first step whose check fails.
 When there is no usable config or no deployment yet, `olab web` prints the `/setup` URL instead, `http://127.0.0.1:8480/setup` by default.
-See [First host](#first-host).
+See the [setup wizard](website/docs/reference/setup-wizard.md).
 
 Below the diagram, an Applications table lists the lab's web apps with their URL and login.
 The rows follow the URLs in the endpoints file, through the gateway or the monitoring VM.
