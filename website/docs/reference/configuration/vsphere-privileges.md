@@ -46,4 +46,4 @@ Export the password under the name the config has in `password_env`:
 export VSPHERE_PASSWORD='the password'
 ```
 
-The Password step of the [setup wizard](setup-wizard.md#vsphere) names a privilege the user lacks.
+The Password step of the [setup wizard](../commands/web.md#vsphere) names a privilege the user lacks.

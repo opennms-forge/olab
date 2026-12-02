@@ -180,8 +180,9 @@ def test_segments_match_docs():
 
     from olab.kinds import SEGMENTS
 
-    doc = (Path(__file__).parent.parent / "docs" / "spec-reference.md").read_text()
-    section = doc.split("### Networks", 1)[1].split("\n### ", 1)[0]
+    page = "website/docs/reference/lab-specs/networks.md"
+    doc = (Path(__file__).parent.parent / page).read_text()
+    section = doc.split("## Networks", 1)[1].split("\n## ", 1)[0]
     assert re.findall(r"^\| `([a-z]+)` \|", section, re.M) == list(SEGMENTS)
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # Internal network segments, each named after the traffic it carries.
-# docs/spec-reference.md lists them and olab/schema/spec-v1.json enforces them.
+# website/docs/reference/lab-specs/ lists them and olab/schema/spec-v1.json enforces them.
 SEGMENTS: tuple[str, ...] = ("db", "msgbus", "sim", "es", "metrics")
 
 

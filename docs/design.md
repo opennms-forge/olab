@@ -24,7 +24,7 @@ Colleagues at OpenNMS and people in the community must be able to use it without
 
 - One command brings up a described deployment on a Proxmox host or a KVM (libvirt) host, and one command tears it down.
 - The first reference lab works end to end on both providers: PostgreSQL 18, OpenNMS Horizon Core 36.0.5, one nl6 instance.
-- A colleague can do that from the README alone.
+- A colleague can do that from the quickstart for their hypervisor alone.
 - olab is released as tagged versions, each with a container image that carries the whole toolchain.
 - An experiment, repro or demo pins an olab release, so every result traces back to the lab code that built it.
 - olab components come from Ansible collections that olab consumes like any other user would: `ansible-opennms` for OpenNMS and its backing services, and a new nl6 collection for nl6.
@@ -258,7 +258,7 @@ These ship separately, in this order.
 
 ## Left to the builder
 
-- The CLI's implementation language and internal structure, as long as it runs inside the container image and the README stays the only thing a user needs.
+- The CLI's implementation language and internal structure, as long as it runs inside the container image and the user docs in `website/docs/` stay the only thing a user needs.
 - How per-user config is laid out and mounted into the container.
 - Whether `up` and `down` use one state directory per deployment or one per provider, as long as two deployments can coexist on one host.
 - The exact endpoints file schema, starting from today's `lab-endpoints.<provider>.json`.

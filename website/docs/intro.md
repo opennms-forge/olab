@@ -21,4 +21,5 @@ Each quickstart takes you from nothing to a running first lab.
 ## After the first lab
 
 - [Build your own lab](build-your-own-lab/catalog.md) starts from the catalog of ready-made specs.
-- The [reference](reference/config.md) covers the config, the setup wizard, the checks and the privileges olab needs.
+- The [reference](reference/commands/index.md) covers every command, the config file, the privileges olab needs and the lab spec.
+- [Operations](operations/pin-the-version.md) covers pinning the olab version, upgrade notes and known limitations.

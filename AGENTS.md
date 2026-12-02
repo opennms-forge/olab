@@ -50,6 +50,9 @@
 - Every new source file starts with the SPDX header `Apache-2.0` and `Copyright <year> Ronny Trommer <ronny@no42.org>`.
 - User docs live in `website/docs/` as plain Markdown, with no MDX and no admonitions, so they also render on Forgejo.
   A topic lives in one place: a section that moves there is cut from the README, which links to the page.
-  `tests/test_docs.py` enforces the quickstart shape, that every `olab` command in an `sh` block exists in the CLI, and that a page and the README share no prose.
+  The README holds no user docs: it has the install, links into the site, Development and License.
+  The reference has three groups: `commands/`, `configuration/` and `lab-specs/`.
+  `tests/test_docs.py` fails when a command option, a config key, a spec field or a kind is missing from them.
+  It also enforces the quickstart shape, that every `olab` command in an `sh` block exists in the CLI, and that a page and the README share no prose.
 - `openspec/` and `docs/superpowers/` are local-only and ignored by git.
   Design documents stay on the machine that wrote them; the repo records decisions in code, docs and PRs.

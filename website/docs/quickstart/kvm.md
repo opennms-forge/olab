@@ -43,7 +43,7 @@ The steps are Host, SSH access, Pool, Networks, Image and Save.
 Each step checks your values against the host.
 Warnings about a missing base image, and about a libvirt network olab is to create, are expected before step 3.
 Save writes `~/.config/olab/config.yml`.
-The [setup wizard](../reference/setup-wizard.md#kvm) page has the details, and the [config reference](../reference/config.md#kvm) shows the file.
+The [setup wizard](../reference/commands/web.md#kvm) page has the details, and the [config reference](../reference/configuration/config-file.md#kvm) shows the file.
 
 ## 3. Prepare the host
 
@@ -56,7 +56,7 @@ olab prepare --provider kvm
 This downloads the pinned Ubuntu 26.04 cloud image into the storage pool.
 It also creates the mgmt libvirt network as NAT when the config names one that does not exist yet.
 Then press Check image on the wizard's Save step to confirm, and stop `olab web` with Ctrl-C.
-[Prepare](../reference/prepare.md#kvm) lists everything it does.
+[Prepare](../reference/commands/prepare.md#kvm) lists everything it does.
 
 ## 4. Bring up the first lab
 
@@ -65,7 +65,7 @@ olab up -f /opt/olab/catalog/core-single.yml --provider kvm
 olab endpoints core-single
 ```
 
-`olab up` runs its [checks](../reference/checks.md#kvm) first, then creates the VMs and configures them.
+`olab up` runs its [checks](../reference/commands/check.md#kvm) first, then creates the VMs and configures them.
 Its summary prints the OpenNMS URL.
 Accept the browser warning for the self-signed certificate and log in with `admin`/`admin`.
 `olab endpoints` lists every host with its mgmt address, its lab network addresses and its ports.
@@ -83,4 +83,4 @@ This destroys the VMs, removes the deployment state and frees its addresses.
 ## Next
 
 - Pick a bigger lab from the [catalog](../build-your-own-lab/catalog.md).
-- Read what each config key does in the [config reference](../reference/config.md).
+- Read what each config key does in the [config reference](../reference/configuration/config-file.md).

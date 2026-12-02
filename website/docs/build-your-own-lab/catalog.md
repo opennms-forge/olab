@@ -5,7 +5,8 @@ sidebar_position: 1
 # Catalog
 
 The catalog holds ready-made lab specs.
-Run one as it is, or copy it next to your experiment and change it.
+Run one as it is, or copy it next to your experiment and change it, as [Write a spec](write-a-spec.md) describes.
+The [lab spec reference](../reference/lab-specs/index.md) lists every field.
 The olab image carries every spec under `/opt/olab/catalog/`, so the in-image path works from any directory.
 
 ```sh
@@ -38,4 +39,4 @@ All of them sit behind one HTTPS address on the mgmt network.
 
 `catalog/core-kafka-gateway.yml` is the same lab with a gateway.
 The lab sits on its own isolated mgmt network and everything enters through the gateway.
-It needs an `outside` network in the [provider config](../reference/config.md).
+It needs an `outside` network in the provider config, see [Add a gateway](gateway.md).

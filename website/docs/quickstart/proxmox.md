@@ -12,7 +12,7 @@ At the end you have OpenNMS Horizon Core, PostgreSQL and the nl6 network simulat
 - Docker on the machine you run olab from.
 - SSH access to the node as `root`.
   olab does not use `sudo`.
-- An API token with the [Proxmox VE privileges](../reference/proxmox-privileges.md).
+- An API token with the [Proxmox VE privileges](../reference/configuration/proxmox-privileges.md).
 - A bridge for the mgmt network, with internet access and a free address range.
 - A bridge that carries VLANs for the lab networks, and a free VLAN range on it.
 - Storage for the VM disks, a datastore that holds snippets, and a free range of VM ids.
@@ -42,7 +42,7 @@ The steps are Host, API token, SSH access, Node and storage, Networks, VM ids an
 Each step checks your values against the node.
 Save writes `~/.config/olab/config.yml`.
 The config stores the name of the token variable, never the token.
-The [setup wizard](../reference/setup-wizard.md#proxmox-ve) page has the details, and the [config reference](../reference/config.md#proxmox-ve) shows the file.
+The [setup wizard](../reference/commands/web.md#proxmox-ve) page has the details, and the [config reference](../reference/configuration/config-file.md#proxmox-ve) shows the file.
 
 ## 3. Prepare the host
 
@@ -57,7 +57,7 @@ This downloads the pinned Ubuntu 26.04 cloud image and builds a VM template from
 It prints the template id.
 Press Check template on the wizard's Save step to store the id in the config, then stop `olab web` with Ctrl-C.
 olab never changes the node's networking.
-[Prepare](../reference/prepare.md#proxmox-ve) lists everything it does.
+[Prepare](../reference/commands/prepare.md#proxmox-ve) lists everything it does.
 
 ## 4. Bring up the first lab
 
@@ -66,7 +66,7 @@ olab up -f /opt/olab/catalog/core-single.yml --provider proxmox
 olab endpoints core-single
 ```
 
-`olab up` runs its [checks](../reference/checks.md#proxmox-ve) first, then creates the VMs and configures them.
+`olab up` runs its [checks](../reference/commands/check.md#proxmox-ve) first, then creates the VMs and configures them.
 Its summary prints the OpenNMS URL.
 Accept the browser warning for the self-signed certificate and log in with `admin`/`admin`.
 `olab endpoints` lists every host with its mgmt address, its lab network addresses and its ports.
@@ -84,4 +84,4 @@ This destroys the VMs, removes the deployment state and frees its addresses.
 ## Next
 
 - Pick a bigger lab from the [catalog](../build-your-own-lab/catalog.md).
-- Read what each config key does in the [config reference](../reference/config.md).
+- Read what each config key does in the [config reference](../reference/configuration/config-file.md).

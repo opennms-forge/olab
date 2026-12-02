@@ -4,6 +4,8 @@
 
 import contextlib
 import io
+import itertools
+import json
 import re
 import shlex
 from pathlib import Path
@@ -11,8 +13,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from olab import checks, vsphere_host
+from olab import checks, config, vsphere_host
 from olab.cli import _parser
+from olab.kinds import KINDS
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "website" / "docs"
@@ -25,6 +28,28 @@ def pages() -> list[Path]:
 def fenced_blocks(path: Path, lang: str) -> list[str]:
     """The bodies of the fenced code blocks of one language."""
     return re.findall(rf"^```{lang}\n(.*?)^```$", path.read_text(), re.M | re.S)
+
+
+def section(text: str, heading: str) -> str:
+    """The text from one heading line to the next heading of the same or a higher level."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
+    level = len(heading) - len(heading.lstrip("#"))
+    head = re.search(rf"^{re.escape(heading)}$", text, re.M)
+    assert head, f"no heading {heading!r}"
+    rest = text[head.end() :]
+    end = re.search(rf"^#{{1,{level}}} ", rest, re.M)
+    return rest[: end.start()] if end else rest
+
+
+def first_cells(text: str) -> list[str]:
+    """The code-font tokens in the first cell of each table row: | `-f`, `--file` | gives both."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
+    cells = re.findall(r"^\| ([^|]*) \|", text, re.M)
+    return [token for cell in cells for token in re.findall(r"`([^`]+)`", cell)]
+
+
+def subcommands() -> dict:
+    return _parser()._subparsers._group_actions[0].choices
 
 
 def test_pages_are_plain_markdown():
@@ -64,16 +89,19 @@ def test_doc_commands_exist_in_the_cli():
 
 def test_config_reference_matches_the_example():
     example = yaml.safe_load((ROOT / "docs" / "config.example.yml").read_text())
-    blocks = [yaml.safe_load(b) for b in fenced_blocks(DOCS / "reference" / "config.md", "yaml")]
+    blocks = [
+        yaml.safe_load(b)
+        for b in fenced_blocks(DOCS / "reference" / "configuration" / "config-file.md", "yaml")
+    ]
     for name, provider in example["providers"].items():
         assert any(b.get("providers", {}).get(name) == provider for b in blocks), name
 
 
 def test_privilege_pages_list_what_the_checks_require():
-    proxmox = (DOCS / "reference" / "proxmox-privileges.md").read_text()
+    proxmox = (DOCS / "reference" / "configuration" / "proxmox-privileges.md").read_text()
     for privilege in checks.REQUIRED_PRIVILEGES | checks.GUEST_AGENT_PRIVILEGES:
         assert f"- `{privilege}`" in proxmox, privilege
-    vsphere = (DOCS / "reference" / "vsphere-privileges.md").read_text()
+    vsphere = (DOCS / "reference" / "configuration" / "vsphere-privileges.md").read_text()
     for privilege in vsphere_host.REQUIRED_PRIVILEGES:
         assert f"- `{privilege}`" in vsphere, privilege
     listed = re.findall(r"^- `([A-Za-z.]+)`$", vsphere, re.M)
@@ -108,10 +136,29 @@ def test_quickstart_shape(name):
 
 
 def prose_lines(path: Path) -> set[str]:
-    """The prose lines of a Markdown file: 60 characters or more, outside code, lists and tables."""
+    """The prose of a Markdown file, one normalised entry per line of 40 characters or more.
+
+    List items count, without their marker. Code blocks, tables and headings do not.
+    Case and code-font marks are dropped, so a lightly edited copy still matches.
+    """
     text = re.sub(r"^```.*?^```$", "", path.read_text(), flags=re.M | re.S)
-    lines = (line.strip() for line in text.splitlines())
-    return {line for line in lines if len(line) >= 60 and not re.match(r"[-|#\d]", line)}
+    found = set()
+    for line in text.splitlines():
+        line = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", line.strip())
+        if re.match(r"[|#]", line):
+            continue
+        line = re.sub(r"\s+", " ", line.replace("`", "")).lower().rstrip(".")
+        if len(line) >= 40:
+            found.add(line)
+    return found
+
+
+def test_prose_lines_match_a_short_reworded_list_item(tmp_path):
+    readme, page = tmp_path / "a.md", tmp_path / "b.md"
+    readme.write_text("- Run `olab prepare` once per hypervisor first.\n")
+    page.write_text("Run olab Prepare once per   hypervisor first\n")
+    assert 40 <= len("run olab prepare once per hypervisor first") < 60
+    assert prose_lines(readme) & prose_lines(page)
 
 
 def test_readme_and_site_share_no_prose():
@@ -182,7 +229,7 @@ def test_vsphere_quickstart_states_what_the_template_fallback_needs():
 
 def test_vsphere_privileges_page_does_not_credit_olab_check():
     # The vSphere gate proves the login only. The wizard's Password step reads the privileges.
-    text = (DOCS / "reference" / "vsphere-privileges.md").read_text()
+    text = (DOCS / "reference" / "configuration" / "vsphere-privileges.md").read_text()
     assert "olab check" not in text
     assert "Password step" in text
 
@@ -205,3 +252,226 @@ def test_site_build_fails_on_broken_links():
     site = (ROOT / "website" / "docusaurus.config.js").read_text()
     for setting in ("onBrokenLinks", "onBrokenAnchors", "onBrokenMarkdownLinks"):
         assert f"{setting}: 'throw'" in site, setting
+
+
+REFERENCE = DOCS / "reference"
+COMMANDS = REFERENCE / "commands"
+
+
+@pytest.mark.parametrize("name", sorted(subcommands()))
+def test_command_page_lists_every_option(name):
+    text = (COMMANDS / f"{name}.md").read_text()
+    assert f"# olab {name}\n" in text
+    assert "## Synopsis\n" in text
+    wanted = set()
+    for action in subcommands()[name]._actions:
+        if action.dest != "help":
+            wanted |= set(action.option_strings) or {action.dest}
+    assert wanted, f"{name} has no arguments, the test reads nothing"
+    assert set(first_cells(section(text, "## Options"))) == wanted
+
+
+def test_command_pages_match_the_parser():
+    names = {p.stem for p in COMMANDS.glob("*.md")} - {"index"}
+    assert names == set(subcommands())
+    index = (COMMANDS / "index.md").read_text()
+    helps = {a.dest: a.help for a in _parser()._subparsers._group_actions[0]._choices_actions}
+    assert set(helps) == set(subcommands())
+    for name, text in helps.items():
+        row = [ln for ln in index.splitlines() if ln.startswith(f"| [`olab {name}`]({name}.md) |")]
+        assert len(row) == 1 and text in row[0], name
+    assert "olab --version" in index
+
+
+def test_doc_links_name_existing_files():
+    seen = 0
+    for page in pages():
+        for target in re.findall(r"\]\(([^)#:]+\.md|[^)#:]*/)(?:#[^)]*)?\)", page.read_text()):
+            seen += 1
+            assert target.endswith(".md"), f"{page}: link to a directory: {target}"
+            assert (page.parent / target).is_file(), f"{page}: {target} does not exist"
+    assert seen >= 30
+
+
+def test_no_reference_page_outside_the_three_groups():
+    assert not list(REFERENCE.glob("*.md"))
+    groups = {p.name for p in REFERENCE.iterdir() if p.is_dir()}
+    assert groups == {"commands", "configuration", "lab-specs"}
+
+
+NIC_KEYS = ("bridge", "network", "vlan", "portgroup")
+CONFIG_HEADINGS = {"proxmox": "## Proxmox VE", "kvm": "## KVM", "vmware": "## vSphere"}
+CONFIG_PAGE = REFERENCE / "configuration" / "config-file.md"
+CONFIG_SCHEMA = ROOT / "olab" / "schema" / "config-v1.json"
+
+
+def accepted_nic_keys(provider: str) -> set[str]:
+    """The NIC keys olab/config.py accepts for a provider, found by asking _nic_keys."""
+    accepted = set()
+    for n in range(1, len(NIC_KEYS) + 1):
+        for combo in itertools.combinations(NIC_KEYS, n):
+            try:
+                config._nic_keys(dict.fromkeys(combo, "x"), provider, "p")
+            except config.ConfigError:
+                continue
+            accepted |= set(combo)
+    return accepted
+
+
+def schema_leaves(node: dict, defs: dict, provider: str, prefix: str = "") -> dict[str, dict]:
+    """The leaf schemas under one schema node, by dotted key. Arrays of objects are key[].leaf."""
+    leaves = {}
+    for name, sub in node.get("properties", {}).items():
+        if "$ref" in sub:
+            sub = defs[sub["$ref"].rsplit("/", 1)[1]]
+        if name in NIC_KEYS and prefix in ("mgmt.", "outside."):
+            if name not in accepted_nic_keys(provider):
+                continue
+        items = sub.get("items", {})
+        if "properties" in sub:
+            leaves |= schema_leaves(sub, defs, provider, f"{prefix}{name}.")
+        elif "properties" in items:
+            leaves |= schema_leaves(items, defs, provider, f"{prefix}{name}[].")
+        else:
+            leaves[prefix + name] = sub
+    return leaves
+
+
+def schema_keys(node: dict, defs: dict, provider: str, prefix: str = "") -> set[str]:
+    return set(schema_leaves(node, defs, provider, prefix))
+
+
+@pytest.mark.parametrize("provider", sorted(CONFIG_HEADINGS))
+def test_config_reference_lists_every_key(provider):
+    defs = json.loads(CONFIG_SCHEMA.read_text())["$defs"]
+    wanted = schema_keys(defs[provider], defs, provider)
+    assert len(wanted) >= 10
+    listed = first_cells(section(CONFIG_PAGE.read_text(), CONFIG_HEADINGS[provider]))
+    assert set(listed) == wanted
+    assert len(listed) == len(set(listed)), "a key has two rows"
+
+
+def test_config_reference_lists_the_common_keys():
+    schema = json.loads(CONFIG_SCHEMA.read_text())
+    listed = first_cells(section(CONFIG_PAGE.read_text(), "## Common keys"))
+    assert set(listed) == set(schema["properties"])
+
+
+def test_nic_keys_differ_per_provider():
+    assert accepted_nic_keys("proxmox") == {"bridge", "vlan"}
+    assert accepted_nic_keys("kvm") == {"bridge", "network"}
+    assert accepted_nic_keys("vmware") == {"portgroup"}
+
+
+LAB_SPECS = REFERENCE / "lab-specs"
+SPEC_SCHEMA = ROOT / "olab" / "schema" / "spec-v1.json"
+
+
+def spec_defs() -> dict:
+    return json.loads(SPEC_SCHEMA.read_text())
+
+
+def lab_spec_cells(page: str, heading: str | None = None, until: str | None = None) -> set[str]:
+    text = (LAB_SPECS / page).read_text()
+    if heading:
+        text = section(text, heading)
+    if until:
+        text = text.split(f"\n{until}\n", 1)[0]
+    return set(first_cells(text))
+
+
+def test_lab_spec_index_lists_the_top_level_fields():
+    assert lab_spec_cells("index.md", "## Top level") == set(spec_defs()["properties"])
+
+
+def test_components_page_lists_the_component_fields():
+    wanted = set(spec_defs()["$defs"]["component"]["properties"]) - {"outside", "profiling"}
+    assert len(wanted) >= 7
+    assert lab_spec_cells("components.md", until="## Kinds") == wanted
+
+
+def test_networks_page_lists_the_route_fields():
+    routes = spec_defs()["$defs"]["component"]["properties"]["routes"]["items"]["properties"]
+    assert lab_spec_cells("networks.md", "## Routes") == set(routes)
+
+
+def test_gateway_and_monitoring_pages_list_their_fields():
+    outside = spec_defs()["$defs"]["component"]["properties"]["outside"]["properties"]
+    assert lab_spec_cells("gateway.md") == {"outside", *outside}
+    assert lab_spec_cells("monitoring.md") == {"profiling"}
+
+
+def test_external_hosts_page_lists_its_fields():
+    wanted = set(spec_defs()["$defs"]["external"]["properties"])
+    assert lab_spec_cells("external-hosts.md") == wanted
+
+
+def test_kinds_table_states_the_default_disk():
+    text = section((LAB_SPECS / "components.md").read_text(), "## Kinds")
+    for name, kind in KINDS.items():
+        row = [ln for ln in text.splitlines() if ln.startswith(f"| `{name}` |")]
+        assert len(row) == 1 and f"| {kind.default_disk_gb} GiB |" in row[0], name
+
+
+def test_config_reference_marks_nullable_keys():
+    defs = json.loads(CONFIG_SCHEMA.read_text())["$defs"]
+    text = CONFIG_PAGE.read_text()
+    seen = 0
+    for provider, heading in CONFIG_HEADINGS.items():
+        for key, sub in schema_leaves(defs[provider], defs, provider).items():
+            if "null" in sub.get("type", []):
+                seen += 1
+                cell = rf"^\| `{re.escape(key)}` \| ([^|]*) \|"
+                row = re.search(cell, section(text, heading), re.M)
+                assert row and "null" in row[1], f"{provider}.{key}"
+    assert seen >= 5
+
+
+def test_components_page_lists_every_kind():
+    listed = first_cells(section((LAB_SPECS / "components.md").read_text(), "## Kinds"))
+    assert set(listed) == set(KINDS)
+
+
+GUIDES = DOCS / "build-your-own-lab"
+
+
+@pytest.mark.parametrize(
+    "guide, fields",
+    [("gateway.md", "gateway.md"), ("monitoring-vm.md", "monitoring.md")],
+)
+def test_guide_links_to_the_fields_and_repeats_no_field_table(guide, fields):
+    text = (GUIDES / guide).read_text()
+    assert f"../reference/lab-specs/{fields}" in text
+    repeated = set(first_cells(text)) & set(first_cells((LAB_SPECS / fields).read_text()))
+    assert not repeated, sorted(repeated)
+
+
+def test_guides_exist():
+    for name in ("write-a-spec.md", "gateway.md", "monitoring-vm.md", "numa-placement.md"):
+        assert (GUIDES / name).is_file(), name
+    numa = (GUIDES / "numa-placement.md").read_text()
+    assert "../reference/configuration/config-file.md" in numa
+
+
+README_SECTIONS = [
+    "## Quickstart",
+    "## Install",
+    "## Documentation",
+    "## Development",
+    "## License",
+]
+
+
+def test_readme_is_a_pointer_to_the_docs():
+    text = (ROOT / "README.md").read_text()
+    lines = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S).splitlines()
+    assert [ln for ln in lines if ln.startswith("#")] == ["# olab", *README_SECTIONS]
+    assert len(text.splitlines()) < 100
+    for group in ("quickstart", "build-your-own-lab", "reference", "operations"):
+        assert f"website/docs/{group}/" in text, group
+
+
+def test_operations_pages_exist():
+    for name in ("pin-the-version.md", "upgrade-notes.md", "known-limitations.md"):
+        assert (DOCS / "operations" / name).is_file(), name
+    assert "known-limitations.md" in (ROOT / "docs" / "release-checklist.md").read_text()

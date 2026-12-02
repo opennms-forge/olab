@@ -1,0 +1,65 @@
+---
+sidebar_position: 3
+---
+
+# olab up
+
+`olab up` creates the deployment a spec describes, or updates it when it already exists.
+
+## Synopsis
+
+```
+olab up -f <spec> [--provider <name>]
+```
+
+## Options
+
+| Option | Required | Default | Meaning |
+|---|---|---|---|
+| `-f`, `--file` | yes | | The [spec file](../lab-specs/index.md) to deploy. |
+| `--provider` | no | `default_provider` from the config | The provider to deploy on: `proxmox`, `kvm` or `vmware`. |
+
+## What it does
+
+1. It loads the spec and the config and checks that every `post_deploy` playbook exists.
+2. It runs the gate, the checks of [`olab check`](check.md) that cannot give a false alarm. A failure stops it before anything is created.
+3. It reserves the mgmt addresses, the lab networks and the VM ids, and creates the deployment's secrets.
+4. It creates the VMs with OpenTofu. In a lab with a gateway, the gateway comes first and olab waits until it answers.
+5. It writes the Ansible inventory and the endpoints file, and waits until every VM answers SSH.
+6. It configures the VMs with Ansible, then runs the `post_deploy` playbooks in the order the spec lists them.
+7. It prints the summary: one line per VM with its address and ports, and the URLs of the lab's web apps.
+
+The deployment is named after `name` in the spec.
+Running `olab up` again applies the spec again, so a changed version or changed `vars` update the lab in place.
+Changing the components, their `count` or their networks needs `olab down` first.
+
+A spec with a [gateway](../lab-specs/gateway.md) needs an `outside` network in the [provider config](../configuration/config-file.md).
+A lab on Proxmox VE needs `template_vm_id` in the config and a lab on vSphere needs `template`.
+[`olab prepare`](prepare.md) creates both.
+
+## Exit codes
+
+It exits 2 when the spec, the config or the gate stops it.
+Nothing was created then.
+
+It exits 1 when OpenTofu, Ansible or SSH fails.
+Once the work has started, the deployment is partially created and the message says so:
+
+```
+olab: error: ...; deployment core-single is partially created; re-run `olab up` or run `olab down core-single`
+```
+
+Fix the cause and run `olab up` again, or remove the lab with [`olab down`](down.md).
+
+## Examples
+
+```sh
+olab up -f /opt/olab/catalog/core-single.yml
+olab up -f lab.yml --provider kvm
+```
+
+## See also
+
+- [`olab check`](check.md) describes the gate.
+- [`olab endpoints`](endpoints.md) prints what `up` recorded.
+- [`olab web`](web.md) draws the lab.

@@ -1,0 +1,96 @@
+---
+sidebar_position: 2
+---
+
+# Components
+
+The key of each entry is the instance name.
+It matches `^[a-z][a-z0-9-]{0,19}$`.
+Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<name>-<instance>-NN`.
+
+| Field | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `kind` | yes | string | What the VM runs. See [Kinds](#kinds). |
+| `version` | yes | string | Version handed to the role. Quote it, so `18` stays a string. |
+| `size` | yes | string | Size name, see [Sizes](#sizes). |
+| `count` | no | integer >= 1 | Number of identical VMs. Default `1`. |
+| `networks` | no | list of strings | Internal networks the VM joins, in NIC order, from the [fixed list](networks.md#networks). Default none. |
+| `routes` | no | list of routes | Static [routes](networks.md#routes) on the VM. Default none. |
+| `vars` | no | mapping | Variables passed to the role. They win over what olab sets; a mapping is merged one level deep into a mapping olab sets. |
+
+A `monitoring` component has one more field, see [Monitoring](monitoring.md).
+A `gateway` component has one more field, see [Gateway](gateway.md).
+
+## Kinds
+
+| Kind | Inventory group | Role | `version` sets | Default disk | Ports in endpoints |
+| --- | --- | --- | --- | --- | --- |
+| `postgresql` | `database` | `indigo423.opennms.stub_pgsql` | `pg_version` | 20 GiB | `postgresql` 5432 |
+| `opennms-core` | `core` | `indigo423.opennms.opennms_core` | `opennms_version` | 40 GiB | `web` 8443 |
+| `opennms-minion` | `minion` | `indigo423.opennms.opennms_minion` | `opennms_version` | 20 GiB | none |
+| `kafka` | `message_broker` | `indigo423.opennms.stub_kafka` | `kafka_version` | 50 GiB | `broker` 9092 |
+| `elasticsearch` | `elasticsearch` | `indigo423.opennms.stub_elasticsearch` | `es_version` | 50 GiB | `http` 9200 |
+| `mimir` | `mimir` | `indigo423.opennms.stub_mimir` | `mimir_version` | 50 GiB | `http` 8080 |
+| `victoriametrics` | `victoriametrics` | `indigo423.opennms.stub_victoriametrics` | `victoriametrics_version` | 50 GiB | `http` 8428 |
+| `nl6` | `net_sim` | `labmonkeys.nl6.nl6` | `nl6_version` | 20 GiB | `api` 8080 |
+| `monitoring` | `monitoring` | `olab_monitoring` | `olab_monitoring_version`, a free label, use `"1"` | 30 GiB | `https` 443, see the [endpoints file](../commands/endpoints.md#the-endpoints-file) |
+| `gateway` | `gateway` | `olab_gateway` | `olab_gateway_version`, a free label, use `"1"` | 10 GiB | `https` 443, see the [endpoints file](../commands/endpoints.md#the-endpoints-file) |
+
+`kafka`, `elasticsearch`, `mimir` and `victoriametrics` run as one VM; a `count` above 1 is an error.
+`monitoring` and `gateway` run as one VM and a spec has at most one of each.
+A `gateway` takes no `networks`.
+`opennms-minion` may have a `count`; all its VMs share one location.
+
+## Sizes
+
+A size name has the form `c<cores>-m<GiB>[-d<GiB>]`, for example `c2-m4`, `c4-m16` or `c16-m48-d120`.
+`c` is the vCPU count, from 1 to 64.
+`m` is the memory in GiB, from 1 to 512.
+`d` is the root disk in GiB, from 1 to 2048.
+Without `-d` the kind's default disk applies, see [Kinds](#kinds).
+Any other spelling is an error, including the former tier names such as `small` or `xlarge`.
+
+## Wiring
+
+olab wires components over the networks they share.
+A component finds its peer as the one component of the right kind on a network both join, and uses the peer's address on that network.
+`mgmt` is never used, with one exception for the monitor below.
+`olab validate` reports a missing, ambiguous or unreachable peer with the component's location in the spec.
+
+olab sets these role variables, unless `vars` sets them:
+
+- `opennms-core` gets `opennms_datasource_db_host`, the address of the one `postgresql` component on a network both share.
+  It is an error if there is not exactly one such component, or if it has a `count` above 1.
+  Set `opennms_datasource_db_host` in the core's `vars` to point at a database olab does not manage.
+- `opennms-core` that shares a network with a `kafka` gets `opennms_message_broker: kafka` and `opennms_properties_message_broker` with the broker's address as bootstrap server.
+  Without a `kafka` the core keeps the collection's default.
+  Two brokers on shared networks is an error.
+- `opennms-core` that shares a network with an `elasticsearch` gets `opennms_elastic_flows` with `elasticUrl` pointing at it.
+  The `stub_elasticsearch` role installs the OpenNMS drift plugin for the pair `es_version` and `drift_version`; an `elasticsearch` version other than the role default needs a matching `drift_version` in `vars`.
+- `opennms-core` that shares a network with a `mimir` or `victoriametrics` gets `opennms_remotewrite` enabled with that store's write and read URLs.
+  One metric store per core.
+- `opennms-core` keeps the collection's web defaults: HTTPS on port 8443 with a self-signed certificate, an `https://%x%c/` base URL, and plain HTTP on 8980 bound to the VM's loopback.
+  Traefik on a gateway or monitor reaches `/opennms` on 8443 without verifying the certificate, and so do the Grafana OpenNMS datasources.
+  Set the collection's `opennms_web_*` and `opennms_tls_*` variables in `vars` to change this; ansible-opennms rejects `opennms.web.base-url` in `opennms_properties_webapp`.
+- `opennms-minion` needs exactly one `kafka` on a shared network, and it must be the core's broker when the spec has a core.
+  It gets `opennms_minion_kafka` with the broker as bootstrap server and `opennms_minion_controller` with the hostname as `id` and the instance name as `location`.
+  Override the location with `vars: {opennms_minion_controller: {location: berlin}}`; the `id` stays.
+- `kafka` gets `kafka_server_properties`, the collection's single-broker defaults with `advertised.listeners` set to its address on the network its clients use.
+  A broker advertises one address, so every core and minion that uses it must share one network with it; otherwise it is an error.
+  A broker nobody uses advertises on its first network.
+- `mimir` gets `mimir_instance_addr`, its address on the network it shares with the core.
+  Several cores must reach one `mimir` over the same network; otherwise it is an error.
+- `postgresql` gets `postgres_listen_addresses: "*"` and `postgres_hba_permissions_v4` set to the CIDR of the network it shares with the core.
+- `monitoring` joins `db` and `msgbus` like any client.
+  It finds the one `postgresql` and the one `kafka` it shares a network with, when the lab has them.
+  A lab with a `kafka` or `postgresql` the monitor shares no network with is an error.
+  Its database network must be the one Core uses.
+- `nl6` gets `nl6_net_interface`, its NIC on the network a routing component shares with it.
+
+The monitor is the one exception to "mgmt is never used".
+Prometheus scrapes the lab VMs and the agents push profiles to Pyroscope over `mgmt`.
+With a monitoring VM, Core and Minion get `opennms_core_jmx_exporter_port` and `opennms_minion_jmx_exporter_port` set to 9299, independent of `profiling`.
+Prometheus scrapes them over `mgmt` as the `jmx` job, labelled `app=core` or `app=minion`.
+Spec `vars` still win.
+
+Database passwords are generated once per deployment and passed to every play.

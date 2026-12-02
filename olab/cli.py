@@ -725,7 +725,7 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--format", choices=["json", "yaml"], default="json")
     e.set_defaults(func=cmd_endpoints)
 
-    w = sub.add_parser("web", help="serve a page that draws a deployment")
+    w = sub.add_parser("web", help="serve the setup wizard, or a page that draws a deployment")
     w.add_argument("name", nargs="?")
     w.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"(default: {DEFAULT_PORT})")
     w.add_argument(

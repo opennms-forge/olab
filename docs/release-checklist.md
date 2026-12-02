@@ -10,7 +10,7 @@ Record each run in the History table at the end.
 - [ ] `make check` passes on the release commit.
 - [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
 - [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
-- [ ] README "Known limitations" still lists the KVM libvirt SSH host-key limitation.
+- [ ] `website/docs/operations/known-limitations.md` still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, `PROXMOX_VE_API_TOKEN` is exported for Proxmox, and `VSPHERE_PASSWORD` for vSphere.
 - [ ] `jq` is installed on the controller, for step 6.
 
