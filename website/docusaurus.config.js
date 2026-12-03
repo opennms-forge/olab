@@ -17,8 +17,9 @@ const slateCodeLight = {plain: {color: '#dbe1ea', backgroundColor: '#151a23'}, s
 const config = {
   title: 'OpenLab',
   favicon: 'img/logo.svg',
-  url: 'http://localhost',
-  baseUrl: '/',
+  // A deployment sets where the site is served; a local build stays on localhost.
+  url: process.env.OLAB_DOCS_URL || 'http://localhost',
+  baseUrl: process.env.OLAB_DOCS_BASE_URL || '/',
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
   markdown: {
