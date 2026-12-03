@@ -655,7 +655,7 @@ def _pure(fn: Callable[..., Any], path: str, *args: Any) -> tuple[Any, list[Chec
     except ConfigError as exc:
         return None, [CheckResult(exc.path or path, "fail", exc.message)]
     except (ValueError, TypeError, AttributeError, KeyError):
-        return None, [CheckResult(path, "fail", "is not valid, see docs/config.example.yml")]
+        return None, [CheckResult(path, "fail", "is not valid, see the config file reference")]
 
 
 def _networks(

@@ -8,7 +8,7 @@ import yaml
 
 from olab.config import ConfigError, NumaNode, load_config, parse_cpuset
 
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 
 
 def _load_modified(tmp_path, mutate):

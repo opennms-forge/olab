@@ -6,7 +6,7 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 
 1. Ensure CI on `main` is green.
 2. Open a PR that sets `__version__` in `olab/__init__.py` and `DEFAULT_VERSION` in `bin/olab` to `X.Y.Z` (`chore(release): vX.Y.Z`) and merge it.
-3. Run `docs/release-checklist.md` on a Proxmox host and on a KVM host, and record each run in its History table.
+3. Run `RELEASE-CHECKLIST.md` on a Proxmox host and on a KVM host, and record each run in its History table.
 4. Tag the merged bump commit: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
 5. The `release` workflow runs the gates, then checks that the tag matches `__version__` (`make check-version`), runs the identifier guard with the `OLAB_DENYLIST` secret, and smoke-tests the image for `linux/amd64` and `linux/arm64`.
    A failure in any of these stops the release before anything is pushed.

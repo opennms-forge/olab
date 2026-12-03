@@ -12,7 +12,7 @@ from olab.wiring import host_vars, nic_name, routes
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
 DISTRIBUTED = Path(__file__).parent / "fixtures" / "core-minion-kafka.yml"
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 
 
 def _setup(tmp_path, provider="proxmox", mutate=None, fixture=FIXTURE):

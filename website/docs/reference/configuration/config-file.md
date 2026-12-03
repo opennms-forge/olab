@@ -6,7 +6,7 @@ sidebar_position: 1
 
 olab reads `~/.config/olab/config.yml`.
 The [setup wizard](../commands/web.md#the-setup-wizard) writes it for you.
-To write it by hand, start from `docs/config.example.yml` in the repository and keep only the provider you use.
+To write it by hand, copy the blocks on this page and keep only the provider you use.
 olab rejects a key this page does not list.
 
 ## Common keys

@@ -23,7 +23,7 @@ from olab.spec import load_spec
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 
 
 def _spec(name="core-single", count=None):

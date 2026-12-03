@@ -10,4 +10,4 @@ Closes #<issue>
 - [ ] `make check` passes
 - [ ] Commits are signed off (`git commit -s`) and follow Conventional Commits
 - [ ] AI-assisted commits carry an `Assisted-by` trailer
-- [ ] Docs are updated where behaviour changed (website/docs/, RELEASING.md, docs/)
+- [ ] Docs are updated where behaviour changed (website/docs/, RELEASING.md)

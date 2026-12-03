@@ -16,7 +16,7 @@ from olab.spec import External, load_spec
 from tests.helpers import gateway_spec_file
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 KH = Path("/state dir/known_hosts")
 
 

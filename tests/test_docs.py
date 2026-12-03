@@ -88,7 +88,7 @@ def test_doc_commands_exist_in_the_cli():
 
 
 def test_config_reference_matches_the_example():
-    example = yaml.safe_load((ROOT / "docs" / "config.example.yml").read_text())
+    example = yaml.safe_load((ROOT / "tests" / "fixtures" / "config.example.yml").read_text())
     blocks = [
         yaml.safe_load(b)
         for b in fenced_blocks(DOCS / "reference" / "configuration" / "config-file.md", "yaml")
@@ -474,4 +474,4 @@ def test_readme_is_a_pointer_to_the_docs():
 def test_operations_pages_exist():
     for name in ("pin-the-version.md", "upgrade-notes.md", "known-limitations.md"):
         assert (DOCS / "operations" / name).is_file(), name
-    assert "known-limitations.md" in (ROOT / "docs" / "release-checklist.md").read_text()
+    assert "known-limitations.md" in (ROOT / "RELEASE-CHECKLIST.md").read_text()
