@@ -1,0 +1,69 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+#
+# CI for the GitHub fork opennms-forge/olab. The jobs call the same make targets as .forgejo/workflows,
+# which GitHub does not run.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MISE_VERSION: v2026.10.8
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history: git describe needs the tags for VERSION.
+          fetch-depth: 0
+      - name: Install mise
+        # Pinned by MISE_VERSION; the installer verifies the binary's sha256 before running it.
+        run: | # nosemgrep: yaml.github-actions.security.gha-curl-pipe-shell.gha-curl-pipe-shell
+          curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
+      - run: make setup
+        env:
+          # Lifts mise's release lookups past the anonymous rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: make check
+      - run: make audit
+
+  # Pull requests only: the merge commit GitHub writes on main is not a Conventional Commit.
+  commitlint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          BASE_REF: ${{ github.base_ref }}
+        run: make commitlint COMMIT_RANGE="origin/$BASE_REF..HEAD"
+
+  image-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: make image-smoke

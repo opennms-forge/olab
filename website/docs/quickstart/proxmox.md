@@ -26,7 +26,6 @@ From a checkout of the olab repository:
 ```sh
 mkdir -p ~/.local/bin
 install -m 0755 bin/olab ~/.local/bin/olab
-docker login code.no42.org
 olab --version
 ```
 

@@ -18,3 +18,6 @@ paths:
   .forgejo/workflows/*.yml:
     ignore:
       - 'specifying action "https://code\.forgejo\.org/[^"]+" in invalid format'
+      # With .github/workflows present actionlint finds a project root and reads gates.yml, which cannot
+      # declare its secrets on Forgejo (see the comment there).
+      - 'secret "[A-Z_]+" is not defined in "\./\.forgejo/workflows/gates\.yml" reusable workflow'

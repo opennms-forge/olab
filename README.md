@@ -1,7 +1,6 @@
 # olab
 
-[![CI](https://code.no42.org/no42/olab/badges/workflows/ci.yml/badge.svg?branch=main)](https://code.no42.org/no42/olab/actions?workflow=ci.yml)
-[![Release](https://code.no42.org/no42/olab/badges/release.svg)](https://code.no42.org/no42/olab/releases/latest)
+[![CI](https://github.com/opennms-forge/olab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/opennms-forge/olab/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 olab brings OpenNMS labs up on a Proxmox VE host, a KVM host or VMware vSphere and tears them down again.
@@ -28,11 +27,10 @@ mkdir -p ~/.local/bin
 install -m 0755 bin/olab ~/.local/bin/olab
 ```
 
-The wrapper runs `code.no42.org/no42/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
-The registry is private, so log in once before the first pull:
+The wrapper runs `ghcr.io/opennms-forge/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
+The image is public, so the first run pulls it without a login:
 
 ```sh
-docker login code.no42.org
 olab --version
 ```
 
