@@ -1,6 +1,7 @@
 # olab
 
 [![CI](https://github.com/opennms-forge/olab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/opennms-forge/olab/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/opennms-forge/olab)](https://github.com/opennms-forge/olab/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 olab brings OpenNMS labs up on a Proxmox VE host, a KVM host or VMware vSphere and tears them down again.
