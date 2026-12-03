@@ -47,7 +47,7 @@ const config = {
         {type: 'docSidebar', sidebarId: 'build', label: 'Build your own lab', position: 'left'},
         {type: 'docSidebar', sidebarId: 'reference', label: 'Reference', position: 'left'},
         {type: 'docSidebar', sidebarId: 'operations', label: 'Operations', position: 'left'},
-        {href: 'https://code.no42.org/no42/olab', label: 'Source', position: 'right'},
+        {href: 'https://github.com/opennms-forge/olab', label: 'Source', position: 'right'},
       ],
     },
   },

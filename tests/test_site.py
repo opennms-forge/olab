@@ -89,7 +89,7 @@ def test_site_follows_the_system_colour_mode():
 
 
 def test_site_loads_nothing_from_another_host():
-    allowed = {"https://code.no42.org/no42/olab", "http://www.w3.org/2000/svg", "http://localhost"}
+    allowed = {"https://github.com/opennms-forge/olab", "http://www.w3.org/2000/svg", "http://localhost"}
     sources = [CONFIG, *(SITE / "src").rglob("*.*"), *(SITE / "static").rglob("*.*")]
     for source in sources:
         for url in re.findall(r"https?://[^\s'\"<>)]+", source.read_text()):
@@ -147,7 +147,7 @@ def test_header_has_the_four_sections():
     assert found == list(SECTIONS.items())
     assert "title: 'OpenLab'" in config
     assert "src: 'img/logo.svg'" in config and "favicon: 'img/logo.svg'" in config
-    assert "href: 'https://code.no42.org/no42/olab'" in config
+    assert "href: 'https://github.com/opennms-forge/olab'" in config
 
 
 PAGE = SITE / "src" / "pages" / "index.js"
