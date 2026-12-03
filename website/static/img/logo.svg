@@ -1,0 +1,13 @@
+<!--
+  Copyright 2026 Ronny Trommer <ronny@no42.org>
+  SPDX-License-Identifier: Apache-2.0
+
+  The OpenLab logo: a lab flask with three machines in it, on a small screen tile.
+  The flask spans 1 to 15 on both axes, and the view box is square around its centre at 8,8.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 22 22" shape-rendering="crispEdges">
+  <rect x="-3" y="-3" width="22" height="22" rx="3" fill="#0b0e14"/>
+  <path fill="#a5a5ff" fill-opacity="0.22" d="M4 9h8v2h-8z M3 11h10v2h-10z M2 13h12v1h-12z"/>
+  <path fill="#a5a5ff" d="M6 8h4v1h-4z M5 10h6v1h-6z M4 12h8v1h-8z"/>
+  <path fill="#dbe1ea" d="M5 1h6v1h-6z M6 2h1v3h-1z M9 2h1v3h-1z M5 5h1v2h-1z M10 5h1v2h-1z M4 7h1v2h-1z M11 7h1v2h-1z M3 9h1v2h-1z M12 9h1v2h-1z M2 11h1v2h-1z M13 11h1v2h-1z M1 13h1v1h-1z M14 13h1v1h-1z M1 14h14v1h-14z"/>
+</svg>

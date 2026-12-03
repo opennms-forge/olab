@@ -1,0 +1,140 @@
+/*
+ * Copyright 2026 Ronny Trommer <ronny@no42.org>
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The landing page. Colours come from the palette in src/css/custom.css.
+ * The terminal is dark in both modes, like every code block.
+ */
+
+.page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 3rem 1.5rem 4rem;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 2.5rem;
+  align-items: center;
+}
+
+.hero h1 {
+  margin: 1.25rem 0 0.75rem;
+  font-size: 2.6rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.hero p {
+  margin-bottom: 1.5rem;
+  font-size: 1.1rem;
+  color: var(--olab-muted);
+}
+
+.primary,
+.secondary {
+  display: inline-block;
+  margin-right: 0.75rem;
+  padding: 0.55rem 1.2rem;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.primary,
+.primary:hover {
+  background: var(--olab-button);
+  color: var(--olab-button-fg);
+  text-decoration: none;
+}
+
+.secondary,
+.secondary:hover {
+  border: 1px solid var(--olab-line);
+  color: var(--olab-fg);
+  text-decoration: none;
+}
+
+.terminal {
+  min-width: 0;
+}
+
+.frame {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 8px 8px 0 0;
+  background: #232a36;
+}
+
+.frame i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #88888877;
+}
+
+.terminal pre {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border-radius: 0 0 8px 8px;
+  background: var(--olab-code-bg);
+  color: var(--olab-code-fg);
+  font-size: 0.85rem;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+
+.ok {
+  color: var(--olab-terminal-accent);
+}
+
+.note {
+  margin: 2.5rem 0 0;
+  color: var(--olab-muted);
+}
+
+.label {
+  /* The header is fixed, so a jump to the label must stop below it. */
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 0.5rem);
+  margin: 2.5rem 0 0.75rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--olab-muted);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+}
+
+.card,
+.card:hover {
+  display: block;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--olab-line);
+  border-radius: 8px;
+  background: var(--olab-card);
+  color: var(--olab-muted);
+  text-decoration: none;
+}
+
+.card:hover {
+  border-color: var(--olab-accent);
+}
+
+.card strong {
+  display: block;
+  margin-bottom: 0.3rem;
+  color: var(--olab-accent);
+}
+
+@media (max-width: 996px) {
+  .hero,
+  .cards {
+    grid-template-columns: 1fr;
+  }
+}

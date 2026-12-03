@@ -1,12 +1,22 @@
 // Copyright 2026 Ronny Trommer <ronny@no42.org>
 // SPDX-License-Identifier: Apache-2.0
 //
-// The olab user docs: docs only, no blog and no landing page. Pages are plain CommonMark, so they also
-// read well in the repository browser. A broken link, anchor or Markdown link fails the build.
+// The olab user docs and one landing page, src/pages/index.js. There is no blog. Docs pages are plain
+// CommonMark, so they also read well in the repository browser. A broken link, anchor or Markdown link
+// fails the build.
+
+// Code blocks are dark in light and dark mode. The colours are set here, so no theme package is imported.
+const slateStyles = [
+  {types: ['comment', 'prolog', 'doctype', 'cdata'], style: {color: '#9aa4b2'}},
+  {types: ['string', 'keyword', 'attr-name', 'function', 'tag', 'builtin'], style: {color: '#a5a5ff'}},
+];
+const slateCode = {plain: {color: '#dbe1ea', backgroundColor: '#0b0e14'}, styles: slateStyles};
+const slateCodeLight = {plain: {color: '#dbe1ea', backgroundColor: '#151a23'}, styles: slateStyles};
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-  title: 'olab',
+  title: 'OpenLab',
+  favicon: 'img/logo.svg',
   url: 'http://localhost',
   baseUrl: '/',
   onBrokenLinks: 'throw',
@@ -21,12 +31,24 @@ const config = {
       {
         docs: {routeBasePath: '/', sidebarPath: './sidebars.js'},
         blog: false,
-        pages: false,
+        theme: {customCss: './src/css/custom.css'},
       },
     ],
   ],
   themeConfig: {
-    navbar: {title: 'olab'},
+    colorMode: {respectPrefersColorScheme: true},
+    prism: {theme: slateCodeLight, darkTheme: slateCode},
+    navbar: {
+      title: 'OpenLab',
+      logo: {alt: 'OpenLab logo', src: 'img/logo.svg'},
+      items: [
+        {type: 'docSidebar', sidebarId: 'quickstart', label: 'Quickstart', position: 'left'},
+        {type: 'docSidebar', sidebarId: 'build', label: 'Build your own lab', position: 'left'},
+        {type: 'docSidebar', sidebarId: 'reference', label: 'Reference', position: 'left'},
+        {type: 'docSidebar', sidebarId: 'operations', label: 'Operations', position: 'left'},
+        {href: 'https://code.no42.org/no42/olab', label: 'Source', position: 'right'},
+      ],
+    },
   },
 };
 

@@ -38,7 +38,7 @@ olab --version
 
 ## Documentation
 
-The user documentation lives in [website/docs](website/docs/intro.md).
+The user documentation lives in `website/docs`.
 `make docs-serve` previews it as a site on your machine.
 
 - [Quickstart](website/docs/quickstart/kvm.md): from nothing to a first lab, one page per hypervisor.

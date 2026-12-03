@@ -1,0 +1,108 @@
+/*
+ * Copyright 2026 Ronny Trommer <ronny@no42.org>
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The logo tile is a small screen, so its colours are the same in light and dark mode.
+ * This is the only stylesheet of the site that animates anything.
+ */
+
+.tile {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  border-radius: 12%;
+  background: #0b0e14;
+  line-height: 0;
+}
+
+.tile svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 3px #8b8bf5) drop-shadow(0 0 9px #8b8bf5);
+}
+
+.glass {
+  fill: #dbe1ea;
+}
+
+.machines {
+  fill: #a5a5ff;
+}
+
+.liquid {
+  fill: #a5a5ff;
+  fill-opacity: 0.22;
+}
+
+.bubble {
+  fill: #eeeeff;
+  opacity: 0;
+}
+
+/* Faint scanlines over the large tile. */
+.moving::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, #00000066 2px 3px);
+  pointer-events: none;
+}
+
+.moving .liquid {
+  animation: shimmer 3.5s ease-in-out infinite;
+}
+
+.moving .bubble {
+  animation: rise 4s ease-in infinite;
+}
+
+.moving .bubble:nth-of-type(2) {
+  animation-duration: 4.8s;
+  animation-delay: 1.4s;
+}
+
+.moving .bubble:nth-of-type(3) {
+  animation-duration: 3.5s;
+  animation-delay: 2.5s;
+}
+
+/* A bubble starts in the liquid, passes the machines, rises through the neck and fades above the rim. */
+@keyframes rise {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  35% {
+    transform: translate(0.8px, -4px);
+  }
+  60% {
+    transform: translate(0, -8px);
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(0.3px, -13px);
+    opacity: 0;
+  }
+}
+
+@keyframes shimmer {
+  0%,
+  100% {
+    fill-opacity: 0.16;
+  }
+  50% {
+    fill-opacity: 0.26;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving .liquid,
+  .moving .bubble {
+    animation: none;
+  }
+}

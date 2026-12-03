@@ -1,0 +1,108 @@
+/*
+ * Copyright 2026 Ronny Trommer <ronny@no42.org>
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The Slate theme. The two palette blocks come first, and tests/test_site.py reads them and checks
+ * the contrast of every text colour on its ground. Everything below maps the palette onto the
+ * variables of the Docusaurus theme. Style with the --olab-* variables, never with raw colours.
+ */
+
+:root {
+  --olab-bg: #f4f6fa;
+  --olab-bar: #ffffff;
+  --olab-fg: #1c2330;
+  --olab-muted: #5b6677;
+  --olab-accent: #4a4acb;
+  --olab-button: #4a4acb;
+  --olab-button-fg: #ffffff;
+  --olab-card: #ffffff;
+  --olab-line: #1c233024;
+  --olab-code-bg: #151a23;
+  --olab-code-fg: #dbe1ea;
+  --olab-terminal-accent: #a5a5ff;
+}
+
+[data-theme='dark'] {
+  --olab-bg: #151a23;
+  --olab-bar: #0f131a;
+  --olab-fg: #dbe1ea;
+  --olab-muted: #9aa4b2;
+  --olab-accent: #a5a5ff;
+  --olab-button: #8b8bf5;
+  --olab-button-fg: #0f0f2a;
+  --olab-card: #1c2330;
+  --olab-line: #ffffff1f;
+  --olab-code-bg: #0b0e14;
+  --olab-code-fg: #dbe1ea;
+  --olab-terminal-accent: #a5a5ff;
+}
+
+/* The theme derives hover and active states from the shades of the primary colour. */
+:root {
+  --ifm-color-primary: var(--olab-accent);
+  --ifm-color-primary-dark: #3c3cc3;
+  --ifm-color-primary-darker: #3838b8;
+  --ifm-color-primary-darkest: #2e2e98;
+  --ifm-color-primary-light: #5e5ed1;
+  --ifm-color-primary-lighter: #6969d4;
+  --ifm-color-primary-lightest: #8d8dde;
+}
+
+html[data-theme='dark'] {
+  --ifm-color-primary: var(--olab-accent);
+  --ifm-color-primary-dark: #8f8fff;
+  --ifm-color-primary-darker: #8484ff;
+  --ifm-color-primary-darkest: #6464ff;
+  --ifm-color-primary-light: #bbbbff;
+  --ifm-color-primary-lighter: #c6c6ff;
+  --ifm-color-primary-lightest: #e6e6ff;
+}
+
+/* The theme sets its dark ground on html[data-theme='dark'], so this selector must be as strong. */
+:root,
+html[data-theme='dark'] {
+  --ifm-background-color: var(--olab-bg);
+  --ifm-background-surface-color: var(--olab-bar);
+  --ifm-navbar-background-color: var(--olab-bar);
+  --ifm-font-color-base: var(--olab-fg);
+  --ifm-heading-color: var(--olab-fg);
+  --ifm-color-content-secondary: var(--olab-muted);
+  --ifm-menu-color: var(--olab-muted);
+  --ifm-toc-link-color: var(--olab-muted);
+  --ifm-code-background: var(--olab-card);
+  --ifm-table-border-color: var(--olab-line);
+  --ifm-table-head-background: transparent;
+  --ifm-table-stripe-background: transparent;
+  --ifm-toc-border-color: var(--olab-line);
+  --ifm-hr-background-color: var(--olab-line);
+}
+
+.navbar {
+  border-bottom: 1px solid var(--olab-line);
+  box-shadow: none;
+}
+
+/* Inline code sits on the card colour with a hairline, so it reads on both grounds. */
+.markdown :not(pre) > code {
+  border: 1px solid var(--olab-line);
+}
+
+/*
+ * Code blocks are dark in both modes. Their colours are set by the Prism themes in docusaurus.config.js,
+ * as an inline style that a rule here cannot override. A test keeps those themes equal to --olab-code-bg.
+ */
+
+/* The reference is mostly tables: quiet header row, clear row lines, no cell boxes. */
+.markdown table th,
+.markdown table td {
+  border-width: 0 0 1px;
+}
+
+.markdown table thead tr {
+  border-bottom: 2px solid var(--olab-line);
+}
+
+.markdown table th {
+  color: var(--olab-muted);
+  text-align: left;
+}

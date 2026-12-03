@@ -54,5 +54,8 @@
   The reference has three groups: `commands/`, `configuration/` and `lab-specs/`.
   `tests/test_docs.py` fails when a command option, a config key, a spec field or a kind is missing from them.
   It also enforces the quickstart shape, that every `olab` command in an `sh` block exists in the CLI, and that a page and the README share no prose.
+- The site has one page outside the docs: the landing page `website/src/pages/index.js`.
+  Its colours come from the `--olab-*` palette in `website/src/css/custom.css`, and the logo in its hero is the only animation on the site.
+  `tests/test_site.py` checks the palette contrast, the header entries, the logo drawing, and that every landing page link and `olab` command is real.
 - `openspec/` and `docs/superpowers/` are local-only and ignored by git.
   Design documents stay on the machine that wrote them; the repo records decisions in code, docs and PRs.
