@@ -89,7 +89,11 @@ def test_site_follows_the_system_colour_mode():
 
 
 def test_site_loads_nothing_from_another_host():
-    allowed = {"https://github.com/opennms-forge/olab", "http://www.w3.org/2000/svg", "http://localhost"}
+    allowed = {
+        "https://github.com/opennms-forge/olab",
+        "http://www.w3.org/2000/svg",
+        "http://localhost",
+    }
     sources = [CONFIG, *(SITE / "src").rglob("*.*"), *(SITE / "static").rglob("*.*")]
     for source in sources:
         for url in re.findall(r"https?://[^\s'\"<>)]+", source.read_text()):
