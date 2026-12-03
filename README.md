@@ -52,7 +52,6 @@ Install [mise](https://mise.run), then run `make setup`; it installs the pinned 
 Run `make help` for the development targets.
 `make check` runs the format check, lint, tests and the wheel build, as the CI gate does.
 `make image` builds the container image and `make image-smoke` checks it.
-See `docs/design.md` for the design.
 
 `make check-identifiers` rejects lab hostnames matching the regexes in `$OLAB_DENYLIST`, one per line.
 Set `OLAB_DENYLIST` as a repository secret for CI and keep the patterns in `~/.config/olab/denylist` locally.

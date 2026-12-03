@@ -17,7 +17,7 @@ from olab.vsphere_host import VsphereError
 
 ROOT = Path(__file__).parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "core-single.yml"
-EXAMPLE = ROOT / "docs" / "config.example.yml"
+EXAMPLE = ROOT / "tests" / "fixtures" / "config.example.yml"
 TOKEN = "olab-test-token-9f3a1c"
 
 
@@ -41,7 +41,7 @@ POOL_XML = """<pool type='dir'>
 """
 
 
-# Canned Proxmox API answers that match docs/config.example.yml.
+# Canned Proxmox API answers that match tests/fixtures/config.example.yml.
 EXAMPLE_API: dict[str, Any] = {
     "access/domains": [{"realm": "pam", "type": "pam"}, {"realm": "pve", "type": "pve"}],
     "version": {"version": "9.2.2", "release": "9.2", "repoid": "0123abcd"},
@@ -311,7 +311,7 @@ def _gateway_up(lab, outside=None, runner_cls=FakeRunner):
     return spec, r
 
 
-# The vCenter inventory that matches docs/config.example.yml.
+# The vCenter inventory that matches tests/fixtures/config.example.yml.
 EXAMPLE_INVENTORY: dict[str, Any] = {
     "dc1": {
         "clusters": {"cluster1": {"hosts": ["esx1.example.net"], "drs": True}},

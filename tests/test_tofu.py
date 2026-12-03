@@ -15,7 +15,7 @@ from olab.tofu import render_vars
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 ROOT = Path(__file__).parent.parent
 PRIVATE_KEY = Path("/keys/id_ed25519")
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOlabTestKeyOnlyForTests olab@example.net"

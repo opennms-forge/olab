@@ -379,7 +379,7 @@ def test_pg_hba_follows_core_database_peer(tmp_path):
         d["components"]["core"]["vars"] = {"opennms_datasource_db_host": "203.0.113.9"}
 
     spec = _load_distributed(tmp_path, m)
-    cfg = load_config(Path(__file__).parent.parent / "docs" / "config.example.yml").provider("kvm")
+    cfg = load_config(Path(__file__).parent / "fixtures" / "config.example.yml").provider("kvm")
     hv = host_vars(spec, allocate(spec, cfg, tmp_path))
     assert hv["core-minion-kafka-database"]["postgres_hba_permissions_v4"] == "198.18.0.0/24"
     assert hv["core-minion-kafka-core"]["opennms_datasource_db_host"] == "203.0.113.9"

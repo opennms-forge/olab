@@ -11,7 +11,7 @@ from olab.spec import load_spec
 from olab.wiring import host_vars
 
 MONITORING = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
-EXAMPLE = Path(__file__).parent.parent / "docs" / "config.example.yml"
+EXAMPLE = Path(__file__).parent / "fixtures" / "config.example.yml"
 PREFIX = "core-kafka-monitor"
 
 

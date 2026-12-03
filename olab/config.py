@@ -380,7 +380,7 @@ def load_config(path: Path | None = None) -> Config:
     try:
         data = yaml.safe_load(path.read_text())
     except FileNotFoundError:
-        raise ConfigError(f"config file {path} not found, see docs/config.example.yml") from None
+        raise ConfigError(f"config file {path} not found, run `olab web` to write one") from None
     except OSError as e:
         raise ConfigError(f"cannot read config file {path}: {e.strerror or 'I/O error'}") from None
     except yaml.YAMLError as e:
