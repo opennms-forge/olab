@@ -45,6 +45,7 @@ def test_play_order():
         "mimir",
         "victoriametrics",
         "core",
+        "sentinel",
         "minion",
         "net_sim",
         "monitoring",
@@ -64,6 +65,18 @@ def test_opennms_collection_pin_carries_the_restart_fix():
     pin = re.search(r"ansible-opennms\.git\n.*\n\s+version: [0-9a-f]{40}  # v(\d+)\.(\d+)\.", text)
     assert pin, "indigo423.opennms is not pinned to a release commit SHA with a # vX.Y.Z comment"
     assert (int(pin.group(1)), int(pin.group(2))) >= (0, 13)
+
+
+def test_opennms_collection_pin_lets_a_sentinel_persist_flows():
+    # ansible-opennms 0.17.0 makes a Sentinel consume the flow queues and adds the switch that
+    # stops the Core from consuming them too. 0.17.1 sets opennms.home, without which the
+    # Sentinel's flow adapters fail at start while the play still ends green.
+    text = (Path(__file__).parent.parent / "ansible" / "requirements.yml").read_text()
+    pin = re.search(
+        r"ansible-opennms\.git\n.*\n\s+version: [0-9a-f]{40}  # v(\d+)\.(\d+)\.(\d+)", text
+    )
+    assert pin, "indigo423.opennms is not pinned to a release commit SHA with a # vX.Y.Z comment"
+    assert tuple(int(g) for g in pin.groups()) >= (0, 17, 1)
 
 
 def test_ansible_cfg_resolves_roles_path(tmp_path):

@@ -103,6 +103,14 @@
   roles:
     - indigo423.opennms.opennms_core
 
+# After the Core, which creates the database schema a Sentinel connects to.
+- name: Deploy OpenNMS Sentinel
+  hosts: sentinel
+  gather_facts: true
+  become: true
+  roles:
+    - indigo423.opennms.opennms_sentinel
+
 - name: Deploy OpenNMS Minion
   hosts: minion
   gather_facts: true

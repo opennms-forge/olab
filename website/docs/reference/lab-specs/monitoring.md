@@ -10,7 +10,7 @@ It has the [component fields](components.md) and one more.
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
-| `profiling` | no | boolean | Default `true`. Installs Pyroscope agents on Core and Minion. |
+| `profiling` | no | boolean | Default `true`. Installs Pyroscope agents on Core, Minion and Sentinel. |
 
 The monitor joins only the networks it lists.
 List the ones it shares with PostgreSQL and Kafka, for example `networks: [db, msgbus]`.

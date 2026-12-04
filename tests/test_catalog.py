@@ -34,6 +34,20 @@ def test_catalog_specs_validate():
         ("nl6", "0.40.2"),
         ("monitoring", "1"),
     }
+    flows = loaded["core-sentinel-flows"]
+    assert {(c.kind.name, c.version) for c in flows.components.values()} == {
+        ("postgresql", "18"),
+        ("kafka", "4.4.0"),
+        ("elasticsearch", "8.18.2"),
+        ("victoriametrics", "1.155.0"),
+        ("opennms-core", "36.0.6"),
+        ("opennms-sentinel", "36.0.6"),
+        ("opennms-minion", "36.0.6"),
+        ("nl6", "0.40.2"),
+        ("monitoring", "1"),
+        ("gateway", "1"),
+    }
+    assert flows.components["database"].size.disk_gb == 50
     gateway = loaded["core-kafka-gateway"]
     kinds = [c.kind.name for c in gateway.components.values()]
     assert kinds.count("gateway") == 1

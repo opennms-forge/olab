@@ -50,6 +50,13 @@ KINDS: dict[str, Kind] = {
         version_var="opennms_version",
         default_disk_gb=20,
     ),
+    "opennms-sentinel": Kind(
+        name="opennms-sentinel",
+        group="sentinel",
+        role="indigo423.opennms.opennms_sentinel",
+        version_var="opennms_version",
+        default_disk_gb=20,
+    ),
     "kafka": Kind(
         name="kafka",
         group="message_broker",

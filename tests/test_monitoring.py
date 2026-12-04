@@ -255,3 +255,63 @@ def test_monitoring_host_vars_without_peers(tmp_path):
     names = [d["name"] for d in v["olab_monitoring_datasources"]]
     assert names == ["Prometheus", "Pyroscope"]
     assert "opennms" not in v["olab_monitoring_traefik"]["http"]["routers"]
+
+
+def _add_sentinel(data):
+    comps = data["components"]
+    comps["es"] = {
+        "kind": "elasticsearch",
+        "version": "8.18.2",
+        "size": "c2-m4",
+        "networks": ["es"],
+    }
+    comps["core"]["networks"].append("es")
+    comps["sentinel"] = {
+        "kind": "opennms-sentinel",
+        "version": "36.0.6",
+        "size": "c2-m4",
+        "networks": ["db", "msgbus", "es"],
+    }
+
+
+def test_sentinel_agent_vars(tmp_path):
+    spec, alloc = _setup(tmp_path, _add_sentinel)
+    mon = next(n for n in alloc.nodes if n.component == "monitor")
+    assert agent_vars(spec, alloc, spec.components["sentinel"]) == {
+        "opennms_sentinel_jmx_exporter_port": 9299,
+        # No PYROSCOPE_AGENT_ENABLED: the Sentinel's agent reads it as a boolean and `1` is false.
+        "opennms_sentinel_pyroscope": {
+            "PYROSCOPE_APPLICATION_NAME": "opennms-sentinel",
+            "PYROSCOPE_SERVER_ADDRESS": f"http://{mon.mgmt}:4040",
+        },
+    }
+
+
+def test_jmx_job_targets_the_sentinel(tmp_path):
+    spec, alloc = _setup(tmp_path, _add_sentinel)
+    node = next(n for n in alloc.nodes if n.component == "sentinel")
+    job = _job(prometheus_config(spec, alloc), "jmx")
+    assert {
+        "targets": [f"{node.mgmt}:9299"],
+        "labels": {"app": "sentinel", "instance": node.hostname},
+    } in job["static_configs"]
+
+
+def test_sentinel_without_monitoring_has_no_agent_vars(tmp_path):
+    def m(data):
+        _add_sentinel(data)
+        del data["components"]["monitor"]
+
+    spec, alloc = _setup(tmp_path, m)
+    assert agent_vars(spec, alloc, spec.components["sentinel"]) == {}
+
+
+def test_sentinel_profiling_off(tmp_path):
+    def m(data):
+        _add_sentinel(data)
+        data["components"]["monitor"]["profiling"] = False
+
+    spec, alloc = _setup(tmp_path, m)
+    assert agent_vars(spec, alloc, spec.components["sentinel"]) == {
+        "opennms_sentinel_jmx_exporter_port": 9299
+    }

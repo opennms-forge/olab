@@ -359,4 +359,10 @@ def agent_vars(spec: Spec, alloc: Allocation, comp: Component) -> dict[str, Any]
             "PYROSCOPE_APPLICATION_NAME": "opennms-minion",
             "PYROSCOPE_SERVER_ADDRESS": server,
         }
+    elif comp.kind.name == "opennms-sentinel":
+        # No PYROSCOPE_AGENT_ENABLED: this agent reads it as a boolean, so the Core's `1` is false.
+        out["opennms_sentinel_pyroscope"] = {
+            "PYROSCOPE_APPLICATION_NAME": "opennms-sentinel",
+            "PYROSCOPE_SERVER_ADDRESS": server,
+        }
     return out

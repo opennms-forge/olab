@@ -40,3 +40,13 @@ All of them sit behind one HTTPS address on the mgmt network.
 `catalog/core-kafka-gateway.yml` is the same lab with a gateway.
 The lab sits on its own isolated mgmt network and everything enters through the gateway.
 It needs an `outside` network in the provider config, see [Add a gateway](gateway.md).
+
+## core-sentinel-flows
+
+`catalog/core-sentinel-flows.yml` is a lab for a small flow benchmark.
+It runs PostgreSQL, Kafka, Elasticsearch, VictoriaMetrics, a Core, one Sentinel, one Minion, nl6, a monitoring VM and a gateway.
+The Minion receives flows and hands them to Kafka, and the Sentinel alone persists them to Elasticsearch.
+The Core reads flows from Elasticsearch and writes its time series to VictoriaMetrics.
+Elasticsearch 8.18.2 runs with the OpenNMS drift plugin, which Horizon 36 needs for flow queries.
+The ten VMs take 25 vCPU, 57 GiB of memory and 340 GiB of disk.
+Like `core-kafka-gateway`, it needs an `outside` network in the provider config, see [Add a gateway](gateway.md).

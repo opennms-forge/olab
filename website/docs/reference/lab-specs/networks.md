@@ -14,7 +14,7 @@ A name may appear once per component.
 | Network | Carries |
 | --- | --- |
 | `db` | Core to PostgreSQL. |
-| `msgbus` | Core and Minion to Kafka. |
+| `msgbus` | Core, Minion and Sentinel to Kafka. |
 | `sim` | Core or Minion to the simulated devices behind nl6. |
 | `es` | Core to Elasticsearch, for flows. |
 | `metrics` | Core to Mimir or VictoriaMetrics, over remote_write. |
