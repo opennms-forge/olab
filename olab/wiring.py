@@ -95,6 +95,12 @@ def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> di
         out["opennms_elastic_flows"] = {
             "elasticUrl": f"http://{_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
         }
+        # A Sentinel that writes to the same store persists the flows; the Core only reads them.
+        if any(
+            c.kind.name == "opennms-sentinel" and c.peers["flows"][0] == comp.peers["flows"][0]
+            for c in spec.components.values()
+        ):
+            out["opennms_core_flow_adapters_enabled"] = False
     if "timeseries" in comp.peers:
         store, _ = comp.peers["timeseries"]
         base = f"http://{_endpoint(spec, alloc, comp.peers['timeseries'], 'http')}"
@@ -112,6 +118,25 @@ def _minion_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> 
             "bootstrap.servers": _endpoint(spec, alloc, comp.peers["broker"], "broker")
         },
         "opennms_minion_controller": {"id": node.hostname, "location": comp.name},
+    }
+
+
+def _sentinel_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if "database" in comp.peers:
+        out["opennms_datasource_db_host"] = _addr(alloc, comp.peers["database"])
+    return {
+        **out,
+        # The role's own default would take the broker's mgmt address from the inventory.
+        "opennms_sentinel_kafka": {
+            "bootstrap.servers": _endpoint(spec, alloc, comp.peers["broker"], "broker"),
+            # One group for all Sentinels, so they split the flows between them.
+            "group.id": "OpenNMS",
+        },
+        "opennms_elastic_flows": {
+            "elasticUrl": f"http://{_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
+        },
+        "opennms_sentinel_controller": {"id": node.hostname, "location": comp.name},
     }
 
 
@@ -163,6 +188,7 @@ def _nl6_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dic
 _VARS: dict[str, Callable[[Spec, Allocation, Component, Node], dict[str, Any]]] = {
     "opennms-core": _core_vars,
     "opennms-minion": _minion_vars,
+    "opennms-sentinel": _sentinel_vars,
     "kafka": _kafka_vars,
     "mimir": _mimir_vars,
     "postgresql": _pg_vars,

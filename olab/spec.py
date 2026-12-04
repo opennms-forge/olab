@@ -181,6 +181,8 @@ def _resolve_peers(components: dict[str, Component]) -> None:
             peer = _one_peer(components, core, kinds, label, False)
             if peer is not None:
                 core.peers[role] = peer
+    for sentinel in (c for c in components.values() if c.kind.name == "opennms-sentinel"):
+        _resolve_sentinel(components, sentinel, cores)
     for mon in (c for c in components.values() if c.kind.name == "monitoring"):
         for role, kind, label in (
             ("database", "postgresql", "postgresql component"),
@@ -216,6 +218,57 @@ def _resolve_peers(components: dict[str, Component]) -> None:
     for store in components.values():
         if store.kind.name == "mimir":
             _resolve_store_segment(store, cores)
+
+
+def _resolve_sentinel(
+    components: dict[str, Component], sentinel: Component, cores: list[Component]
+) -> None:
+    """A Sentinel persists flows: it needs the database, the cores' kafka and an elasticsearch."""
+    where = f"components.{sentinel.name}"
+    if not cores:
+        raise SpecError(
+            where, "needs an opennms-core in the spec; the core creates the database schema"
+        )
+    db = None
+    # As for a core: a database host in `vars` names a database outside the spec.
+    if "opennms_datasource_db_host" not in sentinel.vars:
+        db = _one_peer(components, sentinel, {"postgresql"}, "postgresql component", True)
+        assert db is not None
+        if components[db[0]].count != 1:
+            raise SpecError(f"components.{db[0]}.count", "must be 1 when a sentinel uses it")
+    broker = _one_peer(components, sentinel, {"kafka"}, "kafka", True)
+    flows = _one_peer(components, sentinel, {"elasticsearch"}, "elasticsearch", True)
+    assert broker is not None and flows is not None
+    for core in cores:
+        core_db = core.peers.get("database")
+        if db and not core_db:
+            raise SpecError(
+                where,
+                f"would use {db[0]} but {core.name} sets opennms_datasource_db_host; "
+                f"set the same opennms_datasource_db_host in the vars of {sentinel.name}",
+            )
+        # PostgreSQL permits one network, the one the core reaches it on.
+        if db and core_db and db[1] != core_db[1]:
+            raise SpecError(
+                where,
+                f"must reach {db[0]} on {core_db[1]} like the core {core.name}, not on {db[1]}",
+            )
+        if core.peers.get("broker", (None,))[0] != broker[0]:
+            raise SpecError(
+                where,
+                f"uses {broker[0]} but {core.name} does not; "
+                f"a core and its sentinels must share one kafka",
+            )
+        # The core reads flows from the store the sentinel writes them to.
+        if core.peers.get("flows", (None,))[0] != flows[0]:
+            raise SpecError(
+                where,
+                f"persists flows to {flows[0]} but {core.name} does not reach it; "
+                f"put {core.name} on a network it shares with {flows[0]}",
+            )
+    if db:
+        sentinel.peers["database"] = db
+    sentinel.peers.update(broker=broker, flows=flows)
 
 
 def _resolve_store_segment(store: Component, cores: list[Component]) -> None:

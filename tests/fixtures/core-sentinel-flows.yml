@@ -1,0 +1,40 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+olab: 1
+name: core-sentinel-flows
+description: Flow benchmark lab; a Sentinel persists flows to Elasticsearch, the Core writes time series to VictoriaMetrics, the Minion gets load from nl6.
+components:
+  database: {kind: postgresql, version: "18", size: c2-m4-d50, networks: [db]}
+  kafka: {kind: kafka, version: "4.4.0", size: c2-m4, networks: [msgbus]}
+  elasticsearch: {kind: elasticsearch, version: "8.18.2", size: c4-m8, networks: [es]}
+  metrics: {kind: victoriametrics, version: "1.155.0", size: c2-m4, networks: [metrics]}
+  core:
+    kind: opennms-core
+    version: "36.0.6"
+    size: c4-m16
+    networks: [db, msgbus, es, metrics]
+  sentinel:
+    kind: opennms-sentinel
+    version: "36.0.6"
+    size: c4-m8
+    networks: [db, msgbus, es]
+  minion:
+    kind: opennms-minion
+    version: "36.0.6"
+    size: c2-m4
+    networks: [msgbus, sim]
+    routes: [{via: nl6}]
+  nl6: {kind: nl6, version: "0.40.2", size: c2-m4, networks: [sim]}
+  monitor:
+    kind: monitoring
+    version: "1"
+    size: c2-m4
+    networks: [db, msgbus]
+  gw:
+    kind: gateway
+    version: "1"
+    size: c1-m1
+    outside: {address: dhcp}
+external: {}
+post_deploy: []

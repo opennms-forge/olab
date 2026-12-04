@@ -28,6 +28,7 @@ A `gateway` component has one more field, see [Gateway](gateway.md).
 | `postgresql` | `database` | `indigo423.opennms.stub_pgsql` | `pg_version` | 20 GiB | `postgresql` 5432 |
 | `opennms-core` | `core` | `indigo423.opennms.opennms_core` | `opennms_version` | 40 GiB | `web` 8443 |
 | `opennms-minion` | `minion` | `indigo423.opennms.opennms_minion` | `opennms_version` | 20 GiB | none |
+| `opennms-sentinel` | `sentinel` | `indigo423.opennms.opennms_sentinel` | `opennms_version` | 20 GiB | none |
 | `kafka` | `message_broker` | `indigo423.opennms.stub_kafka` | `kafka_version` | 50 GiB | `broker` 9092 |
 | `elasticsearch` | `elasticsearch` | `indigo423.opennms.stub_elasticsearch` | `es_version` | 50 GiB | `http` 9200 |
 | `mimir` | `mimir` | `indigo423.opennms.stub_mimir` | `mimir_version` | 50 GiB | `http` 8080 |
@@ -40,6 +41,8 @@ A `gateway` component has one more field, see [Gateway](gateway.md).
 `monitoring` and `gateway` run as one VM and a spec has at most one of each.
 A `gateway` takes no `networks`.
 `opennms-minion` may have a `count`; all its VMs share one location.
+`opennms-sentinel` may have a `count`; all its VMs share one Kafka consumer group.
+Kafka hands each partition to one of them, and the lab's broker creates topics with one partition, so a second Sentinel stands by until `num.partitions` in the broker's `kafka_server_properties` is raised.
 
 ## Sizes
 
@@ -75,8 +78,16 @@ olab sets these role variables, unless `vars` sets them:
 - `opennms-minion` needs exactly one `kafka` on a shared network, and it must be the core's broker when the spec has a core.
   It gets `opennms_minion_kafka` with the broker as bootstrap server and `opennms_minion_controller` with the hostname as `id` and the instance name as `location`.
   Override the location with `vars: {opennms_minion_controller: {location: berlin}}`; the `id` stays.
+- `opennms-sentinel` persists flows and needs exactly one `postgresql`, one `kafka` and one `elasticsearch`, each on a shared network.
+  It also needs an `opennms-core` in the spec, because the Core creates the database schema.
+  With `opennms_datasource_db_host` in its `vars` it needs no `postgresql`; a Core that sets the variable requires the same of its Sentinel.
+  The broker must be the core's, and it must reach the `postgresql` on the same network as the core does.
+  It gets `opennms_datasource_db_host`, `opennms_sentinel_kafka` with the broker as bootstrap server and the consumer group `OpenNMS`, `opennms_elastic_flows` with `elasticUrl` pointing at the `elasticsearch`, and `opennms_sentinel_controller` with the hostname as `id` and the instance name as `location`.
+- `opennms-core` next to an `opennms-sentinel` must share a network with the same `elasticsearch`, because it reads the flows the Sentinel writes; otherwise it is an error.
+  It then gets `opennms_core_flow_adapters_enabled: false`, so the Sentinel alone consumes the flow queues.
+  This also stops the sFlow host metrics of the Core, which a Sentinel does not take over.
 - `kafka` gets `kafka_server_properties`, the collection's single-broker defaults with `advertised.listeners` set to its address on the network its clients use.
-  A broker advertises one address, so every core and minion that uses it must share one network with it; otherwise it is an error.
+  A broker advertises one address, so every core, minion and sentinel that uses it must share one network with it; otherwise it is an error.
   A broker nobody uses advertises on its first network.
 - `mimir` gets `mimir_instance_addr`, its address on the network it shares with the core.
   Several cores must reach one `mimir` over the same network; otherwise it is an error.
@@ -89,8 +100,8 @@ olab sets these role variables, unless `vars` sets them:
 
 The monitor is the one exception to "mgmt is never used".
 Prometheus scrapes the lab VMs and the agents push profiles to Pyroscope over `mgmt`.
-With a monitoring VM, Core and Minion get `opennms_core_jmx_exporter_port` and `opennms_minion_jmx_exporter_port` set to 9299, independent of `profiling`.
-Prometheus scrapes them over `mgmt` as the `jmx` job, labelled `app=core` or `app=minion`.
+With a monitoring VM, Core, Minion and Sentinel get `opennms_core_jmx_exporter_port`, `opennms_minion_jmx_exporter_port` and `opennms_sentinel_jmx_exporter_port` set to 9299, independent of `profiling`.
+Prometheus scrapes them over `mgmt` as the `jmx` job, labelled `app=core`, `app=minion` or `app=sentinel`.
 Spec `vars` still win.
 
 Database passwords are generated once per deployment and passed to every play.

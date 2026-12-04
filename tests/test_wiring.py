@@ -278,3 +278,114 @@ def test_core_web_spec_vars_pass_through(tmp_path):
 
     v = host_vars(*_setup(tmp_path, fixture=GATEWAY, mutate=m)[:2])["core-kafka-gateway-core"]
     assert v["opennms_web_base_url"] == "https://lab.example.net%c/"
+
+
+def _sentinel(tmp_path, mutate=None):
+    """core-minion-kafka with an Elasticsearch the Core reaches and a Sentinel next to it."""
+    import yaml
+
+    data = yaml.safe_load(DISTRIBUTED.read_text())
+    comps = data["components"]
+    comps["core"]["networks"] = ["db", "msgbus", "es"]
+    comps["es"] = {
+        "kind": "elasticsearch",
+        "version": "8.18.2",
+        "size": "c2-m4",
+        "networks": ["es"],
+    }
+    comps["sentinel"] = {
+        "kind": "opennms-sentinel",
+        "version": "36.0.6",
+        "size": "c2-m4",
+        "networks": ["db", "msgbus", "es"],
+    }
+    if mutate is not None:
+        mutate(data)
+    path = tmp_path / "core-minion-kafka.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    spec = load_spec(path)
+    alloc = allocate(spec, load_config(EXAMPLE).provider("proxmox"), tmp_path)
+    return spec, alloc, host_vars(spec, alloc)
+
+
+# The Elasticsearch is .15. The Core lists es before the Minion lists sim, so es is 198.18.2.
+ES_URL = "http://198.18.2.15:9200"
+
+
+def test_sentinel_vars(tmp_path):
+    v = _sentinel(tmp_path)[2]["core-minion-kafka-sentinel"]
+    assert v == {
+        "opennms_version": "36.0.6",
+        "opennms_datasource_db_host": "198.18.0.10",
+        "opennms_sentinel_kafka": {
+            "bootstrap.servers": f"{KAFKA_MSGBUS}:9092",
+            "group.id": "OpenNMS",
+        },
+        "opennms_elastic_flows": {"elasticUrl": ES_URL},
+        "opennms_sentinel_controller": {
+            "id": "core-minion-kafka-sentinel",
+            "location": "sentinel",
+        },
+    }
+
+
+def test_core_next_to_a_sentinel_stops_its_flow_adapters(tmp_path):
+    v = _sentinel(tmp_path)[2]["core-minion-kafka-core"]
+    assert v["opennms_core_flow_adapters_enabled"] is False
+    assert v["opennms_elastic_flows"] == {"elasticUrl": ES_URL}
+
+
+def test_core_without_a_sentinel_keeps_its_flow_adapters(tmp_path):
+    def m(d):
+        del d["components"]["sentinel"]
+
+    v = _sentinel(tmp_path, m)[2]["core-minion-kafka-core"]
+    assert v["opennms_elastic_flows"] == {"elasticUrl": ES_URL}
+    assert "opennms_core_flow_adapters_enabled" not in v
+
+
+def test_two_sentinels_share_the_group(tmp_path):
+    def m(d):
+        d["components"]["sentinel"]["count"] = 2
+
+    spec, alloc, hv = _sentinel(tmp_path, m)
+    hosts = [n.hostname for n in alloc.nodes if n.component == "sentinel"]
+    assert len(hosts) == 2
+    assert [hv[h]["opennms_sentinel_controller"]["id"] for h in hosts] == hosts
+    assert {hv[h]["opennms_sentinel_kafka"]["group.id"] for h in hosts} == {"OpenNMS"}
+
+
+def test_core_flow_adapter_override_wins(tmp_path):
+    def m(d):
+        d["components"]["core"]["vars"] = {"opennms_core_flow_adapters_enabled": True}
+
+    v = _sentinel(tmp_path, m)[2]["core-minion-kafka-core"]
+    assert v["opennms_core_flow_adapters_enabled"] is True
+
+
+def test_sentinel_elastic_flows_spec_vars_are_merged(tmp_path):
+    def m(d):
+        d["components"]["sentinel"]["vars"] = {
+            "opennms_elastic_flows": {"elasticIndexStrategy": "daily"}
+        }
+
+    v = _sentinel(tmp_path, m)[2]["core-minion-kafka-sentinel"]
+    assert v["opennms_elastic_flows"] == {"elasticUrl": ES_URL, "elasticIndexStrategy": "daily"}
+
+
+def test_sentinel_with_its_own_database_host_keeps_it(tmp_path):
+    def m(d):
+        for name in ("core", "sentinel"):
+            d["components"][name]["vars"] = {"opennms_datasource_db_host": "192.0.2.5"}
+
+    v = _sentinel(tmp_path, m)[2]["core-minion-kafka-sentinel"]
+    assert v["opennms_datasource_db_host"] == "192.0.2.5"
+
+
+def test_catalog_flow_lab_leaves_flow_persistence_to_the_sentinel(tmp_path):
+    catalog = Path(__file__).parent.parent / "catalog" / "core-sentinel-flows.yml"
+    spec, alloc, _ = _setup(tmp_path, fixture=catalog)
+    hv = host_vars(spec, alloc)
+    core, sentinel = hv["core-sentinel-flows-core"], hv["core-sentinel-flows-sentinel"]
+    assert core["opennms_core_flow_adapters_enabled"] is False
+    assert core["opennms_elastic_flows"] == sentinel["opennms_elastic_flows"]

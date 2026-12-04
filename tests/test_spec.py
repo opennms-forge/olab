@@ -602,3 +602,156 @@ def test_lab_without_monitoring_unchanged():
     spec = load_spec(FIXTURE)
     assert all(c.outside is None for c in spec.components.values())
     assert monitoring_component(spec) is None
+
+
+SENTINEL_BASE = Path(__file__).parent / "fixtures" / "core-kafka-monitor.yml"
+
+
+def _sentinel_spec(tmp_path, mutate=None):
+    """core-kafka-monitor with an Elasticsearch the Core reaches and a Sentinel next to it."""
+    data = yaml.safe_load(SENTINEL_BASE.read_text())
+    comps = data["components"]
+    comps["es"] = {
+        "kind": "elasticsearch",
+        "version": "8.18.2",
+        "size": "c2-m4",
+        "networks": ["es"],
+    }
+    comps["core"]["networks"] = ["db", "msgbus", "es"]
+    comps["sentinel"] = {
+        "kind": "opennms-sentinel",
+        "version": "36.0.6",
+        "size": "c2-m4",
+        "networks": ["db", "msgbus", "es"],
+    }
+    if mutate is not None:
+        mutate(data)
+    path = tmp_path / "sentinel.yml"
+    path.write_text(yaml.safe_dump(data))
+    return load_spec(path)
+
+
+def _sentinel_error(tmp_path, mutate):
+    with pytest.raises(SpecError) as ei:
+        _sentinel_spec(tmp_path, mutate)
+    return ei.value
+
+
+def test_sentinel_peers(tmp_path):
+    spec = _sentinel_spec(tmp_path)
+    assert spec.components["sentinel"].peers == {
+        "database": ("database", "db"),
+        "broker": ("kafka", "msgbus"),
+        "flows": ("es", "es"),
+    }
+    assert spec.components["kafka"].peers["clients"] == ("kafka", "msgbus")
+
+
+def test_sentinel_without_elasticsearch(tmp_path):
+    def m(d):
+        del d["components"]["es"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert "needs exactly one elasticsearch" in e.message
+
+
+def test_sentinel_without_kafka(tmp_path):
+    def m(d):
+        d["components"]["sentinel"]["networks"] = ["db", "es"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert "needs exactly one kafka" in e.message
+
+
+def test_sentinel_without_postgresql(tmp_path):
+    def m(d):
+        d["components"]["sentinel"]["networks"] = ["msgbus", "es"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert "needs exactly one postgresql component" in e.message
+
+
+def test_sentinel_and_core_on_different_brokers(tmp_path):
+    def m(d):
+        d["components"]["kafka2"] = {
+            "kind": "kafka",
+            "version": "4.4.0",
+            "size": "c2-m4",
+            "networks": ["metrics"],
+        }
+        d["components"]["sentinel"]["networks"] = ["db", "metrics", "es"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert "kafka2" in e.message and "core" in e.message
+
+
+def test_sentinel_db_network_matches_core(tmp_path):
+    def m(d):
+        d["components"]["database"]["networks"] = ["db", "metrics"]
+        d["components"]["sentinel"]["networks"] = ["metrics", "msgbus", "es"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert "must reach database on db like the core core, not on metrics" in e.message
+
+
+def test_core_must_reach_the_sentinel_elasticsearch(tmp_path):
+    def m(d):
+        d["components"]["core"]["networks"] = ["db", "msgbus"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert e.message == (
+        "persists flows to es but core does not reach it; put core on a network it shares with es"
+    )
+
+
+def test_sentinel_database_must_be_one_vm(tmp_path):
+    # The core's own check on the database fires first; the sentinel's is the same rule.
+    def m(d):
+        d["components"]["database"]["count"] = 2
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.database.count"
+    assert "must be 1" in e.message
+
+
+def test_sentinel_needs_a_core(tmp_path):
+    def m(d):
+        del d["components"]["core"]
+        del d["components"]["minion"]
+        del d["components"]["monitor"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert e.message == "needs an opennms-core in the spec; the core creates the database schema"
+
+
+def test_sentinel_next_to_a_core_on_an_external_database(tmp_path):
+    def m(d):
+        d["components"]["core"]["vars"] = {"opennms_datasource_db_host": "192.0.2.5"}
+        del d["components"]["monitor"]
+
+    e = _sentinel_error(tmp_path, m)
+    assert e.path == "components.sentinel"
+    assert e.message == (
+        "would use database but core sets opennms_datasource_db_host; "
+        "set the same opennms_datasource_db_host in the vars of sentinel"
+    )
+
+
+def test_sentinel_with_its_own_database_host(tmp_path):
+    def m(d):
+        for name in ("core", "sentinel"):
+            d["components"][name]["vars"] = {"opennms_datasource_db_host": "192.0.2.5"}
+        del d["components"]["monitor"]
+        del d["components"]["database"]
+        d["components"]["core"]["networks"] = ["msgbus", "es"]
+        d["components"]["sentinel"]["networks"] = ["msgbus", "es"]
+
+    spec = _sentinel_spec(tmp_path, m)
+    assert set(spec.components["sentinel"].peers) == {"broker", "flows"}

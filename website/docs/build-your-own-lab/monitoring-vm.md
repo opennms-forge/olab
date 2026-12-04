@@ -34,6 +34,7 @@ The Applications table of [`olab web`](../reference/commands/web.md#the-lab-view
 
 ## What it collects
 
-Prometheus scrapes the JMX exporter on Core and Minion at port 9299, whenever the lab has a monitoring VM.
-The `jmx` job labels targets `app=core` or `app=minion`, as the Grafana dashboards expect.
-Pyroscope agents on Core and Minion send profiles unless the component sets `profiling: false`.
+Prometheus scrapes the JMX exporter on Core, Minion and Sentinel at port 9299, whenever the lab has a monitoring VM.
+The `jmx` job labels targets `app=core`, `app=minion` or `app=sentinel`.
+The JVM dashboards cover Core and Minion; the Sentinel has no dashboard of its own yet, so query its series in Explore.
+Pyroscope agents on Core, Minion and Sentinel send profiles unless the component sets `profiling: false`.
