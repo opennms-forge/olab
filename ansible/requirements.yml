@@ -2,14 +2,14 @@
 collections:
   - name: https://github.com/opennms-forge/ansible-opennms.git
     type: git
-    version: 4c43ab040f67bf3f07188a7369627fcc1f7d6849  # v0.17.1
+    version: 69bc967dcc8d481b0f6c8e4c189ba656bb965090  # v0.17.2
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
     version: 482eb25b0137890fde8365cf936f487579a32206  # v0.40.2
 
   - name: community.postgresql
-    version: "5.1.3"
+    version: "5.1.4"
   # `olab prepare --provider vmware`: folder, OVA deploy, template.
   - name: community.vmware
     version: "7.0.0"
@@ -22,7 +22,7 @@ collections:
 
   # Transitive dependencies, pinned because the install runs with --no-deps.
   - name: indigo423.grafana
-    version: "7.5.0"
+    version: "7.6.0"
   - name: community.grafana
     version: "2.3.0"
   - name: community.library_inventory_filtering_v1
