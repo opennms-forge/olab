@@ -47,7 +47,6 @@ KAFKA_SERVER_PROPERTIES: dict[str, Any] = {
     "transaction.state.log.replication.factor": 1,
     "transaction.state.log.min.isr": 1,
     "log.retention.hours": 168,
-    "log.segment.bytes": 1073741824,
     "log.retention.check.interval.ms": 300000,
     "log.dirs": "{{ kafka_log_dir }}",
 }
