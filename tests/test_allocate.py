@@ -18,7 +18,7 @@ from olab.allocate import (
     used,
 )
 from olab.config import NumaNode, load_config, parse_cpuset
-from olab.sizes import parse_size
+from olab.sizes import Size
 from olab.spec import load_spec
 from tests.helpers import write_modified
 
@@ -246,7 +246,7 @@ def _gateway_spec(tmp_path, name="gw-lab"):
         d["components"]["gw"] = {
             "kind": "gateway",
             "version": "1",
-            "size": "c1-m1",
+            "resources": {"cpu": 1, "memory": "1Gi"},
             "outside": {"address": "dhcp"},
         }
 
@@ -346,7 +346,7 @@ def test_nodes_record_size(tmp_path):
 
 
 def test_numa_spreads_least_loaded(tmp_path):
-    # planned order: database c2-m4, core c4-m16, nl6 c2-m4
+    # planned order: database 2 vCPUs/4 GiB, core 4/16, nl6 2/4
     a = allocate(_spec(), _numa_cfg(), tmp_path)
     assert [n.numa for n in a.nodes] == [
         Placement(0, "0-3"),
@@ -396,34 +396,39 @@ def test_node_load_ignores_pre_numa_sibling(tmp_path):
 
 def test_numa_refuses_oversized_vm(tmp_path):
     spec = _spec()
-    spec.components["core"].size = parse_size("c8-m16")
-    with pytest.raises(AllocationError, match=r"components\.core\.size: 8 vCPUs and 16 GiB") as ei:
+    spec.components["core"].size = Size(memory_mib=16384, vcpu=8, disk_gb=None)
+    with pytest.raises(
+        AllocationError, match=r"components\.core\.resources: 8 vCPUs and 16 GiB"
+    ) as ei:
         allocate(spec, _numa_cfg(), tmp_path)
     assert "largest node: 4 CPUs, 32 GiB" in str(ei.value)
+    assert "shrink the resources" in str(ei.value)
     assert not (tmp_path / "deployments" / "core-single").exists()
 
 
 def test_numa_refuses_oversized_vm_on_reup(tmp_path):
     allocate(_spec(), _numa_cfg(), tmp_path)
     spec = _spec()
-    spec.components["core"].size = parse_size("c8-m16")
-    with pytest.raises(AllocationError, match=r"components\.core\.size: 8 vCPUs"):
+    spec.components["core"].size = Size(memory_mib=16384, vcpu=8, disk_gb=None)
+    with pytest.raises(AllocationError, match=r"components\.core\.resources: 8 vCPUs"):
         allocate(spec, _numa_cfg(), tmp_path)
 
 
 def test_numa_refuses_oversized_memory(tmp_path):
     spec = _spec()
-    spec.components["core"].size = parse_size("c4-m64")
-    with pytest.raises(AllocationError, match=r"components\.core\.size: 4 vCPUs and 64 GiB") as ei:
+    spec.components["core"].size = Size(memory_mib=65536, vcpu=4, disk_gb=None)
+    with pytest.raises(
+        AllocationError, match=r"components\.core\.resources: 4 vCPUs and 64 GiB"
+    ) as ei:
         allocate(spec, _numa_cfg(), tmp_path)
     assert "largest node: 4 CPUs, 32 GiB" in str(ei.value)
 
 
 def test_numa_prefers_node_where_memory_fits(tmp_path):
-    # node 0: 4 CPUs, 2 GiB; node 1: 3 CPUs, 60 GiB. A c2-m16 VM must go to node 1.
+    # node 0: 4 CPUs, 2 GiB; node 1: 3 CPUs, 60 GiB. A VM with 2 vCPUs and 16 GiB must go to node 1.
     cfg = _numa_cfg(nodes=(("0-3", 2), ("4-6", 60)))
     spec = _spec()
-    spec.components["database"].size = parse_size("c2-m16")
+    spec.components["database"].size = Size(memory_mib=16384, vcpu=2, disk_gb=None)
     a = allocate(spec, cfg, tmp_path)
     assert next(n for n in a.nodes if n.key == "database").numa.host_node == 1
 

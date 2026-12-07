@@ -56,7 +56,11 @@ def test_self_jobs(tmp_path):
 def test_store_job(tmp_path):
     def add_vm(data):
         comps = data["components"]
-        comps["vm"] = {"kind": "victoriametrics", "version": "1", "size": "c2-m4"}
+        comps["vm"] = {
+            "kind": "victoriametrics",
+            "version": "1",
+            "resources": {"cpu": 2, "memory": "4Gi"},
+        }
         comps["vm"]["networks"] = ["metrics"]
         comps["core"]["networks"].append("metrics")
 
@@ -262,14 +266,14 @@ def _add_sentinel(data):
     comps["es"] = {
         "kind": "elasticsearch",
         "version": "8.18.2",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["es"],
     }
     comps["core"]["networks"].append("es")
     comps["sentinel"] = {
         "kind": "opennms-sentinel",
         "version": "36.0.6",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["db", "msgbus", "es"],
     }
 

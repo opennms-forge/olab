@@ -17,7 +17,7 @@ from olab.outside import (
     pick_outside_address,
 )
 from olab.run import RunError
-from olab.sizes import parse_size
+from olab.sizes import Size
 from olab.spec import Component, Outside, load_spec
 from olab.tofu import _mac
 from tests.helpers import FIXTURE, FakeRunner
@@ -47,7 +47,13 @@ class SeqRunner(FakeRunner):
 
 def _setup(provider="proxmox", address="dhcp", mgmt=MGMT):
     spec = load_spec(FIXTURE)
-    comp = Component("gw", KINDS["gateway"], "1", parse_size("c1-m1"), outside=Outside(address))
+    comp = Component(
+        "gw",
+        KINDS["gateway"],
+        "1",
+        Size(memory_mib=1024, vcpu=1, disk_gb=None),
+        outside=Outside(address),
+    )
     spec.components["gw"] = comp
     node = Node("gw", HOST, comp.name, 0, IPv4Address("198.18.0.1"))
     networks = {"mgmt": Network("mgmt", ISOLATED_MGMT), "i": Network("i", INTERNAL)}

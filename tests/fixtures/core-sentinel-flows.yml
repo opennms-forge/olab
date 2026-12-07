@@ -1,40 +1,50 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 ---
-olab: 1
+olab: 2
 name: core-sentinel-flows
 description: Flow benchmark lab; a Sentinel persists flows to Elasticsearch, the Core writes time series to VictoriaMetrics, the Minion gets load from nl6.
 components:
-  database: {kind: postgresql, version: "18", size: c2-m4-d50, networks: [db]}
-  kafka: {kind: kafka, version: "4.4.0", size: c2-m4, networks: [msgbus]}
-  elasticsearch: {kind: elasticsearch, version: "8.18.2", size: c4-m8, networks: [es]}
-  metrics: {kind: victoriametrics, version: "1.155.0", size: c2-m4, networks: [metrics]}
+  database: {kind: postgresql, version: "18", resources: {cpu: 2, memory: 4Gi, disk: 50Gi}, networks: [db]}
+  kafka: {kind: kafka, version: "4.4.0", resources: {cpu: 2, memory: 4Gi}, networks: [msgbus]}
+  elasticsearch: {kind: elasticsearch, version: "8.18.2", resources: {cpu: 4, memory: 8Gi}, networks: [es]}
+  metrics: {kind: victoriametrics, version: "1.155.0", resources: {cpu: 2, memory: 4Gi}, networks: [metrics]}
   core:
     kind: opennms-core
     version: "36.0.6"
-    size: c4-m16
+    resources:
+      cpu: 4
+      memory: 16Gi
     networks: [db, msgbus, es, metrics]
   sentinel:
     kind: opennms-sentinel
     version: "36.0.6"
-    size: c4-m8
+    resources:
+      cpu: 4
+      memory: 8Gi
     networks: [db, msgbus, es]
   minion:
     kind: opennms-minion
     version: "36.0.6"
-    size: c2-m4
+    resources:
+      cpu: 2
+      memory: 4Gi
     networks: [msgbus, sim]
     routes: [{via: nl6}]
-  nl6: {kind: nl6, version: "0.40.2", size: c2-m4, networks: [sim]}
+  nl6: {kind: nl6, version: "0.40.2", resources: {cpu: 2, memory: 4Gi}, networks: [sim]}
   monitor:
     kind: monitoring
     version: "1"
-    size: c2-m4
+    resources:
+      cpu: 2
+      memory: 4Gi
     networks: [db, msgbus]
   gw:
     kind: gateway
     version: "1"
-    size: c1-m1
+    resources:
+      cpu: 1
+      memory: 1Gi
     outside: {address: dhcp}
 external: {}
 post_deploy: []

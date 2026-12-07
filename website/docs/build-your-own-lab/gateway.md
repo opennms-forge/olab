@@ -49,7 +49,9 @@ The spec says how the gateway gets its address, with `address: dhcp` or a CIDR p
 gw:
   kind: gateway
   version: "1"
-  size: c1-m1
+  resources:
+    cpu: 1
+    memory: 1Gi
   outside: {address: dhcp}
 ```
 

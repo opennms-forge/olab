@@ -292,7 +292,7 @@ def gateway_spec_file(tmp_path, outside=None, base=FIXTURE, name="lab") -> Path:
     data["components"]["gw"] = {
         "kind": "gateway",
         "version": "1",
-        "size": "c1-m1",
+        "resources": {"cpu": 1, "memory": "1Gi"},
         "outside": outside or {"address": "dhcp"},
     }
     path = tmp_path / "gateway" / f"{name}.yml"

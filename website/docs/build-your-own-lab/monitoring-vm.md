@@ -15,7 +15,9 @@ pgAdmin, Kafka and OpenNMS and nl6 links appear when the lab has those component
 monitor:
   kind: monitoring
   version: "1"
-  size: c2-m4
+  resources:
+    cpu: 2
+    memory: 4Gi
   networks: [db, msgbus]
 ```
 

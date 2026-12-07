@@ -12,7 +12,7 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 | --- | --- | --- | --- |
 | `kind` | yes | string | What the VM runs. See [Kinds](#kinds). |
 | `version` | yes | string | Version handed to the role. Quote it, so `18` stays a string. |
-| `size` | yes | string | Size name, see [Sizes](#sizes). |
+| `resources` | yes | mapping | CPU, memory and disk, see [Resources](#resources). |
 | `count` | no | integer >= 1 | Number of identical VMs. Default `1`. |
 | `networks` | no | list of strings | Internal networks the VM joins, in NIC order, from the [fixed list](networks.md#networks). Default none. |
 | `routes` | no | list of routes | Static [routes](networks.md#routes) on the VM. Default none. |
@@ -44,14 +44,29 @@ A `gateway` takes no `networks`.
 `opennms-sentinel` may have a `count`; all its VMs share one Kafka consumer group.
 Kafka hands each partition to one of them, and the lab's broker creates topics with one partition, so a second Sentinel stands by until `num.partitions` in the broker's `kafka_server_properties` is raised.
 
-## Sizes
+## Resources
 
-A size name has the form `c<cores>-m<GiB>[-d<GiB>]`, for example `c2-m4`, `c4-m16` or `c16-m48-d120`.
-`c` is the vCPU count, from 1 to 64.
-`m` is the memory in GiB, from 1 to 512.
-`d` is the root disk in GiB, from 1 to 2048.
-Without `-d` the kind's default disk applies, see [Kinds](#kinds).
-Any other spelling is an error, including the former tier names such as `small` or `xlarge`.
+`resources` sets what the VM gets, with the units Kubernetes uses:
+
+```yaml
+resources:
+  cpu: 4
+  memory: 16Gi
+  disk: 120Gi
+```
+
+| Key | Required | Value |
+|-----|----------|-------|
+| `cpu` | yes | The vCPU count, a whole number from 1 to 64. |
+| `memory` | yes | Whole `<n>Gi`, from 1Gi to 512Gi. |
+| `disk` | no | The root disk as `<n>Gi`, from 1Gi to 2048Gi. |
+
+Without `disk` the kind's default disk applies, see [Kinds](#kinds).
+`G` is an error, because Kubernetes reads it as a decimal unit.
+Write `Gi` instead.
+`Mi` is an error too, because olab sizes memory in whole GiB, which every provider accepts as is.
+A fractional CPU such as `500m` is an error, because a VM has whole vCPUs.
+`requests` and `limits` from a Helm chart are errors too, because a VM has one fixed allocation.
 
 ## Wiring
 

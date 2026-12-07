@@ -109,7 +109,7 @@ def test_version(capsys):
 
 def test_validate_bad_spec_exit_2(tmp_path, capsys):
     bad = tmp_path / "bad.yml"
-    bad.write_text("olab: 1\nname: x\ncomponents: [\n")
+    bad.write_text("olab: 2\nname: x\ncomponents: [\n")
     assert cli.main(["validate", "-f", str(bad)]) == 2
     err = capsys.readouterr().err
     assert "Traceback" not in err and "bad.yml" in err
