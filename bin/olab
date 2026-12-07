@@ -20,7 +20,7 @@
 set -eu
 
 IMAGE_REPO=ghcr.io/opennms-forge/olab
-DEFAULT_VERSION=0.10.1
+DEFAULT_VERSION=0.10.2
 
 config_dir="$HOME/.config/olab"
 state_dir="$HOME/.local/share/olab"
