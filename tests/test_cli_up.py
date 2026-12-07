@@ -781,3 +781,61 @@ def test_up_gate_ssh_env_has_no_token(lab):
     for _, env, _ in probes:
         assert env is not None and "PROXMOX_VE_API_TOKEN" not in env
         assert TOKEN not in json.dumps(env)
+
+
+def _measurement_spec(tmp_path):
+    spec = yaml.safe_load(FIXTURE.read_text())
+    spec["measurement"] = True
+    spec["name"] = "measured"
+    path = tmp_path / "measured.yml"
+    path.write_text(yaml.safe_dump(spec))
+    return path
+
+
+def test_up_of_a_measurement_lab_runs_the_checks_that_lab_needs(lab, capsys):
+    # The example proxmox provider has no `numa`, so the gate refuses before tofu.
+    assert cli.main(["up", "-f", str(_measurement_spec(lab["tmp"]))], runner=FakeRunner()) == 2
+    err = capsys.readouterr().err
+    assert "providers.proxmox.numa" in err
+
+
+def test_up_of_an_ordinary_lab_runs_no_measurement_check(lab):
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 0
+
+
+def test_a_half_deployed_measurement_lab_is_not_told_to_re_run(lab, capsys):
+    """`olab up` refuses a second run on a measurement lab, so the hint must not suggest it."""
+    _numa_lab(lab)
+    r = FakeRunner(fail_on="tofu")
+    assert cli.main(["up", "-f", str(_measurement_spec(lab["tmp"]))], runner=r) == 1
+    err = capsys.readouterr().err
+    assert "partially created" in err
+    assert "re-run `olab up`" not in err
+    assert "olab down measured" in err
+
+
+def test_an_ordinary_half_deployed_lab_is_still_told_to_re_run(lab, capsys):
+    r = FakeRunner(fail_on="tofu")
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 1
+    assert "re-run `olab up`" in capsys.readouterr().err
+
+
+def test_up_of_a_measurement_lab_that_can_be_held_still_works(lab, capsys):
+    _numa_lab(lab)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(_measurement_spec(lab["tmp"]))], runner=r) == 0
+    assert "measurement: held still" in capsys.readouterr().out
+    alloc = json.loads(next(lab["state"].rglob("allocation.json")).read_text())
+    assert alloc["measurement"] is True
+    endpoints = json.loads(next(lab["state"].rglob("endpoints.json")).read_text())
+    assert endpoints["measurement"] is True
+
+
+def test_a_second_up_on_that_lab_is_refused(lab, capsys):
+    _numa_lab(lab)
+    path = _measurement_spec(lab["tmp"])
+    assert cli.main(["up", "-f", str(path)], runner=FakeRunner()) == 0
+    capsys.readouterr()
+    assert cli.main(["up", "-f", str(path)], runner=FakeRunner()) == 2
+    assert "is a measurement and has state from an earlier `olab up`" in capsys.readouterr().err

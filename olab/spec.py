@@ -90,6 +90,13 @@ class Spec:
     external: dict[str, External]
     post_deploy: list[Path]
     networks: list[str]
+    # The hypervisor must not move this lab or reclaim from it while it runs.
+    # Each provider decides what that means; `olab up` refuses when it cannot.
+    measurement: bool = False
+
+    def memory_mib(self) -> int:
+        """What the lab's VMs add up to. A measurement lab reserves this on one host."""
+        return sum(c.count * c.size.memory_mib for c in self.components.values())
 
 
 def monitoring_component(spec: Spec) -> Component | None:
@@ -452,4 +459,5 @@ def load_spec(path: Path) -> Spec:
         external=external,
         post_deploy=[base_dir / p for p in data.get("post_deploy", [])],
         networks=networks,
+        measurement=bool(data.get("measurement", False)),
     )

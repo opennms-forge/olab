@@ -1084,13 +1084,13 @@ def test_image_ssh_failure_fails(tmp_path):
     assert find_image(kvm_raw(tmp_path), runner, KNOWN, None) == {"present": False, "message": hint}
 
 
-def kvm_gate(tmp_path, overrides=None, **section):
+def kvm_gate(tmp_path, overrides=None, measurement=False, **section):
     """Run the gate against the example KVM host for the example config with `section`."""
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(kvm_raw(tmp_path, **section)))
     cfg = load_config(path)
     runner = FakeRunner(stdout={"ssh": kvm_host(overrides)})
-    return gate(cfg, cfg.provider("kvm"), runner, KNOWN), runner
+    return gate(cfg, cfg.provider("kvm"), runner, KNOWN, measurement=measurement), runner
 
 
 def test_gate_kvm_all_ok_keys(fake_api, tmp_path):
@@ -1589,7 +1589,15 @@ def test_choices_vmware_typo_in_datacenter_or_cluster_keeps_the_dropdowns(fake_v
     assert choices("networks", raw, PASSWORD) == choices("networks", VMWARE_RAW, PASSWORD)
 
 
-def vmware_gate(tmp_path, monkeypatch, runner=None, mutate=None, password=PASSWORD):
+def vmware_gate(
+    tmp_path,
+    monkeypatch,
+    runner=None,
+    mutate=None,
+    password=PASSWORD,
+    measurement=False,
+    lab_memory_mib=0,
+):
     """Run the gate on the example vmware config, `mutate` applied to its section."""
     if password is None:
         monkeypatch.delenv("VSPHERE_PASSWORD", raising=False)
@@ -1601,7 +1609,14 @@ def vmware_gate(tmp_path, monkeypatch, runner=None, mutate=None, password=PASSWO
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(raw))
     cfg = load_config(path)
-    return gate(cfg, cfg.provider("vmware"), runner or FakeRunner(), KNOWN)
+    return gate(
+        cfg,
+        cfg.provider("vmware"),
+        runner or FakeRunner(),
+        KNOWN,
+        measurement=measurement,
+        lab_memory_mib=lab_memory_mib,
+    )
 
 
 def test_gate_vmware_all_ok_keys(fake_vsphere, fake_api, tmp_path, monkeypatch):
@@ -1772,3 +1787,145 @@ def test_gate_vmware_lookup_error_fails_on_the_group(fake_vsphere, tmp_path, mon
     hint = "switches not readable: HTTPException"
     assert failed(results) == [CheckResult(f"{VMW}.internal.switch", "fail", hint)]
     assert inventory.closed
+
+
+# --- A lab marked `measurement: true` ---
+
+MEASUREMENT = f"{VMW}.measurement"
+
+ALL_PRIVILEGES = vsphere_host.REQUIRED_PRIVILEGES | vsphere_host.MEASUREMENT_PRIVILEGES
+
+
+def _pinned(raw):
+    raw["host"] = "esx1.example.net"
+
+
+def _measurement_result(results):
+    return next(x for x in results if x.key == MEASUREMENT)
+
+
+def test_measurement_passes_with_host_drs_and_privileges(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    assert failed(results) == []
+    assert _measurement_result(results).status == "pass"
+
+
+def test_measurement_without_host_fails(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(tmp_path, monkeypatch, measurement=True)
+    bad = _measurement_result(results)
+    assert bad.status == "fail"
+    assert "providers.vmware.host" in bad.message
+
+
+def test_measurement_on_a_cluster_without_drs_fails(fake_vsphere, tmp_path, monkeypatch):
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["clusters"]["cluster1"]["drs"] = False
+    fake_vsphere(FakeInventory(data, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    bad = _measurement_result(results)
+    assert bad.status == "fail"
+    assert "DRS" in bad.message
+
+
+def test_measurement_without_the_privileges_fails(fake_vsphere, tmp_path, monkeypatch):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    bad = _measurement_result(results)
+    assert bad.status == "fail"
+    assert "Host.Inventory.EditCluster" in bad.message
+
+
+def test_measurement_names_the_one_missing_privilege(fake_vsphere, tmp_path, monkeypatch):
+    """Each measurement privilege is reported on its own, not only the first of the pair."""
+    fake_vsphere(
+        FakeInventory(
+            EXAMPLE_INVENTORY,
+            privileges=ALL_PRIVILEGES - {"VirtualMachine.Config.Resource"},
+        )
+    )
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    bad = _measurement_result(results)
+    assert bad.status == "fail"
+    assert "VirtualMachine.Config.Resource" in bad.message
+    assert "Host.Inventory.EditCluster" not in bad.message
+
+
+def test_measurement_larger_than_the_host_fails(fake_vsphere, tmp_path, monkeypatch):
+    """A reservation the host cannot back fails `tofu apply` after the VMs exist."""
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["clusters"]["cluster1"]["host_memory_mib"] = {"esx1.example.net": 65536}
+    fake_vsphere(FakeInventory(data, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(
+        tmp_path, monkeypatch, mutate=_pinned, measurement=True, lab_memory_mib=98304
+    )
+    bad = _measurement_result(results)
+    assert bad.status == "fail"
+    assert "96 GiB" in bad.message and "64 GiB" in bad.message
+
+
+def test_measurement_that_fits_the_host_passes(fake_vsphere, tmp_path, monkeypatch):
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["clusters"]["cluster1"]["host_memory_mib"] = {"esx1.example.net": 65536}
+    fake_vsphere(FakeInventory(data, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(
+        tmp_path, monkeypatch, mutate=_pinned, measurement=True, lab_memory_mib=65536
+    )
+    assert failed(results) == []
+
+
+def test_measurement_privileges_held_on_the_cluster_not_the_root_pass(
+    fake_vsphere, tmp_path, monkeypatch
+):
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["clusters"]["cluster1"]["privileges"] = set(ALL_PRIVILEGES)
+    fake_vsphere(FakeInventory(data))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    assert failed(results) == []
+
+
+def test_an_ordinary_lab_is_unaffected_by_a_vcenter_lacking_them(
+    fake_vsphere, tmp_path, monkeypatch
+):
+    fake_vsphere(FakeInventory(EXAMPLE_INVENTORY))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned)
+    assert failed(results) == []
+    assert MEASUREMENT not in [x.key for x in results]
+
+
+def test_measurement_on_kvm_without_numa_fails(tmp_path):
+    results, _ = kvm_gate(tmp_path, measurement=True)
+    bad = [x for x in failed(results) if "numa" in x.message]
+    assert len(bad) == 1
+    assert "providers.kvm.numa" in bad[0].message
+
+
+def test_an_ordinary_kvm_lab_needs_no_numa(tmp_path):
+    results, _ = kvm_gate(tmp_path)
+    assert [x for x in failed(results) if "numa" in x.message] == []
+
+
+def test_measurement_on_kvm_without_numa_still_reports_the_rest_of_the_host(tmp_path):
+    """The refusal must not cost the diagnostics: `olab check -f` exists to show them."""
+    results, _ = kvm_gate(tmp_path, measurement=True)
+    keys = [x.key for x in results]
+    assert f"{KVM}.numa" in keys
+    assert f"{KVM}.storage_pool" in keys
+    assert f"{KVM}.mgmt.bridge" in keys
+    assert keys[-1] == f"{KVM}.numa"
+
+
+def test_measurement_privileges_held_at_the_root_only_pass(fake_vsphere, tmp_path, monkeypatch):
+    """A root grant propagates down, so reading the cluster still finds it.
+
+    This pins the outcome, not the entity read: propagation means the cluster's set is a
+    superset of the root's, so no root grant can fail here. The entity choice is pinned by
+    test_measurement_privileges_held_on_the_cluster_not_the_root_pass, where it is the
+    cluster grant alone that decides.
+    """
+    data = copy.deepcopy(EXAMPLE_INVENTORY)
+    data["dc1"]["clusters"]["cluster1"]["privileges"] = set(vsphere_host.REQUIRED_PRIVILEGES)
+    fake_vsphere(FakeInventory(data, privileges=ALL_PRIVILEGES))
+    results = vmware_gate(tmp_path, monkeypatch, mutate=_pinned, measurement=True)
+    assert failed(results) == []

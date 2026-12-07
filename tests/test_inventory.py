@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import shlex
+from dataclasses import replace
 from ipaddress import IPv4Address
 from pathlib import Path
 
@@ -243,3 +244,36 @@ def test_endpoints_gateway_only_lab_lists_routed_apps(tmp_path):
     assert list(urls) == ["opennms", "nl6"]
     rules = " ".join(r["rule"] for r in gateway_traefik(spec, alloc)["http"]["routers"].values())
     assert all(f"PathPrefix(`/{p}`)" in rules for p in urls)
+
+
+def test_endpoints_of_an_ordinary_lab_are_not_a_measurement(tmp_path):
+    spec, alloc, cfg = _setup(tmp_path)
+    e = build_endpoints(spec, alloc, cfg)
+    assert e["measurement"] is False
+    assert "measurement_host" not in e
+
+
+def test_endpoints_of_an_ordinary_vmware_lab_name_no_host(tmp_path):
+    """`host` pins placement for any lab; only a measurement records it."""
+    spec = load_spec(FIXTURE)
+    cfg = replace(load_config(EXAMPLE).provider("vmware"), host="esx1.example.net")
+    e = build_endpoints(spec, allocate(spec, cfg, tmp_path), cfg)
+    assert e["measurement"] is False
+    assert "measurement_host" not in e
+
+
+def test_endpoints_record_a_measurement(tmp_path):
+    spec = load_spec(FIXTURE)
+    spec.measurement = True
+    cfg = load_config(EXAMPLE).provider("proxmox")
+    e = build_endpoints(spec, allocate(spec, cfg, tmp_path), cfg)
+    assert e["measurement"] is True
+
+
+def test_endpoints_of_a_measurement_on_vmware_name_the_host(tmp_path):
+    spec = load_spec(FIXTURE)
+    spec.measurement = True
+    cfg = replace(load_config(EXAMPLE).provider("vmware"), host="esx1.example.net")
+    e = build_endpoints(spec, allocate(spec, cfg, tmp_path), cfg)
+    assert e["measurement"] is True
+    assert e["measurement_host"] == "esx1.example.net"

@@ -755,3 +755,32 @@ def test_sentinel_with_its_own_database_host(tmp_path):
 
     spec = _sentinel_spec(tmp_path, m)
     assert set(spec.components["sentinel"].peers) == {"broker", "flows"}
+
+
+def test_spec_without_measurement_is_not_a_measurement():
+    assert load_spec(FIXTURE).measurement is False
+
+
+def test_measurement_true_is_read(tmp_path):
+    def m(d):
+        d["measurement"] = True
+
+    assert _load_modified(tmp_path, m).measurement is True
+
+
+def test_measurement_false_reads_like_an_absent_key(tmp_path):
+    def m(d):
+        d["measurement"] = False
+
+    assert _load_modified(tmp_path, m).measurement is False
+
+
+def test_measurement_must_be_a_boolean(tmp_path):
+    def m(d):
+        d["measurement"] = "yes"
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "measurement"
+    # Not "is not a known key": that is what an unpatched schema says for any new key.
+    assert ei.value.message != "is not a known key"

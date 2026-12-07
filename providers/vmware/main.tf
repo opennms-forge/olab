@@ -156,8 +156,18 @@ resource "vsphere_virtual_machine" "vm" {
   datastore_id     = data.vsphere_datastore.ds.id
   host_system_id   = var.host == null ? null : data.vsphere_host.host[0].id
 
-  num_cpus  = each.value.vcpu
-  memory    = each.value.memory_mib
+  num_cpus = each.value.vcpu
+  memory   = each.value.memory_mib
+
+  # A measurement lab reserves all of its memory, so the host can never balloon or
+  # swap it while the lab is being measured. Both lines are needed: the provider sends
+  # the lock flag only when the reservation already equals `memory`, so on its own it
+  # is inert. CPU is not reserved: vSphere denominates a CPU reservation in MHz, and a
+  # value guessed from the host clock either fails admission control or reserves too
+  # little, neither of which shows in the numbers.
+  memory_reservation               = var.measurement ? each.value.memory_mib : null
+  memory_reservation_locked_to_max = var.measurement
+
   guest_id  = data.vsphere_virtual_machine.template.guest_id
   firmware  = data.vsphere_virtual_machine.template.firmware
   scsi_type = data.vsphere_virtual_machine.template.scsi_type
@@ -193,4 +203,15 @@ resource "vsphere_virtual_machine" "vm" {
     "guestinfo.metadata"          = base64encode(local.metadata[each.key])
     "guestinfo.metadata.encoding" = "base64"
   }
+}
+
+# DRS may recommend a migration for a measurement lab's VMs but may not perform one.
+# "manual" rather than drs_enabled = false, so a run that DRS wanted to move still
+# shows up as a recommendation in vCenter instead of being silently suppressed.
+resource "vsphere_drs_vm_override" "vm" {
+  for_each = var.measurement ? var.nodes : {}
+
+  compute_cluster_id   = data.vsphere_compute_cluster.cluster.id
+  virtual_machine_id   = vsphere_virtual_machine.vm[each.key].id
+  drs_automation_level = "manual"
 }

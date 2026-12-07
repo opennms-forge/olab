@@ -63,6 +63,9 @@ class Allocation:
     deployment: str
     nodes: list[Node]
     networks: dict[str, Network]
+    # The lab declared `measurement: true`: the hypervisor must not move it or
+    # reclaim from it. Recorded so a re-run cannot change it underneath the lab.
+    measurement: bool = False
 
     @property
     def isolated_mgmt(self) -> bool:
@@ -79,6 +82,7 @@ class Allocation:
         return {
             "provider": self.provider,
             "deployment": self.deployment,
+            "measurement": self.measurement,
             "networks": {
                 n.name: {"cidr": str(n.cidr), "vlan": n.vlan} for n in self.networks.values()
             },
@@ -108,6 +112,7 @@ class Allocation:
         return cls(
             provider=data["provider"],
             deployment=data["deployment"],
+            measurement=data.get("measurement", False),
             networks={
                 name: Network(name, IPv4Network(v["cidr"]), v["vlan"])
                 for name, v in data["networks"].items()
@@ -331,6 +336,15 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
                 f"deployment {spec.name} exists on provider {existing.provider}; "
                 f"run `olab down {spec.name}` first"
             )
+        # A second `olab up` re-applies tofu and re-runs the playbooks. Under a lab
+        # that is being measured that changes the thing being measured, so it is
+        # refused whatever else changed: the mark added, the mark dropped, or the
+        # provider's `host` edited, each of which would move or restart the VMs.
+        if existing.measurement or spec.measurement:
+            raise AllocationError(
+                f"deployment {spec.name} is a measurement and has state from an "
+                f"earlier `olab up`; run `olab down {spec.name}` first"
+            )
         if _matches(existing, spec, planned):
             if existing.nodes[0].numa is not None and provider_cfg.numa is None:
                 raise AllocationError(
@@ -423,7 +437,7 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
                 numa=placements[i],
             )
         )
-    alloc = Allocation(pname, spec.name, nodes, networks)
+    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement)
     _write(path, alloc)
     return alloc
 

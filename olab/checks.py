@@ -140,6 +140,7 @@ VSPHERE_CLUSTER = key("vmware", "cluster")
 VSPHERE_DATASTORE = key("vmware", "datastore")
 VSPHERE_FOLDER = key("vmware", "folder")
 VSPHERE_HOST = key("vmware", "host")
+VSPHERE_MEASUREMENT = key("vmware", "measurement")
 VSPHERE_TEMPLATE = key("vmware", "template")
 VSPHERE_SWITCH = key("vmware", "internal.switch")
 VSPHERE_MGMT_PORTGROUP = key("vmware", "mgmt.portgroup")
@@ -329,16 +330,21 @@ def gate(
     runner: Runner,
     known_hosts: Path,
     env: dict[str, str] | None = None,
+    *,
+    measurement: bool = False,
+    lab_memory_mib: int = 0,
 ) -> list[CheckResult]:
     """Run the deterministic checks `olab up` needs to pass on a Proxmox, KVM or vSphere host.
 
     Pings and the VM id listing are left out: they only warn. `env` is the
     environment of each ssh run; pass one without the token variable.
+    `measurement` is the lab's own `measurement:`; it adds the checks that lab needs.
+    `lab_memory_mib` is what its VMs add up to, which a measurement lab reserves.
     """
     if pcfg.name == "kvm":
-        return _kvm_gate(cfg, pcfg, runner, known_hosts, env)
+        return _kvm_gate(cfg, pcfg, runner, known_hosts, env, measurement)
     if pcfg.name == "vmware":
-        return _vsphere_gate(cfg, pcfg, runner, known_hosts, env)
+        return _vsphere_gate(cfg, pcfg, runner, known_hosts, env, measurement, lab_memory_mib)
     if pcfg.name != "proxmox":
         return []
     results = _host_answers(_connect(pcfg.endpoint, None, pcfg.insecure), pcfg.endpoint)
@@ -364,6 +370,8 @@ def gate(
         wanted.append((OUTSIDE_BRIDGE, pcfg.outside.bridge, False))
     results += _bridge_checks(api, pcfg.node, wanted)
     results += _template(api, pcfg.node, pcfg.template_vm_id)
+    if measurement:
+        results.append(_measurement_numa(pcfg))
     return results
 
 
@@ -863,12 +871,30 @@ def _kvm_run(
     return lambda command: remote(runner, key, jump_host, known_hosts, env, command)
 
 
+def _measurement_numa(pcfg: ProviderConfig) -> CheckResult:
+    """Whether this host can hold a measurement lab still: on Proxmox and KVM that is NUMA.
+
+    Without it the host scheduler moves a VM's memory between sockets between trials.
+    It is the last check of the gate, so a measurement lab still gets every other result.
+    """
+    where = key(pcfg.name, "numa")
+    if pcfg.numa is None:
+        return CheckResult(
+            where,
+            "fail",
+            f"a measurement lab needs NUMA placement, set providers.{pcfg.name}.numa "
+            "or drop `measurement` from the spec",
+        )
+    return CheckResult(where, "pass", f"{len(pcfg.numa)} NUMA nodes to pin the lab to")
+
+
 def _kvm_gate(
     cfg: Config,
     pcfg: ProviderConfig,
     runner: Runner,
     known_hosts: Path,
     env: dict[str, str] | None,
+    measurement: bool = False,
 ) -> list[CheckResult]:
     """Run the KVM checks group by group and stop after the first group that fails.
 
@@ -885,6 +911,8 @@ def _kvm_gate(
         lambda: _kvm_net_checks(run, jump_host, pcfg.mgmt, pcfg.outside, uri, gate=True),
         lambda: [_kvm_image(run, pool, jump_host, uri)],
     )
+    if measurement:
+        groups += (lambda: [_measurement_numa(pcfg)],)
     results: list[CheckResult] = []
     for group in groups:
         results += [r for r in group() if r.status != "warn"]
@@ -1456,6 +1484,8 @@ def _vsphere_gate(
     runner: Runner,
     known_hosts: Path,
     env: dict[str, str] | None,
+    measurement: bool = False,
+    lab_memory_mib: int = 0,
 ) -> list[CheckResult]:
     """Run the vSphere checks group by group and stop after the first group that fails.
 
@@ -1482,13 +1512,64 @@ def _vsphere_gate(
     # The gate proves the login only; the wizard's password step reads the privileges.
     results.append(CheckResult(VSPHERE_USER, "pass", "login works"))
     try:
-        return results + _vsphere_inventory_gate(pcfg, inventory)
+        return results + _vsphere_inventory_gate(pcfg, inventory, measurement, lab_memory_mib)
     finally:
         inventory.close()
 
 
+def _vsphere_measurement(
+    inventory: vsphere_host.Inventory,
+    dc: str,
+    cluster: str,
+    host: str | None,
+    lab_memory_mib: int,
+) -> CheckResult:
+    """Check vCenter will let olab hold this lab still, naming the first thing that stops it."""
+    drop = "or drop `measurement` from the spec"
+    if not host:
+        return CheckResult(
+            VSPHERE_MEASUREMENT,
+            "fail",
+            "a measurement lab must name the ESXi host it runs on, "
+            f"set providers.vmware.host {drop}",
+        )
+    if not inventory.drs_enabled(dc, cluster):
+        return CheckResult(
+            VSPHERE_MEASUREMENT,
+            "fail",
+            f"cluster {cluster} has DRS disabled, so a per-VM DRS override would do nothing; "
+            f"enable DRS on the cluster {drop}",
+        )
+    # Read the cluster, not the root folder. vCenter reports the privileges that propagate
+    # from above as well as the ones granted on the cluster itself, so a root grant is
+    # covered, while a grant made only on the cluster would be invisible at the root.
+    held = inventory.privileges((dc, cluster))
+    if lacking := sorted(vsphere_host.MEASUREMENT_PRIVILEGES - held):
+        return CheckResult(
+            VSPHERE_MEASUREMENT,
+            "fail",
+            f"a measurement lab needs {', '.join(lacking)} on cluster {cluster}; "
+            f"ask for them {drop}",
+        )
+    # The reservation is admitted or refused when tofu creates the VMs, by which time the
+    # lab is half up. The host's size is the part olab can rule out before it creates
+    # anything; what other VMs have already reserved on it, it cannot see.
+    built = inventory.host_memory_mib(dc, cluster, host)
+    if lab_memory_mib > built:
+        return CheckResult(
+            VSPHERE_MEASUREMENT,
+            "fail",
+            f"the lab reserves {lab_memory_mib // 1024} GiB and {host} is built with "
+            f"{built // 1024} GiB; use a bigger host, a smaller lab {drop}",
+        )
+    return CheckResult(VSPHERE_MEASUREMENT, "pass", f"DRS may not move the lab's VMs off {host}")
+
+
 def _vsphere_inventory_gate(
-    pcfg: ProviderConfig, inventory: vsphere_host.Inventory
+    pcfg: ProviderConfig,
+    inventory: vsphere_host.Inventory,
+    measurement: bool = False,
+    lab_memory_mib: int = 0,
 ) -> list[CheckResult]:
     """The gate's groups that read the inventory; a lookup error fails on the group's key."""
     dc, cluster = str(pcfg.datacenter), str(pcfg.cluster)
@@ -1522,6 +1603,13 @@ def _vsphere_inventory_gate(
         (VSPHERE_FOLDER, lambda: [_vsphere_folder(inventory, dc, str(pcfg.folder), gate=True)]),
         (VSPHERE_TEMPLATE, lambda: [_vsphere_template_kind(inventory, dc, name, gate=True)]),
     ]
+    if measurement:
+        groups.append(
+            (
+                VSPHERE_MEASUREMENT,
+                lambda: [_vsphere_measurement(inventory, dc, cluster, pcfg.host, lab_memory_mib)],
+            )
+        )
     results: list[CheckResult] = []
     for where, group in groups:
         try:

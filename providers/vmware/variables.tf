@@ -103,6 +103,12 @@ variable "host" {
   description = "ESXi host to place every VM on; null lets DRS place them"
 }
 
+variable "measurement" {
+  type        = bool
+  default     = false
+  description = "Hold the lab still: DRS may not move its VMs and their memory is fully reserved"
+}
+
 variable "template" {
   type        = string
   description = "Name of the template `olab prepare` created"

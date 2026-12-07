@@ -243,6 +243,9 @@ def _summary(data: dict, alloc: Allocation | None = None) -> str:
     lines = [
         f"{data['deployment']} is up on {data['provider']} (jump host {data['jump_host']})",
     ]
+    if data.get("measurement"):
+        host = data.get("measurement_host")
+        lines.append("  measurement: held still" + (f" on {host}" if host else ""))
     for name, comp in data["components"].items():
         ports = ", ".join(f"{k} {v}" for k, v in comp["ports"].items())
         for h in comp["hosts"]:
@@ -382,7 +385,16 @@ def cmd_up(args, runner: Runner) -> int:
             "template is not set, run `olab prepare` and set it in the config",
             "providers.vmware.template",
         )
-    if bad := failed(gate(cfg, pcfg, runner, _known_hosts(), _base_env(cfg))):
+    gated = gate(
+        cfg,
+        pcfg,
+        runner,
+        _known_hosts(),
+        _base_env(cfg),
+        measurement=spec.measurement,
+        lab_memory_mib=spec.memory_mib(),
+    )
+    if bad := failed(gated):
         raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
     try:
         public_key = cfg.ssh_public_key.read_text()
@@ -400,10 +412,13 @@ def cmd_up(args, runner: Runner) -> int:
     try:
         _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir)
     except (RunError, SshWaitError, OutsideAddressError) as e:
-        raise PartialError(
-            f"{e}; deployment {spec.name} is partially created; "
-            f"re-run `olab up` or run `olab down {spec.name}`"
-        ) from None
+        # A measurement lab refuses a second `olab up`, so do not offer it as the cure.
+        cure = (
+            f"run `olab down {spec.name}`"
+            if spec.measurement
+            else f"re-run `olab up` or run `olab down {spec.name}`"
+        )
+        raise PartialError(f"{e}; deployment {spec.name} is partially created; {cure}") from None
     return 0
 
 
@@ -421,7 +436,17 @@ def cmd_check(args, runner: Runner) -> int:
             # The gate prints the fail line that names the variable.
             pass
     env = _base_env(cfg)
-    results = gate(cfg, pcfg, runner, _known_hosts(), env)
+    # Without a spec there is no lab to ask about, which is what `olab check` always did.
+    spec = load_spec(Path(args.file)) if args.file else None
+    results = gate(
+        cfg,
+        pcfg,
+        runner,
+        _known_hosts(),
+        env,
+        measurement=spec.measurement if spec else False,
+        lab_memory_mib=spec.memory_mib() if spec else 0,
+    )
     raw = yaml.safe_load(
         Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG).expanduser().read_text()
     )
@@ -706,6 +731,7 @@ def _parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("check", help="check the provider config against the host")
     c.add_argument("--provider", help="provider from the config (default: default_provider)")
+    c.add_argument("-f", "--file", help="spec file; runs the checks that lab needs too")
     c.set_defaults(func=cmd_check)
 
     pr = sub.add_parser("prepare", help="ready a hypervisor once: base image, template, mgmt")

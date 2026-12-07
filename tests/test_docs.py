@@ -229,8 +229,10 @@ def test_vsphere_quickstart_states_what_the_template_fallback_needs():
 
 def test_vsphere_privileges_page_does_not_credit_olab_check():
     # The vSphere gate proves the login only. The wizard's Password step reads the privileges.
+    # The measurement section below is the one exception: for a lab with `measurement: true`
+    # the gate does read MEASUREMENT_PRIVILEGES on the cluster, so that section may say so.
     text = (DOCS / "reference" / "configuration" / "vsphere-privileges.md").read_text()
-    assert "olab check" not in text
+    assert "olab check" not in text.split("## For a measurement lab")[0]
     assert "Password step" in text
 
 

@@ -51,6 +51,17 @@ olab: error: ...; deployment core-single is partially created; re-run `olab up` 
 
 Fix the cause and run `olab up` again, or remove the lab with [`olab down`](down.md).
 
+## Measurement labs
+
+A lab with [`measurement: true`](../lab-specs/index.md#measurement-labs) is brought up only when the hypervisor can hold it still, and once it has state it refuses a second `olab up`:
+
+```
+olab: error: deployment bench is a measurement and has state from an earlier `olab up`; run `olab down bench` first
+```
+
+A second run would re-apply the configuration underneath whatever is being measured.
+That also applies after a partial failure, so the message there names `olab down` alone.
+
 ## Examples
 
 ```sh

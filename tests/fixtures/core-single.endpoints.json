@@ -2,6 +2,7 @@
   "olab": "VERSION",
   "deployment": "core-single",
   "provider": "proxmox",
+  "measurement": false,
   "jump_host": "root@pve.example.net",
   "components": {
     "database": {

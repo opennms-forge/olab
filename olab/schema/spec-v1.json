@@ -8,6 +8,7 @@
     "olab": {"const": 1},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,19}$"},
     "description": {"type": "string"},
+    "measurement": {"type": "boolean"},
     "components": {
       "type": "object",
       "minProperties": 1,

@@ -24,6 +24,7 @@ Without a name it prints one line per deployment: its name, its provider, its nu
 It prints nothing when there is no deployment.
 
 With a name it prints the summary `olab up` printed at the end: one line per VM with its address and ports, and the URLs of the lab's web apps.
+A lab brought up as a [measurement](../lab-specs/index.md#measurement-labs) gets one more line, `measurement: held still`, with the ESXi host it is pinned to on vSphere.
 A gateway is listed with its outside address.
 
 It reads what olab recorded at `olab up` and does not ask the hypervisor.
