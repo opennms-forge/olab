@@ -9,7 +9,7 @@ sidebar_position: 4
 ## Synopsis
 
 ```
-olab check [--provider <name>]
+olab check [--provider <name>] [-f <spec file>]
 ```
 
 ## Options
@@ -17,6 +17,7 @@ olab check [--provider <name>]
 | Option | Required | Default | Meaning |
 |---|---|---|---|
 | `--provider` | no | `default_provider` from the config | The provider to check: `proxmox`, `kvm` or `vmware`. |
+| `-f`, `--file` | no | none | A lab spec. The checks that lab needs run too, so you learn before `olab up` whether the host can run it. |
 
 ## What it does
 
@@ -27,6 +28,10 @@ The checks come in two sets.
 The gate is the set that cannot give a false alarm.
 `olab check` adds a ping sweep of the mgmt range and, on Proxmox VE, a listing of the VM ids in use.
 Those two only warn.
+
+Some checks depend on the lab, not only on the config.
+A lab with [`measurement: true`](../lab-specs/index.md#measurement-labs) needs the host to hold it still, which an ordinary lab does not.
+Pass the spec with `-f` to run those too; without it `olab check` asks only what the config alone can answer.
 
 `olab up` runs the gate every time before it creates anything.
 On a failure it stops with an error that names the config key to fix:
@@ -65,13 +70,14 @@ When the login fails, `olab check` skips the ping sweep, because a second reject
 ## Exit codes
 
 It exits 1 when a check fails and 0 when every check passes or only warns.
-It exits 2 when the config cannot be loaded.
+It exits 2 when the config cannot be loaded, or when `-f` names a spec that does not exist or does not parse.
 
 ## Examples
 
 ```sh
 olab check
 olab check --provider vmware
+olab check --provider vmware -f catalog/core-sentinel-flows.yml
 ```
 
 ## See also

@@ -59,6 +59,19 @@ REQUIRED_PRIVILEGES: frozenset[str] = frozenset(
 )
 
 
+# What a lab marked `measurement: true` needs on top of REQUIRED_PRIVILEGES: a per-VM DRS
+# override writes the cluster's configuration, and a full memory reservation is a VM resource
+# change. They are read on the cluster the lab runs in: `Host.Inventory.EditCluster` can only
+# be granted on a cluster or above, and a cluster read also reports what propagates from the
+# root. A grant made on the VM folder alone is not seen.
+MEASUREMENT_PRIVILEGES: frozenset[str] = frozenset(
+    {
+        "Host.Inventory.EditCluster",
+        "VirtualMachine.Config.Resource",
+    }
+)
+
+
 class VsphereError(Exception):
     """A vCenter call failed. The message never contains the password."""
 
@@ -85,12 +98,20 @@ class Inventory(Protocol):
 
     def hosts(self, dc: str, cluster: str) -> list[str]: ...
     def drs_enabled(self, dc: str, cluster: str) -> bool: ...
+    def host_memory_mib(self, dc: str, cluster: str, host: str) -> int:
+        """The memory the ESXi host is built with, in MiB; 0 when the cluster has no such host."""
+        ...
+
     def template(self, dc: str, name: str) -> str | None:
         """None when no VM has that name, else "vm" or "template"."""
         ...
 
-    def privileges(self) -> frozenset[str]:
-        """The privilege ids the session holds on the root folder."""
+    def privileges(self, cluster: tuple[str, str] | None = None) -> frozenset[str]:
+        """The privilege ids the session holds on `(datacenter, cluster)`, or on the root folder.
+
+        vCenter grants a privilege on an entity and everything below it, so a session can
+        hold a privilege on one cluster and not at the root. Ask about the entity you mean.
+        """
         ...
 
     def close(self) -> None: ...
@@ -271,6 +292,13 @@ class PyvmomiInventory:
         with self._reading("hosts"):
             return [h.name for h in self._cluster(dc, cluster).host]
 
+    def host_memory_mib(self, dc: str, cluster: str, host: str) -> int:
+        with self._reading("hosts"):
+            for h in self._cluster(dc, cluster).host:
+                if h.name == host:
+                    return int(h.hardware.memorySize) // (1024 * 1024)
+        return 0
+
     def drs_enabled(self, dc: str, cluster: str) -> bool:
         with self._reading("DRS configuration"):
             return bool(self._cluster(dc, cluster).configurationEx.drsConfig.enabled)
@@ -284,12 +312,13 @@ class PyvmomiInventory:
                     return "template" if vm.config is not None and vm.config.template else "vm"
             return None
 
-    def privileges(self) -> frozenset[str]:
+    def privileges(self, cluster: tuple[str, str] | None = None) -> frozenset[str]:
         with self._reading("privileges"):
             content = self._content
+            asked = content.rootFolder if cluster is None else self._cluster(*cluster)
             user = content.sessionManager.currentSession.userName
             granted = content.authorizationManager.FetchUserPrivilegeOnEntities(
-                entities=[content.rootFolder], userName=user
+                entities=[asked], userName=user
             )
             return frozenset(
                 p.privId for entity in granted for p in entity.privAvailability if p.isGranted

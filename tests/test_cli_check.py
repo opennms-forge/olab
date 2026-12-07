@@ -154,3 +154,38 @@ def test_check_missing_token_exits_1_and_names_the_variable(lab, monkeypatch, ca
         "is not set, export it with the proxmox API token"
     ) in lines
     assert all(x.split()[0] in ("ok", "FAIL") for x in lines)
+
+
+def _measurement_spec(tmp_path):
+    from tests.helpers import FIXTURE
+
+    spec = yaml.safe_load(FIXTURE.read_text())
+    spec["measurement"] = True
+    path = tmp_path / "measured.yml"
+    path.write_text(yaml.safe_dump(spec))
+    return path
+
+
+def test_check_without_a_file_does_not_run_the_measurement_checks(lab, capsys):
+    assert cli.main(["check"], runner=FakeRunner()) == 0
+    assert "numa" not in capsys.readouterr().out
+
+
+def test_check_with_a_measurement_spec_reports_the_refusal(lab, capsys):
+    # The example proxmox provider has no `numa`, so a measurement lab cannot be held still.
+    path = _measurement_spec(lab["tmp"])
+    assert cli.main(["check", "-f", str(path)], runner=FakeRunner()) == 1
+    assert "providers.proxmox.numa" in capsys.readouterr().out
+
+
+def test_check_with_an_ordinary_spec_behaves_like_check_without_one(lab, capsys):
+    from tests.helpers import FIXTURE
+
+    assert cli.main(["check", "-f", str(FIXTURE)], runner=FakeRunner()) == 0
+    assert "numa" not in capsys.readouterr().out
+
+
+def test_check_with_a_missing_file_fails_before_touching_the_hypervisor(lab, capsys):
+    r = FakeRunner()
+    assert cli.main(["check", "-f", str(lab["tmp"] / "nope.yml")], runner=r) == 2
+    assert r.argv0s() == []

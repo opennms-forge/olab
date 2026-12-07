@@ -288,3 +288,68 @@ def test_fake_vsphere_records_calls_without_the_password(fake_vsphere):
     assert PASSWORD not in repr(vars(fake_vsphere))
     with pytest.raises(AssertionError):
         vsphere_host.connect(SERVER, USER, "", insecure=True)
+
+
+class _Granted:
+    def __init__(self, privs):
+        self.privAvailability = [type("P", (), {"privId": p, "isGranted": True})() for p in privs]
+
+
+class _Stub:
+    """The smallest pyvmomi service instance `privileges` and `_cluster` read."""
+
+    def __init__(self, root_privs, cluster_privs):
+        self.asked = []
+        self._root = type("Folder", (), {"name": "root"})()
+        self._cluster = type("Cluster", (), {"name": "cluster1"})()
+        dc = type("DC", (), {"name": "dc1", "hostFolder": "host-folder"})()
+        self._by_container = {"root": [dc], "host-folder": [self._cluster]}
+        self._privs = {id(self._root): root_privs, id(self._cluster): cluster_privs}
+        outer = self
+
+        class ViewManager:
+            def CreateContainerView(self, container, kinds, recursive):  # noqa: N802
+                key = "root" if container is outer._root else container
+                view = outer._by_container.get(key, [])
+                return type("V", (), {"view": view, "Destroy": lambda self: None})()
+
+        class AuthorizationManager:
+            def FetchUserPrivilegeOnEntities(self, entities, userName):  # noqa: N802,N803
+                outer.asked.append(entities)
+                return [_Granted(outer._privs[id(e)]) for e in entities]
+
+        self.content = type(
+            "Content",
+            (),
+            {
+                "rootFolder": self._root,
+                "viewManager": ViewManager(),
+                "authorizationManager": AuthorizationManager(),
+                "sessionManager": type(
+                    "SM", (), {"currentSession": type("S", (), {"userName": "u"})()}
+                )(),
+            },
+        )()
+
+    def RetrieveContent(self):  # noqa: N802
+        return self.content
+
+
+def _stub(root_privs=frozenset({"System.View"}), cluster_privs=frozenset()):
+    si = _Stub(root_privs, cluster_privs)
+    return vsphere_host.PyvmomiInventory(si), si
+
+
+def test_privileges_without_a_cluster_read_the_root_folder():
+    inventory, si = _stub(root_privs=frozenset({"System.View"}))
+    assert inventory.privileges() == {"System.View"}
+    assert si.asked[-1] == [si.content.rootFolder]
+
+
+def test_privileges_are_read_on_the_cluster_when_one_is_named():
+    inventory, si = _stub(
+        root_privs=frozenset({"System.View"}),
+        cluster_privs=frozenset({"Host.Inventory.EditCluster"}),
+    )
+    assert inventory.privileges(("dc1", "cluster1")) == {"Host.Inventory.EditCluster"}
+    assert si.asked[-1] != [si.content.rootFolder]

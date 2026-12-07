@@ -28,6 +28,8 @@ A `post_deploy` playbook gets the path of that file as `olab_endpoints_file`.
 ## The endpoints file
 
 The file names the olab version that wrote it, the deployment, the provider and the jump host.
+`measurement` says whether the lab was brought up as a [measurement](../lab-specs/index.md#measurement-labs), and on vSphere `measurement_host` names the ESXi host it is pinned to.
+A benchmark report cites those two: they are what the lab asked for and what it got.
 Under `components` it lists every component with its kind, its version and its ports.
 Each component lists its hosts, and each host has its name, its mgmt address and its address on every lab network it is on.
 Under `external` it lists the external hosts of the spec with their address, user and groups.

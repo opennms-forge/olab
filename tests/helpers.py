@@ -374,10 +374,18 @@ class FakeInventory:
     def drs_enabled(self, dc: str, cluster: str) -> bool:
         return bool(self._cluster(dc, cluster)["drs"])
 
+    def host_memory_mib(self, dc: str, cluster: str, host: str) -> int:
+        # A host big enough for any test lab, unless the cluster data names a size.
+        return self._cluster(dc, cluster).get("host_memory_mib", {}).get(host, 262144)
+
     def template(self, dc: str, name: str) -> str | None:
         return self._dc(dc)["templates"].get(name)
 
-    def privileges(self) -> frozenset[str]:
+    def privileges(self, cluster: tuple[str, str] | None = None) -> frozenset[str]:
+        # vCenter reports a privilege on an entity when it is granted there or propagates
+        # from above, so a cluster reports its own grants plus the session's root grants.
+        if cluster is not None:
+            return self._privileges | frozenset(self._cluster(*cluster).get("privileges", ()))
         return self._privileges
 
     def close(self) -> None:

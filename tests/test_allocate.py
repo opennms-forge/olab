@@ -452,3 +452,55 @@ def test_existing_unplaced_lab_refused_when_numa_added(tmp_path):
     allocate(_spec(), _pve(), tmp_path)
     with pytest.raises(AllocationError, match="was created without NUMA placement"):
         allocate(_spec(), _numa_cfg(), tmp_path)
+
+
+def _measured(name="core-single", measurement=True):
+    spec = _spec(name)
+    spec.measurement = measurement
+    return spec
+
+
+REFUSED = "is a measurement and has state from an earlier `olab up`"
+
+
+def test_a_measurement_lab_allocates_the_first_time(tmp_path):
+    assert allocate(_measured(), _pve(), tmp_path).measurement is True
+
+
+def test_up_on_a_live_measurement_lab_is_refused(tmp_path):
+    allocate(_measured(), _pve(), tmp_path)
+    with pytest.raises(AllocationError, match=REFUSED):
+        allocate(_measured(), _pve(), tmp_path)
+
+
+def test_dropping_the_mark_from_a_live_lab_is_refused(tmp_path):
+    allocate(_measured(), _pve(), tmp_path)
+    with pytest.raises(AllocationError, match=REFUSED):
+        allocate(_measured(measurement=False), _pve(), tmp_path)
+
+
+def test_adding_the_mark_to_a_live_lab_is_refused(tmp_path):
+    allocate(_measured(measurement=False), _pve(), tmp_path)
+    with pytest.raises(AllocationError, match=REFUSED):
+        allocate(_measured(), _pve(), tmp_path)
+
+
+def test_an_ordinary_lab_still_reallocates(tmp_path):
+    first = allocate(_measured(measurement=False), _pve(), tmp_path)
+    assert allocate(_measured(measurement=False), _pve(), tmp_path).nodes == first.nodes
+
+
+def test_the_refusal_names_the_deployment_and_olab_down(tmp_path):
+    allocate(_measured("bench"), _pve(), tmp_path)
+    with pytest.raises(AllocationError) as ei:
+        allocate(_measured("bench"), _pve(), tmp_path)
+    assert str(ei.value) == (
+        "deployment bench is a measurement and has state from an earlier `olab up`; "
+        "run `olab down bench` first"
+    )
+
+
+def test_an_allocation_written_before_this_change_is_not_a_measurement():
+    data = Allocation("kvm", "lab", [], {}).to_json()
+    del data["measurement"]
+    assert Allocation.from_json(data).measurement is False

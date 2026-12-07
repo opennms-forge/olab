@@ -378,3 +378,26 @@ def test_no_numa_key_without_numa(tmp_path, provider):
 def test_numa_tofu_fixture_matches_render(tmp_path, provider):
     fixture = ROOT / "providers" / provider / "tests" / "numa.tfvars.json"
     assert json.loads(fixture.read_text()) == _render(tmp_path, cfg=_numa_cfg(provider))
+
+
+def _measured(tmp_path, provider):
+    spec = load_spec(FIXTURE)
+    spec.measurement = True
+    cfg = load_config(EXAMPLE).provider(provider)
+    pool = "/storage" if cfg.name == "kvm" else None
+    return render_vars(
+        spec, allocate(spec, cfg, tmp_path), cfg, KEY, ssh_private_key=PRIVATE_KEY, pool_dir=pool
+    )
+
+
+def test_vmware_vars_carry_the_measurement_flag(tmp_path):
+    assert _measured(tmp_path, "vmware")["measurement"] is True
+
+
+def test_vmware_vars_of_an_ordinary_lab_are_unchanged(tmp_path):
+    assert "measurement" not in _render(tmp_path, "vmware")
+
+
+def test_only_vmware_gets_the_flag(tmp_path):
+    assert "measurement" not in _measured(tmp_path / "a", "kvm")
+    assert "measurement" not in _measured(tmp_path / "b", "proxmox")

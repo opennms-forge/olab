@@ -133,7 +133,7 @@ def _dns(comp: Component, cfg: ProviderConfig) -> list:
 
 
 def _provider_keys(
-    cfg: ProviderConfig, ssh_private_key: Path, pool_dir: str | None
+    cfg: ProviderConfig, ssh_private_key: Path, pool_dir: str | None, measurement: bool = False
 ) -> dict[str, Any]:
     if cfg.name == "proxmox":
         user, sep, _ = cfg.jump_host.partition("@")
@@ -159,6 +159,11 @@ def _provider_keys(
             "host": cfg.host,
             "template": cfg.template,
             "switch": cfg.switch,
+            # vSphere is the one provider that moves a VM on its own; the root reads
+            # this to stop DRS and reserve the memory. The other roots have no such key.
+            # Only written when set, so an ordinary lab's tfvars is what it always was
+            # and the root's own `default = false` covers it.
+            **({"measurement": True} if measurement else {}),
         }
     if not pool_dir:
         raise ValueError("pool_dir is required for kvm")
@@ -232,7 +237,7 @@ def render_vars(
         "networks": {n.name: {"cidr": str(n.cidr)} for n in alloc.networks.values()},
         "ssh_public_key": ssh_public_key.strip(),
         "admin_user": ADMIN_USER,
-        **_provider_keys(provider_cfg, ssh_private_key, pool_dir),
+        **_provider_keys(provider_cfg, ssh_private_key, pool_dir, spec.measurement),
     }
     if gateway and provider_cfg.name == "vmware":
         out["outside_portgroup"] = provider_cfg.outside.portgroup if provider_cfg.outside else None

@@ -34,6 +34,23 @@ The user needs these privileges on the vCenter root object:
 - `VirtualMachine.Provisioning.DeployTemplate`
 - `VirtualMachine.Provisioning.MarkAsTemplate`
 
+## For a measurement lab
+
+A lab with [`measurement: true`](../lab-specs/index.md#measurement-labs) needs two more:
+
+- `Host.Inventory.EditCluster`, to write the per-VM DRS override that stops DRS moving the lab.
+- `VirtualMachine.Config.Resource`, to reserve the VMs' memory.
+
+olab reads both on the cluster the lab runs in, rather than on the root folder.
+vCenter reports the privileges granted on the cluster itself as well as those propagating from above, so a grant on the cluster and a global grant both work.
+
+Grant them together, as one role.
+`Host.Inventory.EditCluster` can only come from the cluster or above, so a measurement lab needs a cluster-scoped grant in any case.
+olab does not look at the VM folder, so `VirtualMachine.Config.Resource` granted there alone is refused even though vCenter would accept it. Grant it on the cluster with the other one.
+
+Without them `olab up` refuses a measurement lab and names what is missing; an ordinary lab is unaffected.
+[`olab check -f <spec>`](../commands/check.md) asks the same question without creating anything.
+
 ## Create the user
 
 1. Add the user `olab` in the `vsphere.local` domain.

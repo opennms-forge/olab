@@ -107,14 +107,23 @@ def build_endpoints(
         external[n] = {"address": e.address, "user": e.user, "groups": list(e.groups)}
         if outside:
             external[n]["jump_host"] = provider_cfg.jump_host
-    return {
+    out = {
         "olab": olab.__version__,
         "deployment": spec.name,
         "provider": alloc.provider,
+        # What the lab asked for. olab refuses to bring up a measurement lab it cannot
+        # hold still, so the mark also says what was applied; nothing is read back from
+        # the hypervisor after the fact.
+        "measurement": alloc.measurement,
         "jump_host": lab_jump_host(provider_cfg, outside),
         "components": components,
         "external": external,
     }
+    # The host a measurement lab is pinned to. `host` is set on the vSphere provider
+    # alone: it is the one provider that would otherwise move the VMs.
+    if alloc.measurement and provider_cfg.host:
+        out["measurement_host"] = provider_cfg.host
+    return out
 
 
 def _atomic(path: Path, text: str) -> None:
