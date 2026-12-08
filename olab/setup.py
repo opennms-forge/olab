@@ -27,8 +27,8 @@ from olab.endpoints import _atomic
 from olab.libvirt_host import kvm_pool_path
 from olab.run import RunError, Runner
 from olab.spec import SpecError, load_spec
-from olab.state import state_root
-from olab.tofu import render_vars
+from olab.state import known_hosts
+from olab.tofu import TFVARS, render_vars, sync_tofu_root
 
 TOP_KEYS = ("ssh_public_key", "ssh_private_key", "default_provider")
 KEPT_PROXMOX_KEYS = ("numa", "outside", "template_vm_id")
@@ -166,9 +166,6 @@ def rehearse(
     variable; by default the process environment without the config's secret
     variables and the default ones.
     """
-    # Imported here: olab.cli imports olab.web, which imports this module.
-    from olab.cli import TFVARS, _base_env, _sync_tofu_root
-
     where = key(pcfg.name, "")[:-1]
     if pcfg.name not in ("proxmox", "kvm", "vmware"):
         return CheckResult(where, "fail", "rehearse supports proxmox, kvm and vmware")
@@ -182,12 +179,12 @@ def rehearse(
         return CheckResult("ssh_public_key", "fail", e.strerror or "I/O error")
     if env is None:
         defaults = (DEFAULT_TOKEN_ENV, DEFAULT_PASSWORD_ENV)
-        env = {k: v for k, v in _base_env(cfg).items() if k not in defaults}
+        env = {k: v for k, v in cfg.base_env().items() if k not in defaults}
     env = dict(env)
     pool_dir = None
     if pcfg.name == "kvm":
         try:
-            pool_dir = kvm_pool_path(runner, pcfg, cfg, state_root() / "known_hosts", env)
+            pool_dir = kvm_pool_path(runner, pcfg, cfg, known_hosts(), env)
         except ConfigError as e:
             return CheckResult(where, "fail", str(e))
         except RunError as e:
@@ -201,7 +198,7 @@ def rehearse(
         try:
             spec = load_spec(resources.files("olab").joinpath("static/rehearse.yml"))
             alloc = allocate(spec, pcfg, Path(tmp) / "state")
-            _sync_tofu_root(pcfg.name, tofu_dir)
+            sync_tofu_root(pcfg.name, tofu_dir)
         except (AllocationError, SpecError, ConfigError) as e:
             return CheckResult(where, "fail", str(e))
         tfvars = render_vars(

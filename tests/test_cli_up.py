@@ -11,9 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-import olab
-import olab.config
-from olab import cli
+from olab import __version__, cli
 from olab.config import ConfigError
 from olab.run import RunError
 from olab.secrets import KEYS
@@ -104,7 +102,7 @@ def test_version(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--version"])
     assert e.value.code == 0
-    assert olab.__version__ in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
 
 def test_validate_bad_spec_exit_2(tmp_path, capsys):
@@ -318,14 +316,14 @@ def test_kvm_pool_path_rejects_logical_pool(lab):
     cfg = cli.load_config()
     xml = "<pool type='logical'><name>default</name><target><path>/dev/vg0</path></target></pool>"
     r = FakeRunner(stdout={"ssh": xml})
-    with pytest.raises(olab.config.ConfigError):
+    with pytest.raises(ConfigError):
         cli._kvm_pool_path(r, cfg.provider("kvm"), cfg)
 
 
 def test_kvm_pool_path_rejects_missing_path(lab):
     cfg = cli.load_config()
     r = FakeRunner(stdout={"ssh": "<pool type='dir'><name>default</name></pool>"})
-    with pytest.raises(olab.config.ConfigError):
+    with pytest.raises(ConfigError):
         cli._kvm_pool_path(r, cfg.provider("kvm"), cfg)
 
 
@@ -545,7 +543,7 @@ def test_up_rerun_on_a_running_gateway_lab_is_a_no_op(lab):
 
 
 def test_up_gateway_without_outside_address_is_partial(lab, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "SSH_ATTEMPTS", 2)
+    monkeypatch.setattr("olab.outside.SSH_ATTEMPTS", 2)
     monkeypatch.setattr("olab.outside._sleep", lambda s: None)
     spec, _ = _gateway_up(lab)
     r = FakeRunner(stdout={"tofu": "{}"})

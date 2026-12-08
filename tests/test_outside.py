@@ -179,7 +179,7 @@ def test_domifaddr_matches_by_mac_when_renamed():
 
 
 def test_dhcp_gives_up(monkeypatch):
-    monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 3)
+    monkeypatch.setattr("olab.outside.SSH_ATTEMPTS", 3)
     spec, alloc, pcfg, cfg = _setup()
     with pytest.raises(
         OutsideAddressError, match=f"{HOST} got no outside address on ens19 after 3 attempts"
@@ -188,7 +188,7 @@ def test_dhcp_gives_up(monkeypatch):
 
 
 def test_dhcp_error_names_candidates_and_last_error(monkeypatch):
-    monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 2)
+    monkeypatch.setattr("olab.outside.SSH_ATTEMPTS", 2)
     spec, alloc, pcfg, cfg = _setup()
     seen = json.dumps({"gw": {"ens19": ["169.254.3.4"]}})
     err = RunError(["tofu"], 1, output="Warning: x\nError: agent not running")
@@ -200,7 +200,7 @@ def test_dhcp_error_names_candidates_and_last_error(monkeypatch):
 
 
 def test_dhcp_prints_one_line_per_attempt(monkeypatch, capsys):
-    monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 2)
+    monkeypatch.setattr("olab.outside.SSH_ATTEMPTS", 2)
     spec, alloc, pcfg, cfg = _setup()
     with pytest.raises(OutsideAddressError):
         outside_address(SeqRunner([]), cfg, pcfg, spec, alloc, Path("/t"), {})
@@ -221,7 +221,7 @@ def test_dhcp_kvm_retries_after_run_error():
 
 
 def test_dhcp_all_run_errors_give_up(monkeypatch):
-    monkeypatch.setattr("olab.cli.SSH_ATTEMPTS", 2)
+    monkeypatch.setattr("olab.outside.SSH_ATTEMPTS", 2)
     spec, alloc, pcfg, cfg = _setup("kvm")
     r = SeqRunner([RunError(["ssh"], 1), RunError(["ssh"], 1)])
     with pytest.raises(

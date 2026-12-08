@@ -36,12 +36,12 @@ from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
 from olab.proxmox import ApiError
 from olab.run import Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS
-from olab.state import state_root
-from olab.tofu import ADMIN_USER
+from olab.state import known_hosts
+from olab.tofu import ADMIN_USER, TFVARS
 
 ALLOCATION = "allocation.json"
 ENDPOINTS = "endpoints.json"
-TFVARS = "tofu/olab.auto.tfvars.json"
+DEPLOYMENT_TFVARS = f"tofu/{TFVARS}"
 DEFAULT_PORT = 8480
 API = "/api/deployments"
 SETUP_API = "/api/setup"
@@ -181,9 +181,9 @@ def build_model(
     if not isinstance(endpoints, dict):
         missing.append(ENDPOINTS)
         endpoints = {}
-    tfvars = _read(d / TFVARS)
+    tfvars = _read(d / DEPLOYMENT_TFVARS)
     if not isinstance(tfvars, dict):
-        missing.append(TFVARS)
+        missing.append(DEPLOYMENT_TFVARS)
         tfvars = {}
 
     jump_host = endpoints.get("jump_host")
@@ -595,7 +595,7 @@ class WebServer(ThreadingHTTPServer):
         # Every secret variable name seen, so none returns to the ssh environment.
         self.secret_names = _secret_names(raw)
         self.env = _env_without(self.secret_names)
-        self.known_hosts = state_root() / "known_hosts"
+        self.known_hosts = known_hosts()
         super().__init__((bind, port), Handler)
 
     # The Proxmox names of the held secret, for the code and tests that use them.

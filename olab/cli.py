@@ -19,28 +19,25 @@ from pathlib import Path
 
 import yaml
 
-import olab
-from olab import libvirt_host
+from olab import __doc__ as olab_doc
+from olab import __version__
 from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, failed, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
 from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory, lab_jump_host
+from olab.libvirt_host import kvm_pool_path
 from olab.outside import OutsideAddressError, outside_address
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
 from olab.spec import Spec, SpecError, gateway_component, load_spec, monitoring_component
-from olab.sshargs import split_port, ssh_common_args, ssh_direct_args
-from olab.state import deployment_dir, state_root
-from olab.tofu import ADMIN_USER, render_vars
+from olab.sshargs import SSH_ATTEMPTS, SSH_DELAY, split_port, ssh_common_args, ssh_direct_args
+from olab.state import deployment_dir, known_hosts, olab_home, state_root
+from olab.tofu import ADMIN_USER, TFVARS, render_vars, sync_tofu_root, tofu_root
 from olab.web import DEFAULT_PORT, WebServer, list_deployments
 
-DEFAULT_HOME = Path("/opt/olab")
-TFVARS = "olab.auto.tfvars.json"
-SSH_ATTEMPTS = 60
-SSH_DELAY = 5.0
 # The VM resource of each provider root, for a targeted apply of the gateway.
 VM_RESOURCES = {
     "proxmox": "proxmox_virtual_environment_vm.vm",
@@ -61,14 +58,6 @@ class PartialError(Exception):
     """A step failed after the deployment was allocated."""
 
 
-def _home() -> Path:
-    return Path(os.environ.get("OLAB_HOME") or DEFAULT_HOME)
-
-
-def _known_hosts() -> Path:
-    return state_root() / "known_hosts"
-
-
 def _node_count(spec: Spec) -> int:
     return sum(c.count for c in spec.components.values())
 
@@ -86,14 +75,8 @@ def _provider(cfg: Config, name: str | None) -> ProviderConfig:
     return cfg.provider(name)
 
 
-def _base_env(cfg: Config) -> dict[str, str]:
-    """The inherited environment without any provider token variable."""
-    names = {p.secret_env for p in cfg.providers.values() if p.secret_env}
-    return {k: v for k, v in os.environ.items() if k not in names}
-
-
 def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
-    env = _base_env(cfg)
+    env = cfg.base_env()
     if pcfg.name == "proxmox":
         env["TF_VAR_proxmox_api_token"] = pcfg.secret()
     elif pcfg.name == "vmware":
@@ -102,39 +85,19 @@ def _tofu_env(cfg: Config, pcfg: ProviderConfig) -> dict[str, str]:
 
 
 def _ansible_env(cfg: Config) -> dict[str, str]:
-    home = _home()
+    home = olab_home()
     return {
-        **_base_env(cfg),
+        **cfg.base_env(),
         "ANSIBLE_CONFIG": str(home / "ansible" / "ansible.cfg"),
         "ANSIBLE_COLLECTIONS_PATH": os.environ.get("OLAB_COLLECTIONS") or str(home / "collections"),
     }
 
 
-def _tofu_root(provider: str) -> list[Path]:
-    src = _home() / "providers" / provider
-    files = sorted(src.glob("*.tf"))
-    if not files:
-        raise ConfigError(f"no OpenTofu root at {src}, check OLAB_HOME")
-    return files
-
-
 def _site_playbook() -> Path:
-    site = _home() / "ansible" / "site.yml"
+    site = olab_home() / "ansible" / "site.yml"
     if not site.is_file():
         raise ConfigError(f"no playbook at {site}, check OLAB_HOME")
     return site
-
-
-def _sync_tofu_root(provider: str, dest: Path) -> None:
-    """Copy the provider root's .tf files into the deployment. State and .terraform stay."""
-    files = _tofu_root(provider)
-    src = files[0].parent
-    dest.mkdir(parents=True, exist_ok=True)
-    for f in files:
-        shutil.copyfile(f, dest / f.name)
-    lock = src / ".terraform.lock.hcl"
-    if lock.is_file() and not (dest / lock.name).exists():
-        shutil.copyfile(lock, dest / lock.name)
 
 
 def _vm_resource(provider: str, key: str) -> str:
@@ -146,9 +109,9 @@ def _ssh_argv(
 ) -> list[str]:
     """Return the SSH probe for `address`, through `jump_host` or straight when it is None."""
     if jump_host is None:
-        args = ssh_direct_args(private_key, _known_hosts())
+        args = ssh_direct_args(private_key, known_hosts())
     else:
-        args = ssh_common_args(jump_host, private_key, _known_hosts())
+        args = ssh_common_args(jump_host, private_key, known_hosts())
     return [
         "ssh",
         *args,
@@ -162,7 +125,7 @@ def _forget_host_keys(
     runner: Runner, alloc: Allocation, env: dict[str, str], outside: IPv4Address | None = None
 ) -> None:
     """Drop stale keys: a mgmt or outside address may now belong to a new VM with a new key."""
-    known = _known_hosts()
+    known = known_hosts()
     if not known.exists():
         return
     addrs = [str(node.mgmt) for node in alloc.nodes]
@@ -233,7 +196,7 @@ def _write_inventory(
     outside: IPv4Address | None = None,
 ):
     # The known_hosts file is shared with the SSH wait, so accepted keys are reused.
-    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, _known_hosts(), outside)
+    inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, known_hosts(), outside)
     path = d / "inventory.yml"
     _atomic(path, yaml.safe_dump(inv, sort_keys=False))
     return path
@@ -318,7 +281,7 @@ def cmd_down(args, runner: Runner) -> int:
                 f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
             ) from None
     if alloc is not None and cfg is not None:
-        _forget_host_keys(runner, alloc, _base_env(cfg), _recorded_outside(d))
+        _forget_host_keys(runner, alloc, cfg.base_env(), _recorded_outside(d))
     # Remove the directory first: a failed rmtree must not leave a freed allocation behind.
     shutil.rmtree(d)
     if alloc is not None:
@@ -389,8 +352,8 @@ def cmd_up(args, runner: Runner) -> int:
         cfg,
         pcfg,
         runner,
-        _known_hosts(),
-        _base_env(cfg),
+        known_hosts(),
+        cfg.base_env(),
         measurement=spec.measurement,
         lab_memory_mib=spec.memory_mib(),
     )
@@ -402,7 +365,7 @@ def cmd_up(args, runner: Runner) -> int:
         raise ConfigError(
             f"cannot read {cfg.ssh_public_key}: {e.strerror or 'I/O error'}", "ssh_public_key"
         ) from None
-    _tofu_root(pcfg.name)
+    tofu_root(pcfg.name)
     site = _site_playbook()
     pool_dir = _kvm_pool_path(runner, pcfg, cfg) if pcfg.name == "kvm" else None
 
@@ -435,14 +398,14 @@ def cmd_check(args, runner: Runner) -> int:
         except ConfigError:
             # The gate prints the fail line that names the variable.
             pass
-    env = _base_env(cfg)
+    env = cfg.base_env()
     # Without a spec there is no lab to ask about, which is what `olab check` always did.
     spec = load_spec(Path(args.file)) if args.file else None
     results = gate(
         cfg,
         pcfg,
         runner,
-        _known_hosts(),
+        known_hosts(),
         env,
         measurement=spec.measurement if spec else False,
         lab_memory_mib=spec.memory_mib() if spec else 0,
@@ -463,7 +426,7 @@ def cmd_check(args, runner: Runner) -> int:
     for step in steps:
         results += [
             r
-            for r in check_step(step, raw, token, runner, _known_hosts(), env)
+            for r in check_step(step, raw, token, runner, known_hosts(), env)
             if r.status == "warn"
         ]
     for r in results:
@@ -522,12 +485,12 @@ def _check_outside_address(spec: Spec, pcfg: ProviderConfig) -> None:
 
 
 def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
-    return libvirt_host.kvm_pool_path(runner, pcfg, cfg, _known_hosts(), _base_env(cfg))
+    return kvm_pool_path(runner, pcfg, cfg, known_hosts(), cfg.base_env())
 
 
 def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir=None) -> None:
     tofu_dir = d / "tofu"
-    _sync_tofu_root(pcfg.name, tofu_dir)
+    sync_tofu_root(pcfg.name, tofu_dir)
     tfvars = render_vars(
         spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key, pool_dir=pool_dir
     )
@@ -535,7 +498,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
 
     chdir = f"-chdir={tofu_dir}"
     apply = ["tofu", chdir, "apply", "-auto-approve", "-input=false"]
-    plain_env = _base_env(cfg)
+    plain_env = cfg.base_env()
     runner.run(["tofu", chdir, "init", "-input=false"], env=tofu_env)
     gw = gateway_component(spec)
     outside_ip = None
@@ -590,10 +553,10 @@ def _pin_numa(runner: Runner, alloc: Allocation, pcfg: ProviderConfig, cfg: Conf
     if pcfg.name != "proxmox":
         return
     host, port = split_port(pcfg.jump_host)
-    argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, _known_hosts())]
+    argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, known_hosts())]
     if port:
         argv += ["-p", port]
-    env = _base_env(cfg)
+    env = cfg.base_env()
     for node in alloc.nodes:
         if node.numa is None or node.vm_id is None:
             continue
@@ -653,7 +616,7 @@ def _prepare_vars(pcfg: ProviderConfig) -> dict:
 def cmd_prepare(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
-    playbook = _home() / "ansible" / f"prepare-{pcfg.name}.yml"
+    playbook = olab_home() / "ansible" / f"prepare-{pcfg.name}.yml"
     if not playbook.is_file():
         raise ConfigError(f"no playbook at {playbook}, check OLAB_HOME")
 
@@ -670,7 +633,7 @@ def cmd_prepare(args, runner: Runner) -> int:
         argv = ["ansible-playbook", "-i", f"{host}:{port}," if port else f"{host},"]
         if user:
             argv += ["-u", user]
-        common = ssh_direct_args(cfg.ssh_private_key, _known_hosts())
+        common = ssh_direct_args(cfg.ssh_private_key, known_hosts())
         argv += ["--ssh-common-args", shlex.join(common)]
 
     root = state_root()
@@ -717,8 +680,8 @@ def cmd_web(args, runner: Runner) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="olab", description=olab.__doc__)
-    p.add_argument("--version", action="version", version=f"olab {olab.__version__}")
+    p = argparse.ArgumentParser(prog="olab", description=olab_doc)
+    p.add_argument("--version", action="version", version=f"olab {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     v = sub.add_parser("validate", help="check a spec file")
