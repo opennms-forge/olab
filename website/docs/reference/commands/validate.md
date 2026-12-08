@@ -30,7 +30,7 @@ It does not check that the `post_deploy` playbooks exist.
 It exits 2 when the spec is wrong, with the file and the field in the message:
 
 ```
-olab: error: lab.yml: components.core.size: 'big' does not match '^c[0-9]+-m[0-9]+(-d[0-9]+)?$'
+olab: error: lab.yml: components.core.resources.memory: '16G': G is a decimal unit, write 16Gi
 ```
 
 ## Examples

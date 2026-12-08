@@ -366,7 +366,7 @@ def test_nic_keys_differ_per_provider():
 
 
 LAB_SPECS = REFERENCE / "lab-specs"
-SPEC_SCHEMA = ROOT / "olab" / "schema" / "spec-v1.json"
+SPEC_SCHEMA = ROOT / "olab" / "schema" / "spec-v2.json"
 
 
 def spec_defs() -> dict:
@@ -384,6 +384,13 @@ def lab_spec_cells(page: str, heading: str | None = None, until: str | None = No
 
 def test_lab_spec_index_lists_the_top_level_fields():
     assert lab_spec_cells("index.md", "## Top level") == set(spec_defs()["properties"])
+
+
+def test_lab_spec_index_names_the_format_version():
+    row = next(
+        r for r in (LAB_SPECS / "index.md").read_text().splitlines() if r.startswith("| `olab` |")
+    )
+    assert f"Must be `{spec_defs()['properties']['olab']['const']}`." in row
 
 
 def test_components_page_lists_the_component_fields():

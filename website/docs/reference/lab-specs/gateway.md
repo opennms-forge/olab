@@ -24,7 +24,9 @@ It has the [component fields](components.md) and one more.
 gw:
   kind: gateway
   version: "1"
-  size: c1-m1
+  resources:
+    cpu: 1
+    memory: 1Gi
   outside: {address: 198.51.100.50/24, gateway: 198.51.100.1, dns: [198.51.100.1]}
 ```
 

@@ -38,9 +38,9 @@ def _kvm_cfg(**changes):
     return dataclasses.replace(cfg, **changes)
 
 
-def test_size_disk_overrides_kind_default(tmp_path):
+def test_resources_disk_overrides_kind_default(tmp_path):
     def m(d):
-        d["components"]["core"]["size"] = "c4-m16-d80"
+        d["components"]["core"]["resources"]["disk"] = "80Gi"
 
     v = _render(tmp_path, spec_file=write_modified(tmp_path, m))
     assert v["nodes"]["core"]["disk_gb"] == 80
@@ -244,7 +244,7 @@ def _gateway_data(outside):
     data["components"]["gw"] = {
         "kind": "gateway",
         "version": "1",
-        "size": "c1-m1",
+        "resources": {"cpu": 1, "memory": "1Gi"},
         "outside": outside,
     }
     return data

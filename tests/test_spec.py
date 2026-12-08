@@ -45,31 +45,130 @@ def test_loads_parsed_size():
     assert (core.size.memory_mib, core.size.vcpu, core.size.disk_gb) == (16384, 4, None)
 
 
-def test_size_with_disk(tmp_path):
+def test_resources_with_disk(tmp_path):
     def m(d):
-        d["components"]["core"]["size"] = "c4-m16-d80"
+        d["components"]["core"]["resources"]["disk"] = "80Gi"
 
     assert _load_modified(tmp_path, m).components["core"].size.disk_gb == 80
 
 
-def test_bad_size_names_path_and_form(tmp_path):
+def test_bad_memory_names_field(tmp_path):
+    def m(d):
+        d["components"]["core"]["resources"]["memory"] = "16G"
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "components.core.resources.memory"
+    assert "write 16Gi" in ei.value.message
+
+
+@pytest.mark.parametrize("key", ["requests", "limits"])
+def test_helm_resources_key_says_why(tmp_path, key):
+    # A Helm chart's requests/limits do not carry over: a VM has one allocation.
+    def m(d):
+        d["components"]["core"]["resources"][key] = {"cpu": 2}
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == f"components.core.resources.{key}"
+    assert "a VM has one fixed allocation" in ei.value.message
+
+
+def test_resources_required(tmp_path):
+    def m(d):
+        del d["components"]["core"]["resources"]
+
+    assert _path_of(tmp_path, m) == "components.core.resources"
+
+
+def test_memory_required(tmp_path):
+    def m(d):
+        del d["components"]["core"]["resources"]["memory"]
+
+    assert _path_of(tmp_path, m) == "components.core.resources.memory"
+
+
+@pytest.mark.parametrize("keep_resources", [True, False])
+def test_leftover_size_names_its_replacement(tmp_path, keep_resources):
+    # A half-done upgrade: olab: 2 is set, but a component still has its size string.
+    def m(d):
+        d["components"]["core"]["size"] = "c4-m16"
+        if not keep_resources:
+            del d["components"]["core"]["resources"]
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "components.core.size"
+    assert ei.value.message == "was replaced by resources: {cpu: 4, memory: 16Gi}"
+
+
+def test_leftover_size_that_is_not_format1_names_resources(tmp_path):
     def m(d):
         d["components"]["core"]["size"] = "xlarge"
 
     with pytest.raises(SpecError) as ei:
         _load_modified(tmp_path, m)
     assert ei.value.path == "components.core.size"
-    assert "'xlarge' does not match" in ei.value.message
+    assert ei.value.message == "was replaced by resources, see the components reference"
 
 
-def test_out_of_bounds_size_names_bound(tmp_path):
+def test_format1_spec_lists_each_replacement(tmp_path):
     def m(d):
-        d["components"]["core"]["size"] = "c0-m16"
+        d["olab"] = 1
+        for c in d["components"].values():
+            c["size"] = "c2-m4-d50"
+            del c["resources"]
+        d["components"]["nl6"]["size"] = "xlarge"
 
     with pytest.raises(SpecError) as ei:
         _load_modified(tmp_path, m)
-    assert ei.value.path == "components.core.size"
-    assert ei.value.message == "'c0-m16': cores must be 1 to 64"
+    assert ei.value.path == "olab"
+    assert "olab: 2" in ei.value.message
+    assert (
+        "components.core.size: c2-m4-d50 becomes resources: {cpu: 2, memory: 4Gi, disk: 50Gi}"
+        in ei.value.message
+    )
+    assert "components.nl6.size: 'xlarge'" in ei.value.message
+
+
+@pytest.mark.parametrize("version", [3, None])
+def test_other_format_versions_get_the_schema_error(tmp_path, version):
+    # The components carry format 1 sizes, so only the version decides which error shows.
+    def m(d):
+        if version is None:
+            del d["olab"]
+        else:
+            d["olab"] = version
+        for c in d["components"].values():
+            c["size"] = "c2-m4"
+            del c["resources"]
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert "format 1" not in ei.value.message
+
+
+@pytest.mark.parametrize(
+    ("components", "line"),
+    [
+        ([{"size": "c2-m4"}], None),
+        ({"core": None}, None),
+        ({"core": {"kind": "opennms-core"}}, None),
+        ({"core": {"size": 4}}, "components.core.size: 4 is not a format 1 size"),
+    ],
+    ids=["components-a-list", "component-null", "component-without-size", "size-not-a-string"],
+)
+def test_format1_spec_of_any_shape_gets_the_format_error(tmp_path, components, line):
+    def m(d):
+        d["olab"] = 1
+        d["components"] = components
+
+    with pytest.raises(SpecError) as ei:
+        _load_modified(tmp_path, m)
+    assert ei.value.path == "olab"
+    assert ei.value.message.startswith("format 1 is no longer read")
+    if line:
+        assert line in ei.value.message
 
 
 def test_disk_gb_field_is_rejected(tmp_path):
@@ -171,7 +270,7 @@ def test_segments_match_schema_enum():
 
     from olab.kinds import SEGMENTS
 
-    schema = json.loads((Path(__file__).parent.parent / "olab/schema/spec-v1.json").read_text())
+    schema = json.loads((Path(__file__).parent.parent / "olab/schema/spec-v2.json").read_text())
     assert schema["$defs"]["network"]["enum"] == list(SEGMENTS)
 
 
@@ -264,7 +363,7 @@ def test_two_metric_stores_rejected(tmp_path):
             d["components"][name] = {
                 "kind": kind,
                 "version": "1",
-                "size": "c2-m4",
+                "resources": {"cpu": 2, "memory": "4Gi"},
                 "networks": ["metrics"],
             }
 
@@ -278,7 +377,7 @@ def test_minion_and_core_on_different_brokers(tmp_path):
         d["components"]["kafka2"] = {
             "kind": "kafka",
             "version": "4.4.0",
-            "size": "c2-m4",
+            "resources": {"cpu": 2, "memory": "4Gi"},
             "networks": ["es"],
         }
         d["components"]["minion"]["networks"] = ["es", "sim"]
@@ -354,13 +453,13 @@ def test_mimir_reached_over_two_segments_rejected(tmp_path):
         d["components"]["core2"] = {
             "kind": "opennms-core",
             "version": "36.0.6",
-            "size": "c4-m16",
+            "resources": {"cpu": 4, "memory": "16Gi"},
             "networks": ["db", "msgbus", "es"],
         }
         d["components"]["mimir"] = {
             "kind": "mimir",
             "version": "3.0.4",
-            "size": "c2-m4",
+            "resources": {"cpu": 2, "memory": "4Gi"},
             "networks": ["metrics", "es"],
         }
 
@@ -403,7 +502,7 @@ def _gw(d, outside=None):
     d["components"]["gw"] = {
         "kind": "gateway",
         "version": "1",
-        "size": "c1-m1",
+        "resources": {"cpu": 1, "memory": "1Gi"},
         "outside": outside if outside is not None else {"address": "dhcp"},
     }
 
@@ -614,14 +713,14 @@ def _sentinel_spec(tmp_path, mutate=None):
     comps["es"] = {
         "kind": "elasticsearch",
         "version": "8.18.2",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["es"],
     }
     comps["core"]["networks"] = ["db", "msgbus", "es"]
     comps["sentinel"] = {
         "kind": "opennms-sentinel",
         "version": "36.0.6",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["db", "msgbus", "es"],
     }
     if mutate is not None:
@@ -679,7 +778,7 @@ def test_sentinel_and_core_on_different_brokers(tmp_path):
         d["components"]["kafka2"] = {
             "kind": "kafka",
             "version": "4.4.0",
-            "size": "c2-m4",
+            "resources": {"cpu": 2, "memory": "4Gi"},
             "networks": ["metrics"],
         }
         d["components"]["sentinel"]["networks"] = ["db", "metrics", "es"]

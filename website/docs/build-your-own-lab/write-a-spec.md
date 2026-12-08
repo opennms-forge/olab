@@ -29,7 +29,9 @@ components:
   core:
     kind: opennms-core
     version: "36.0.6"
-    size: c4-m16
+    resources:
+      cpu: 4
+      memory: 16Gi
     networks: [db, sim]
     vars:
       opennms_jvm_conf: {JAVA_HEAP_SIZE: 8192}
@@ -44,7 +46,9 @@ To use a mirror, set `kafka_url` on the Kafka component:
   kafka:
     kind: kafka
     version: "4.4.0"
-    size: c2-m4
+    resources:
+      cpu: 2
+      memory: 4Gi
     networks: [msgbus]
     vars:
       kafka_url: https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz

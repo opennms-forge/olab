@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "olab deployment spec, version 1",
+  "title": "olab deployment spec, version 2",
   "type": "object",
   "additionalProperties": false,
   "required": ["olab", "name", "components"],
   "properties": {
-    "olab": {"const": 1},
+    "olab": {"const": 2},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,19}$"},
     "description": {"type": "string"},
     "measurement": {"type": "boolean"},
@@ -26,11 +26,16 @@
     "component": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "version", "size"],
+      "required": ["kind", "version", "resources"],
       "properties": {
         "kind": {"type": "string"},
         "version": {"type": "string", "minLength": 1},
-        "size": {"type": "string", "pattern": "^c[0-9]+-m[0-9]+(-d[0-9]+)?$"},
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory"],
+          "properties": {"cpu": {}, "memory": {}, "disk": {}}
+        },
         "count": {"type": "integer", "minimum": 1},
         "networks": {"type": "array", "items": {"$ref": "#/$defs/network"}},
         "routes": {

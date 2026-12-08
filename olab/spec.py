@@ -18,11 +18,11 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from olab.kinds import KINDS, SEGMENTS, Kind
-from olab.sizes import Size, parse_size
+from olab.sizes import ResourceError, Size, format1_resources, parse_resources
 
 
 class SpecError(Exception):
-    """A spec problem. `path` is the location in the spec, e.g. components.core.size."""
+    """A spec problem. `path` is the location in the spec, e.g. components.core.resources.memory."""
 
     def __init__(self, path: str, message: str) -> None:
         super().__init__(path, message)
@@ -118,8 +118,52 @@ def _fmt_path(parts) -> str:
 
 
 def _schema() -> dict:
-    text = resources.files("olab").joinpath("schema", "spec-v1.json").read_text()
+    text = resources.files("olab").joinpath("schema", "spec-v2.json").read_text()
     return json.loads(text)
+
+
+def _reject_size_strings(data: Any) -> None:
+    """Refuse format 1 `size` strings, naming the `resources` block that replaces each one.
+
+    A format 1 spec lists every component's replacement. A format 2 spec that still has a
+    `size` names the first one. Runs before the schema, so `data` may have any shape.
+    """
+    if not isinstance(data, dict) or data.get("olab") not in (1, 2):
+        return
+    components = data.get("components")
+    sizes = [
+        (name, raw["size"])
+        for name, raw in (components.items() if isinstance(components, dict) else ())
+        if isinstance(raw, dict) and "size" in raw
+    ]
+    if data["olab"] == 1:
+        lines = ["format 1 is no longer read, set `olab: 2` and replace each size:"]
+        for name, old in sizes:
+            block = _replacement(old)
+            lines.append(
+                f"  components.{name}.size: {old} becomes resources: {block}"
+                if block
+                else f"  components.{name}.size: {old!r} is not a format 1 size, "
+                "write a resources block"
+            )
+        raise SpecError("olab", "\n".join(lines))
+    if sizes:
+        name, old = sizes[0]
+        block = _replacement(old)
+        raise SpecError(
+            f"components.{name}.size",
+            f"was replaced by resources: {block}"
+            if block
+            else "was replaced by resources, see the components reference",
+        )
+
+
+def _replacement(size: object) -> str | None:
+    """The `resources` block for a format 1 size name, or None when `size` is not one."""
+    try:
+        return format1_resources(size)
+    except (TypeError, ValueError):
+        return None
 
 
 def _check_shape(data: Any) -> None:
@@ -139,6 +183,12 @@ def _check_shape(data: Any) -> None:
         extra = sorted(set(err.instance) - set(err.schema.get("properties", {})))
         if extra:
             parts.append(extra[0])
+            if parts[-2:-1] == ["resources"] and extra[0] in ("requests", "limits"):
+                raise SpecError(
+                    _fmt_path(parts),
+                    "is not a known key, a VM has one fixed allocation: "
+                    "set cpu and memory directly under resources",
+                )
             raise SpecError(_fmt_path(parts), "is not a known key")
     if err.validator == "propertyNames":
         raise SpecError(_fmt_path(parts), err.message)
@@ -370,6 +420,7 @@ def load_spec(path: Path) -> Spec:
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         problem = getattr(e, "problem", None) or "syntax error"
         raise SpecError("", f"not valid YAML{where}: {problem}") from None
+    _reject_size_strings(data)
     _check_shape(data)
 
     components: dict[str, Component] = {}
@@ -381,9 +432,9 @@ def load_spec(path: Path) -> Spec:
                 f"{base}.kind", f"unknown kind {raw['kind']!r}, use one of {sorted(KINDS)}"
             )
         try:
-            size = parse_size(raw["size"])
-        except ValueError as e:
-            raise SpecError(f"{base}.size", str(e)) from None
+            size = parse_resources(raw["resources"])
+        except ResourceError as e:
+            raise SpecError(f"{base}.resources.{e.field}", e.message) from None
         count = raw.get("count", 1)
         if kind.max_count is not None and count > kind.max_count:
             n = kind.max_count

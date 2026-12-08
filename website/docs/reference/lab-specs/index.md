@@ -12,18 +12,20 @@ Errors name the location in the spec, for example `components.core.routes[0].via
 This is `core-single` from the catalog, a whole spec:
 
 ```yaml
-olab: 1
+olab: 2
 name: core-single
 description: PostgreSQL 18, Horizon Core 36.0.6 and nl6.
 components:
-  database: {kind: postgresql, version: "18", size: c2-m4, networks: [db]}
+  database: {kind: postgresql, version: "18", resources: {cpu: 2, memory: 4Gi}, networks: [db]}
   core:
     kind: opennms-core
     version: "36.0.6"
-    size: c4-m16
+    resources:
+      cpu: 4
+      memory: 16Gi
     networks: [db, sim]
     routes: [{via: nl6}]
-  nl6: {kind: nl6, version: "0.40.2", size: c2-m4, networks: [sim]}
+  nl6: {kind: nl6, version: "0.40.2", resources: {cpu: 2, memory: 4Gi}, networks: [sim]}
 external: {}
 post_deploy: []
 ```
@@ -32,7 +34,7 @@ post_deploy: []
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
-| `olab` | yes | integer | Spec format version. Must be `1`. |
+| `olab` | yes | integer | Spec format version. Must be `2`. |
 | `name` | yes | string | Deployment name. Matches `^[a-z][a-z0-9-]{0,19}$`. Prefixes every VM name and names the state directory. |
 | `description` | no | string | Free text. Default empty. |
 | `measurement` | no | boolean | The lab is a measurement: the hypervisor must not move it or reclaim from it while it runs. Default `false`. See [Measurement labs](#measurement-labs). |
@@ -82,7 +84,7 @@ Run [`olab down`](../commands/down.md) first.
 
 ## The parts
 
-- [Components](components.md): the VMs of the lab, their kinds, their sizes and how olab wires them.
+- [Components](components.md): the VMs of the lab, their kinds, their resources and how olab wires them.
 - [Networks and routes](networks.md): the lab networks a component joins and its static routes.
 - [Gateway](gateway.md): the fields of a `gateway` component.
 - [Monitoring](monitoring.md): the fields of a `monitoring` component.

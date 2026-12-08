@@ -4,6 +4,36 @@ sidebar_position: 2
 
 # Upgrade notes
 
+## 0.11.0: `size` becomes `resources`
+
+olab 0.11.0 reads spec format 2 only.
+Set `olab: 2` and replace each component's `size` string with a `resources` block in Kubernetes units.
+
+```yaml
+# 0.10
+olab: 1
+components:
+  database: {kind: postgresql, version: "18", size: c2-m4-d50, networks: [db]}
+  core:
+    kind: opennms-core
+    version: "36.0.6"
+    size: c4-m16
+
+# 0.11
+olab: 2
+components:
+  database: {kind: postgresql, version: "18", resources: {cpu: 2, memory: 4Gi, disk: 50Gi}, networks: [db]}
+  core:
+    kind: opennms-core
+    version: "36.0.6"
+    resources:
+      cpu: 4
+      memory: 16Gi
+```
+
+`olab validate -f` on a format 1 spec prints the replacement for every component.
+[Resources](../reference/lab-specs/components.md#resources) lists the keys and units.
+
 ## 0.7.0: `outside` moves to a gateway
 
 olab 0.7.0 moved `outside` from the `monitoring` component to a `gateway` component.

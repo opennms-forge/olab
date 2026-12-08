@@ -215,10 +215,10 @@ def _check_fit(spec: Spec, cfg: ProviderConfig) -> None:
         size = comp.size
         if size.vcpu > max_cpus or size.memory_mib > max_mem:
             raise AllocationError(
-                f"components.{comp.name}.size: {size.vcpu} vCPUs and "
+                f"components.{comp.name}.resources: {size.vcpu} vCPUs and "
                 f"{size.memory_mib // 1024} GiB do not fit one NUMA node of "
                 f"providers.{cfg.name}.numa (largest node: {max_cpus} CPUs, "
-                f"{max_mem // 1024} GiB); shrink the size or remove providers.{cfg.name}.numa"
+                f"{max_mem // 1024} GiB); shrink the resources or remove providers.{cfg.name}.numa"
             )
 
 

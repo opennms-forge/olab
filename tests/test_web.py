@@ -81,7 +81,7 @@ def _edit(path: Path, mutate) -> None:
     path.write_text(json.dumps(data))
 
 
-def test_sizes_come_from_tfvars_with_the_kind_default_disk(dep):
+def test_resources_come_from_tfvars_with_the_kind_default_disk(dep):
     core = _vm(build_model(dep, _proxmox()), "core")
     # c4-m16 without -d, opennms-core default disk 40 GB.
     assert (core["vcpu"], core["memory_gib"], core["disk_gb"]) == (4, 16, 40)

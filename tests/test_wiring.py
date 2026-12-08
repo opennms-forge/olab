@@ -290,13 +290,13 @@ def _sentinel(tmp_path, mutate=None):
     comps["es"] = {
         "kind": "elasticsearch",
         "version": "8.18.2",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["es"],
     }
     comps["sentinel"] = {
         "kind": "opennms-sentinel",
         "version": "36.0.6",
-        "size": "c2-m4",
+        "resources": {"cpu": 2, "memory": "4Gi"},
         "networks": ["db", "msgbus", "es"],
     }
     if mutate is not None:
