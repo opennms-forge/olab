@@ -15,7 +15,8 @@ from olab.config import Config, ProviderConfig
 from olab.nics import nic_name
 from olab.run import RunError, Runner
 from olab.spec import Spec, gateway_component
-from olab.sshargs import split_port, ssh_direct_args
+from olab.sshargs import SSH_ATTEMPTS, SSH_DELAY, split_port, ssh_direct_args
+from olab.state import known_hosts
 from olab.tofu import _mac
 
 _sleep = time.sleep
@@ -84,8 +85,6 @@ def outside_address(
     env: dict[str, str],
 ) -> IPv4Address | None:
     """Return the outside address of the gateway, or None without one."""
-    from olab.cli import SSH_ATTEMPTS, SSH_DELAY, _known_hosts
-
     comp = gateway_component(spec)
     if comp is None or comp.outside is None:
         return None
@@ -108,7 +107,7 @@ def outside_address(
         try:
             if pcfg.name == "kvm":
                 host, port = split_port(pcfg.jump_host)
-                argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, _known_hosts())]
+                argv = ["ssh", *ssh_direct_args(cfg.ssh_private_key, known_hosts())]
                 if port:
                     argv += ["-p", port]
                 argv += [host, "virsh", "domifaddr", node.hostname, "--source", "agent"]

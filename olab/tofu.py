@@ -9,18 +9,43 @@ the CLI passes that as TF_VAR_proxmox_api_token.
 from __future__ import annotations
 
 import hashlib
+import shutil
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from olab.allocate import Allocation
-from olab.config import ProviderConfig
+from olab.config import ConfigError, ProviderConfig
 from olab.gateway import gateway_boot
 from olab.image import BASE_IMAGE
 from olab.spec import Component, Outside, Spec, gateway_component
+from olab.state import olab_home
 from olab.wiring import nic_name, routes
 
 ADMIN_USER = "olab"
+# The file render_vars' result is written to, in the deployment's OpenTofu directory.
+TFVARS = "olab.auto.tfvars.json"
+
+
+def tofu_root(provider: str) -> list[Path]:
+    """The .tf files of the provider's OpenTofu root under OLAB_HOME; ConfigError without any."""
+    src = olab_home() / "providers" / provider
+    files = sorted(src.glob("*.tf"))
+    if not files:
+        raise ConfigError(f"no OpenTofu root at {src}, check OLAB_HOME")
+    return files
+
+
+def sync_tofu_root(provider: str, dest: Path) -> None:
+    """Copy the provider root's .tf files into the deployment. State and .terraform stay."""
+    files = tofu_root(provider)
+    src = files[0].parent
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copyfile(f, dest / f.name)
+    lock = src / ".terraform.lock.hcl"
+    if lock.is_file() and not (dest / lock.name).exists():
+        shutil.copyfile(lock, dest / lock.name)
 
 
 def _mac(deployment: str, node_key: str, index: int, provider: str = "kvm") -> str:

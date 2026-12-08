@@ -151,7 +151,7 @@ def test_connect_retrieve_content_fault_is_mapped(monkeypatch):
 
 
 def test_connect_and_close(monkeypatch):
-    si = SimpleNamespace(RetrieveContent=lambda: SimpleNamespace())
+    si = SimpleNamespace(RetrieveContent=SimpleNamespace)
     _smart_connect(monkeypatch, si)
     disconnected = []
     monkeypatch.setattr(pyvim, "Disconnect", disconnected.append)

@@ -138,6 +138,11 @@ class Config:
                 f"providers.{name}",
             ) from None
 
+    def base_env(self) -> dict[str, str]:
+        """The process environment without any provider's secret variable."""
+        names = {p.secret_env for p in self.providers.values() if p.secret_env}
+        return {k: v for k, v in os.environ.items() if k not in names}
+
 
 def _schema() -> dict:
     text = resources.files("olab").joinpath("schema", "config-v1.json").read_text()

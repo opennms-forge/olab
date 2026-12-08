@@ -309,9 +309,9 @@ def test_rehearse_runs_init_and_plan_in_a_temp_dir(lab):
     result = rehearse(cfg, cfg.provider("proxmox"), TOKEN, r)
     calls = r.non_ssh()
     assert [c[0][2] for c in calls] == ["init", "plan"]
-    dirs = {Path(c[0][1].removeprefix("-chdir=")) for c in calls}
-    assert len(dirs) == 1
-    assert not dirs.pop().parent.exists()
+    # Unpacking fails unless init and plan ran in one directory.
+    (workdir,) = {Path(c[0][1].removeprefix("-chdir=")) for c in calls}
+    assert not workdir.parent.exists()
     assert all(c[1]["TF_VAR_proxmox_api_token"] == TOKEN for c in calls)
     assert result.status == "pass"
     assert result.message == "tofu plan succeeded for one VM"

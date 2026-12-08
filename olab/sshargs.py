@@ -11,6 +11,10 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+# How long olab waits for a booted VM to answer: SSH_ATTEMPTS tries, SSH_DELAY seconds apart.
+SSH_ATTEMPTS = 60
+SSH_DELAY = 5.0
+
 
 def _options(private_key: Path, known_hosts: Path) -> list[str]:
     return [
