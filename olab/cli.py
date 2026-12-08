@@ -709,6 +709,7 @@ def cmd_web(args, runner: Runner) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        # Ctrl-C is how a user stops olab web; it is not an error, and finally closes the socket.
         pass
     finally:
         server.server_close()
