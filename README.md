@@ -37,14 +37,14 @@ Download the wrapper from the release:
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://code.no42.org/no42/olab/releases/download/v0.11.1/olab
+curl -fsSL -o ~/.local/bin/olab https://code.no42.org/no42/olab/releases/download/v0.12.0/olab
 chmod 0755 ~/.local/bin/olab
 ```
 
 To check the download, compare it with the checksums of the release:
 
 ```sh
-curl -fsSL -o /tmp/checksums.txt https://code.no42.org/no42/olab/releases/download/v0.11.1/checksums.txt
+curl -fsSL -o /tmp/checksums.txt https://code.no42.org/no42/olab/releases/download/v0.12.0/checksums.txt
 (cd ~/.local/bin && grep ' olab$' /tmp/checksums.txt | sha256sum -c -)
 ```
 
