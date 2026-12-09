@@ -12,6 +12,7 @@ Reference the issue in the pull request with `Closes #<number>`.
 
 Install [mise](https://mise.run), then run `make setup` once; it installs the pinned tools and the locked Python environment.
 Run `make help` for the development targets.
+A new component kind follows the steps in [Add a component kind](website/docs/build-your-own-lab/add-a-kind.md).
 Run `make check` before you push.
 CI runs it together with `make image-smoke`, and a pull request needs both green.
 `main` takes no direct pushes.

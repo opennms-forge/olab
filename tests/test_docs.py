@@ -3,6 +3,7 @@
 """Guards for the user docs in website/docs: plain Markdown that names real commands."""
 
 import contextlib
+import dataclasses
 import io
 import itertools
 import json
@@ -15,7 +16,7 @@ import yaml
 
 from olab import checks, config, vsphere_host
 from olab.cli import _parser
-from olab.kinds import KINDS
+from olab.kinds import KINDS, Kind
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "website" / "docs"
@@ -460,6 +461,31 @@ def test_guides_exist():
         assert (GUIDES / name).is_file(), name
     numa = (GUIDES / "numa-placement.md").read_text()
     assert "../reference/configuration/config-file.md" in numa
+
+
+ADD_A_KIND = GUIDES / "add-a-kind.md"
+
+
+def test_add_a_kind_lists_every_kind_field():
+    text = section(ADD_A_KIND.read_text(), "## 2. Register the kind")
+    assert set(first_cells(text)) == {f.name for f in dataclasses.fields(Kind)}
+
+
+def test_add_a_kind_names_existing_code():
+    """Private and constant names on the page, and any name given as `name` in `file.py`."""
+    text = re.sub(r"^ *```.*?^ *```$", "", ADD_A_KIND.read_text(), flags=re.M | re.S)
+
+    def defined(name: str, sources: list[Path]) -> bool:
+        return any(re.search(rf"^(def )?{name}\b", p.read_text(), re.M) for p in sources)
+
+    package = sorted((ROOT / "olab").glob("*.py"))
+    names = re.findall(r"`(_[a-z0-9_]+|_?[A-Z][A-Z_]+)`", text)
+    placed = re.findall(r"`(\w+)` in `((?:olab|tests)/\w+\.py)`", text)
+    assert len(set(names)) >= 8 and len(placed) >= 5, "the test reads nothing"
+    for name in names:
+        assert defined(name, package), f"{name} is not defined in olab/"
+    for name, path in placed:
+        assert defined(name, [ROOT / path]), f"{name} is not defined in {path}"
 
 
 README_SECTIONS = [
