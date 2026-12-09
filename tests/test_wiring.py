@@ -39,7 +39,7 @@ def test_pg_hba(tmp_path):
 def test_nl6_interface(tmp_path):
     v = host_vars(*_setup(tmp_path)[:2])["core-single-nl6"]
     assert v["nl6_net_interface"] == "ens19"
-    assert v["nl6_version"] == "0.40.2"
+    assert v["nl6_version"] == "0.41.0"
 
 
 def test_nl6_interface_kvm(tmp_path):

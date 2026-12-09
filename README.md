@@ -41,7 +41,7 @@ The user documentation lives in `website/docs`.
 `make docs-serve` previews it as a site on your machine.
 
 - [Quickstart](website/docs/quickstart/kvm.md): from nothing to a first lab, one page per hypervisor.
-- [Build your own lab](website/docs/build-your-own-lab/catalog.md): the catalog of ready-made specs, and how to write a spec, add a gateway or a monitoring VM and pin VMs to NUMA nodes.
+- [Build your own lab](website/docs/build-your-own-lab/catalog.md): the catalog of ready-made specs, and how to write a spec, add a gateway or a monitoring VM, pin VMs to NUMA nodes and [add a component kind](website/docs/build-your-own-lab/add-a-kind.md).
 - [Reference](website/docs/reference/commands/index.md): every `olab` command, every key of the [config file](website/docs/reference/configuration/config-file.md) and every field of a [lab spec](website/docs/reference/lab-specs/index.md).
 - [Operations](website/docs/operations/pin-the-version.md): pin the olab version, [upgrade notes](website/docs/operations/upgrade-notes.md) and [known limitations](website/docs/operations/known-limitations.md).
 
