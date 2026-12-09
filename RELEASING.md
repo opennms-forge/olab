@@ -6,6 +6,8 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 
 1. Ensure CI on `main` is green.
 2. Open a PR that sets `__version__` in `olab/__init__.py` and `DEFAULT_VERSION` in `bin/olab` to `X.Y.Z` (`chore(release): vX.Y.Z`) and merge it.
+   The same PR moves the release download URLs to `vX.Y.Z`: two in the `README.md` install section and one in step 1 of each quickstart page.
+   A test fails until they match `__version__`.
 3. Run `RELEASE-CHECKLIST.md` on a Proxmox host and on a KVM host, and record each run in its History table.
 4. Tag the merged bump commit: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
 5. The `release` workflow runs the gates, then checks that the tag matches `__version__` (`make check-version`), runs the identifier guard with the `OLAB_DENYLIST` secret, and smoke-tests the image for `linux/amd64` and `linux/arm64`.
@@ -13,6 +15,7 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 6. It then builds the wheel, sdist and an SBOM, signs them, and pushes one manifest list for `linux/amd64` and `linux/arm64` to `code.no42.org/no42/olab`.
    Stable tags get the image tags `X.Y.Z`, `X.Y` and `latest`.
    It creates the Forgejo release with these files attached:
+   - `olab`, the wrapper script
    - `olab-<version>-py3-none-any.whl` and `olab-<version>.tar.gz`
    - `checksums.txt`
    - `checksums.txt.sigstore.json`

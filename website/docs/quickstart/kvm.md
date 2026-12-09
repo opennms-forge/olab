@@ -22,12 +22,12 @@ At the end you have OpenNMS Horizon Core, PostgreSQL and the nl6 network simulat
 
 ## 1. Install olab
 
-olab ships as a container image, run by a small wrapper script.
-From a checkout of the olab repository:
+olab ships as a container image, run by a small wrapper script that you download from the release:
 
 ```sh
 mkdir -p ~/.local/bin
-install -m 0755 bin/olab ~/.local/bin/olab
+curl -fsSL -o ~/.local/bin/olab https://code.no42.org/no42/olab/releases/download/v0.11.1/olab
+chmod 0755 ~/.local/bin/olab
 docker login code.no42.org
 olab --version
 ```

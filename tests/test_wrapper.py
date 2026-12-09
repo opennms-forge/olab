@@ -129,3 +129,9 @@ def test_web_forwards_the_vsphere_password_variable(tmp_path):
     # Only the name: docker reads the value from the caller's environment.
     assert args[args.index("VSPHERE_PASSWORD") - 1] == "-e"
     assert not [a for a in args if a.startswith("VSPHERE_PASSWORD=")]
+
+
+def test_release_build_ships_the_wrapper():
+    # The release pipelines upload every file in dist/, so the copy is all it takes.
+    makefile = (Path(__file__).parent.parent / "Makefile").read_text()
+    assert "\t@install -m 0755 bin/olab dist/olab\n" in makefile
