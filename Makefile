@@ -137,8 +137,11 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 
 # `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline
 # runs `make checksums` again after the SBOM steps, so the sums never list it.
+# The wrapper is a release asset, so nobody needs a checkout to install olab. That second
+# `make checksums` is also what adds it to the sums.
 release-build::
 	@rm -f dist/.gitignore
+	@install -m 0755 bin/olab dist/olab
 
 # The site packages are installed by the targets that need them, not by `make setup`: every CI job
 # runs setup, the release job with its tokens included, and only `make check` builds the site.

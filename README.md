@@ -20,13 +20,36 @@ Each page takes you from nothing to a running first lab.
 
 ## Install
 
-olab runs from a container image, so you need Docker and the wrapper `bin/olab`.
-Copy the wrapper onto your `PATH` from a checkout of this repository:
+olab runs from a container image, started by the wrapper script `olab`.
+The wrapper needs:
+
+- Linux or macOS.
+  Windows is not supported.
+- Docker.
+  Podman and rootless Docker work too.
+- `curl`, for the download below.
+- `~/.local/bin` on your `PATH`.
+- An `amd64` or `arm64` machine.
+
+The [commands reference](website/docs/reference/commands/index.md#files) lists the files the wrapper mounts and the directory to run it from.
+
+Download the wrapper from the release:
 
 ```sh
 mkdir -p ~/.local/bin
-install -m 0755 bin/olab ~/.local/bin/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.12.0/olab
+chmod 0755 ~/.local/bin/olab
 ```
+
+To check the download, compare it with the checksums of the release:
+
+```sh
+curl -fsSL -o /tmp/checksums.txt https://github.com/opennms-forge/olab/releases/download/v0.12.0/checksums.txt
+(cd ~/.local/bin && grep ' olab$' /tmp/checksums.txt | sha256sum -c -)
+```
+
+A good download prints `olab: OK`.
+No output means the checksums have no line for the wrapper, which is not a pass.
 
 The wrapper runs `ghcr.io/opennms-forge/olab` with the tag it was released with, for `linux/amd64` and `linux/arm64`.
 The image is public, so the first run pulls it without a login:

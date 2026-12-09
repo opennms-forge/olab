@@ -8,6 +8,8 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 
 1. Sync the upstream release into `main`.
    The sync brings the `chore(release): vX.Y.Z` commit, which sets `__version__` in `olab/__init__.py` and `DEFAULT_VERSION` in `bin/olab`.
+   That commit also moves the release download URLs in `README.md` and the quickstart pages to `vX.Y.Z`.
+   Keep `github.com/opennms-forge/olab` as their host when you resolve the merge; a test fails otherwise.
 2. Ensure the `ci` and `preview` runs of that commit on `main` are green.
 3. Tag the commit on GitHub: `git push github <commit>:refs/tags/vX.Y.Z`.
    The tag is created on GitHub only and is lightweight, because a clone that also holds the upstream tag `vX.Y.Z` cannot hold a second tag of that name.
@@ -16,6 +18,7 @@ Versions follow [SemVer](https://semver.org/), derived from Conventional Commits
 5. It then builds the wheel, sdist and an SBOM, signs them, and pushes one manifest list for `linux/amd64` and `linux/arm64` to `ghcr.io/opennms-forge/olab`.
    Stable tags get the image tags `X.Y.Z`, `X.Y` and `latest`.
    It creates a **draft** GitHub Release with these files attached:
+   - `olab`, the wrapper script
    - `olab-<version>-py3-none-any.whl` and `olab-<version>.tar.gz`
    - `checksums.txt`
    - `checksums.txt.sigstore.json`

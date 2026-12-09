@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import olab
 from olab import checks, config, vsphere_host
 from olab.cli import _parser
 from olab.kinds import KINDS, Kind
@@ -134,6 +135,45 @@ def test_quickstart_shape(name):
     assert len(lines) <= 90, f"{name}.md has {len(lines)} lines, the limit is 90"
     for word in FOREIGN[name]:
         assert word not in text, f"{name}.md names {word}"
+
+
+INSTALL_PAGES = [ROOT / "README.md", *(DOCS / "quickstart" / f"{n}.md" for n in sorted(FOREIGN))]
+
+
+def release_base() -> str:
+    """Where this repository serves the assets of the current release.
+
+    The host and the repository come from the release badge in the README, which the fork
+    points at itself. A page that downloads from another repository gets that one's wrapper,
+    and with it that one's image.
+    """
+    badge = re.search(r"\]\((https://[^)\s]+)/releases/latest\)", (ROOT / "README.md").read_text())
+    assert badge, "the README has no release badge"
+    return f"{badge[1]}/releases/download/v{olab.__version__}"
+
+
+@pytest.mark.parametrize("page", INSTALL_PAGES, ids=lambda p: p.name)
+def test_install_downloads_the_released_wrapper(page):
+    blocks = "\n".join(fenced_blocks(page, "sh"))
+    base = release_base()
+    urls = re.findall(r"https://\S+/releases/download/\S+", blocks)
+    assert urls and all(u.startswith(f"{base}/") for u in urls), f"{page.name}: {urls}"
+    assert blocks.count(f"curl -fsSL -o ~/.local/bin/olab {base}/olab\n") == 1
+    assert "chmod 0755 ~/.local/bin/olab" in blocks
+    assert "0755 bin/olab" not in blocks, f"{page.name} still installs from a checkout"
+
+
+def test_readme_says_what_a_good_checksum_prints():
+    # BSD sha256sum prints nothing and exits 0 when no line matches, so silence is not a pass.
+    assert "`olab: OK`" in section((ROOT / "README.md").read_text(), "## Install")
+
+
+def test_readme_lists_what_the_wrapper_needs():
+    text = section((ROOT / "README.md").read_text(), "## Install")
+    for word in ("Linux", "macOS", "Windows is not supported", "Docker", "Podman", "curl", "PATH"):
+        assert word in text, word
+    assert "amd64" in text and "arm64" in text
+    assert "website/docs/reference/commands/index.md" in text
 
 
 def prose_lines(path: Path) -> set[str]:
