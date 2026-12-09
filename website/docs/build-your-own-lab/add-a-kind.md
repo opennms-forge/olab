@@ -244,3 +244,4 @@ State in the pull request which provider you ran it on and what you checked.
 
 - [Components](../reference/lab-specs/components.md) lists every kind and what olab wires.
 - [Write a spec](write-a-spec.md) covers `vars` and post-deploy playbooks, which change one lab without a new kind.
+- [Tune a component](write-a-spec.md#tune-a-component) shows a JVM setting and the Pollerd and Collectd thread pools.
