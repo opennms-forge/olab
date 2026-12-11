@@ -9,7 +9,7 @@ collections:
     version: 41c30e276ddf611672884f0a0c197c135c7863cb  # v0.41.0
 
   - name: community.postgresql
-    version: "5.1.4"
+    version: "5.1.5"
   # `olab prepare --provider vmware`: folder, OVA deploy, template.
   - name: community.vmware
     version: "7.0.0"
