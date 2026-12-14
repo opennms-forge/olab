@@ -56,6 +56,9 @@ gw:
 ```
 
 olab learns a DHCP address after `tofu apply` and looks it up again on every `olab up`.
+`address: dhcp` needs a DHCP server on the outside network.
+On vSphere without one, `olab up` stops after 5 minutes with an error that names the missing lease.
+Give the gateway a fixed address with `gateway` and `dns` on such a network.
 The [gateway fields](../reference/lab-specs/gateway.md) list the rules for a fixed address and what the firewall lets in.
 The gateway also hardens sshd.
 

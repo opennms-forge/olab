@@ -437,6 +437,79 @@ def test_up_vmware_gateway_lab_without_jump_host(lab, monkeypatch):
     assert json.loads(endpoints.read_text())["jump_host"] == "olab@192.0.2.10"
 
 
+def _gateway_apply_fails(gw: str = "tainted", address: str = 'vsphere_virtual_machine.vm["gw"]'):
+    """A runner whose targeted gateway apply fails, with the gateway VM `gw` in tofu's state.
+
+    `gw` is "tainted" (a create that failed after the VM existed), "healthy" (a VM from an
+    earlier `olab up`), "other-tainted" (healthy, beside a lab VM an earlier full apply left
+    tainted), "absent" or "unreadable" (`tofu show` fails).
+    """
+
+    def fails(argv):
+        targeted = "apply" in argv and any(a.startswith("-target=") for a in argv)
+        return targeted or (gw == "unreadable" and "show" in argv)
+
+    def show(argv):
+        if gw == "absent":
+            return json.dumps({"format_version": "1.0"})
+        vm = {"address": address, "type": "vsphere_virtual_machine", "values": {}}
+        if gw == "tainted":
+            vm["tainted"] = True
+        vms = [vm]
+        if gw == "other-tainted":
+            core = 'vsphere_virtual_machine.vm["core"]'
+            vms.append({"address": core, "type": "vsphere_virtual_machine", "tainted": True})
+        return json.dumps({"values": {"root_module": {"resources": vms}}})
+
+    return FakeRunner(fail_on=fails, stdout={"tofu": show})
+
+
+def _state_calls(r):
+    return [a for a, _, _ in r.calls if a[0] == "tofu" and "show" in a]
+
+
+def test_up_vmware_dhcp_gateway_gets_no_lease(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"])
+    r = _gateway_apply_fails()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    last = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "the gateway gw got no DHCP lease on PG-LAB-OUT within 5 minutes" in last
+    assert "components.gw.outside.address" in last
+    assert "is partially created" in last
+    assert [a[-2:] for a in _state_calls(r)] == [["show", "-json"]]
+
+
+@pytest.mark.parametrize("gw", ["absent", "healthy", "other-tainted", "unreadable"])
+def test_up_vmware_dhcp_gateway_other_failure_unchanged(lab, monkeypatch, capsys, gw):
+    """A VM never created, one from an earlier `olab up` the apply did not touch (also when
+    another lab VM is tainted), or a state that cannot be read: tofu's own error stands."""
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"])
+    r = _gateway_apply_fails(gw)
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    err = capsys.readouterr().err
+    assert "tofu exited with code 3; deployment lab is partially created" in err
+    assert "DHCP" not in err
+
+
+def test_up_vmware_static_gateway_apply_fails(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"], STATIC_OUT)
+    r = _gateway_apply_fails()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    assert "DHCP" not in capsys.readouterr().err
+    assert _state_calls(r) == []
+
+
+def test_up_proxmox_gateway_apply_fails_unchanged(lab, capsys):
+    spec, _ = _gateway_up(lab)
+    r = _gateway_apply_fails(address='proxmox_virtual_environment_vm.vm["gw"]')
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 1
+    assert "DHCP" not in capsys.readouterr().err
+    assert _state_calls(r) == []
+
+
 def test_up_vmware_without_jump_host_refuses_a_spec_without_gateway(lab, monkeypatch, capsys):
     _vmware_without_jump_host(lab, monkeypatch)
     r = FakeRunner()

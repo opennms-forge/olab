@@ -33,10 +33,24 @@ from olab.outside import OutsideAddressError, outside_address
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
-from olab.spec import Spec, SpecError, gateway_component, load_spec, monitoring_component
+from olab.spec import (
+    Component,
+    Spec,
+    SpecError,
+    gateway_component,
+    load_spec,
+    monitoring_component,
+)
 from olab.sshargs import SSH_ATTEMPTS, SSH_DELAY, split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, known_hosts, olab_home, state_root
-from olab.tofu import ADMIN_USER, TFVARS, render_vars, sync_tofu_root, tofu_root
+from olab.tofu import (
+    ADMIN_USER,
+    DHCP_WAIT_MINUTES,
+    TFVARS,
+    render_vars,
+    sync_tofu_root,
+    tofu_root,
+)
 from olab.web import DEFAULT_PORT, WebServer, list_deployments
 
 # The VM resource of each provider root, for a targeted apply of the gateway.
@@ -532,6 +546,53 @@ def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
     return kvm_pool_path(runner, pcfg, cfg, known_hosts(), cfg.base_env())
 
 
+def _apply_gateway(
+    runner: Runner,
+    apply: list[str],
+    pcfg: ProviderConfig,
+    gw: Component,
+    node_key: str,
+    tofu_dir: Path,
+    tofu_env: dict[str, str],
+) -> None:
+    """Apply the gateway VM `node_key` alone, with the `apply` command.
+
+    Raises OutsideAddressError, naming the cure, when a vSphere gateway got no DHCP lease
+    on its outside port group, and RunError for any other failure.
+    """
+    address = _vm_resource(pcfg.name, node_key)
+    try:
+        runner.run([*apply, f"-target={address}"], env=tofu_env)
+    except RunError as e:
+        if pcfg.name != "vmware" or gw.outside is None or not gw.outside.dhcp:
+            raise
+        # The vSphere provider records the VM in state before it waits for the guest
+        # network, and the root sets no tags, custom attributes or customization. So a
+        # gateway VM that this apply left tainted failed in the wait for its lease. A VM
+        # from an earlier `olab up` that this apply never reached is not tainted.
+        try:
+            shown = json.loads(
+                runner.run(
+                    ["tofu", f"-chdir={tofu_dir}", "show", "-json"],
+                    env=tofu_env,
+                    quiet=True,
+                    capture=True,
+                )
+                or "{}"
+            )
+        except (RunError, ValueError):
+            raise e from None
+        resources = shown.get("values", {}).get("root_module", {}).get("resources", [])
+        if not any(r.get("address") == address and r.get("tainted") for r in resources):
+            raise
+        # cmd_up refuses a gateway spec on a provider without an outside network.
+        raise OutsideAddressError(
+            f"the gateway {gw.name} got no DHCP lease on {pcfg.outside.portgroup} within "
+            f"{DHCP_WAIT_MINUTES} minutes; set a fixed components.{gw.name}.outside.address "
+            "with gateway and dns"
+        ) from None
+
+
 def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir=None) -> None:
     tofu_dir = d / "tofu"
     sync_tofu_root(pcfg.name, tofu_dir)
@@ -551,7 +612,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
     else:
         # The lab VMs boot with the gateway as their router and resolver, so it goes first.
         node = next(n for n in alloc.nodes if n.component == gw.name)
-        runner.run([*apply, f"-target={_vm_resource(pcfg.name, node.key)}"], env=tofu_env)
+        _apply_gateway(runner, apply, pcfg, gw, node.key, tofu_dir, tofu_env)
         outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
         # Recorded before the first ssh adds its key, so `olab down` can forget it even
         # when this `up` fails before it writes the endpoints (#187).

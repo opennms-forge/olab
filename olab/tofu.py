@@ -25,6 +25,8 @@ from olab.wiring import nic_name, routes
 ADMIN_USER = "olab"
 # The file render_vars' result is written to, in the deployment's OpenTofu directory.
 TFVARS = "olab.auto.tfvars.json"
+# How long the vSphere root waits for a DHCP outside NIC to get an address, in minutes.
+DHCP_WAIT_MINUTES = 5
 
 
 def tofu_root(provider: str) -> list[Path]:

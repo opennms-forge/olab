@@ -11,7 +11,7 @@ from olab.allocate import allocate
 from olab.config import NumaNode, OutsideNet, load_config
 from olab.image import BASE_IMAGE
 from olab.spec import load_spec
-from olab.tofu import render_vars
+from olab.tofu import DHCP_WAIT_MINUTES, render_vars
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -177,6 +177,12 @@ def test_kvm_tofu_fixture_matches_render(tmp_path):
 def test_kvm_netplan_does_not_rename_nics():
     main_tf = (Path(__file__).parent.parent / "providers" / "kvm" / "main.tf").read_text()
     assert "set-name" not in main_tf.replace("No rename", "")
+
+
+def test_vmware_dhcp_wait_matches_the_root():
+    """olab's no-lease message names the wait the vSphere root sets for a DHCP outside NIC."""
+    main_tf = (ROOT / "providers" / "vmware" / "main.tf").read_text()
+    assert f"outside_dhcp ? {DHCP_WAIT_MINUTES} : 0" in main_tf
 
 
 def test_render_vmware(tmp_path):
