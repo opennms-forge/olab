@@ -6,7 +6,7 @@ from ipaddress import IPv4Network
 import pytest
 
 from olab.engine import engine_gate, engine_subnets
-from tests.helpers import FakeRunner, fake_engine
+from tests.helpers import GLIBC_ERROR, FakeRunner, fake_engine
 
 
 def _engine(compose="5.5.0", mem="17179869184", api="1.51"):
@@ -148,3 +148,74 @@ def test_engine_subnets_without_ipam_config():
 
     runner = FakeRunner(stdout={"docker": respond})
     assert engine_subnets(runner, None) == {IPv4Network("198.51.100.0/24")}
+
+
+IMAGE = "opennms/horizon:36.0.6"
+
+
+def _cpu(arch="x86_64", run_error=GLIBC_ERROR, mem=16 * 1024**3):
+    return FakeRunner(stdout={"docker": fake_engine(mem=mem, arch=arch, run_error=run_error)})
+
+
+def _runs(r):
+    return [argv for argv, _, _ in r.calls if argv[:2] == ["docker", "run"]]
+
+
+def test_cpu_probe_refuses_without_avx2():
+    results = engine_gate(_cpu(), None, 12288, IMAGE)
+    assert (results[-1].key, results[-1].status) == ("providers.compose.cpu", "fail")
+    for text in ("AVX2 (x86-64-v3)", IMAGE, "host on Proxmox", "native amd64 or arm64"):
+        assert text in results[-1].message
+
+
+def test_cpu_probe_passes_with_avx2():
+    r = _cpu(run_error="")
+    results = engine_gate(r, None, 12288, IMAGE)
+    assert (results[-1].key, results[-1].status) == ("providers.compose.cpu", "pass")
+    assert IMAGE in results[-1].message
+    assert _runs(r) == [["docker", "run", "--rm", "--entrypoint", "/bin/true", IMAGE]]
+
+
+@pytest.mark.parametrize("arch", ["aarch64", ""])
+def test_cpu_probe_skipped_off_x86_64(arch):
+    """arm64 images have no CPU floor, and an engine that names no architecture is not probed."""
+    r = _cpu(arch=arch)
+    assert engine_gate(r, None, 12288, IMAGE)[-1].key == "providers.compose.memory"
+    assert _runs(r) == []
+
+
+def test_cpu_probe_skipped_without_image():
+    r = _cpu()
+    assert engine_gate(r, None, 12288)[-1].key == "providers.compose.memory"
+    assert _runs(r) == []
+
+
+def test_cpu_probe_skipped_after_memory_fail():
+    r = _cpu(mem=1)
+    results = engine_gate(r, None, 12288, IMAGE)
+    assert (results[-1].key, results[-1].status) == ("providers.compose.memory", "fail")
+    assert _runs(r) == []
+
+
+def test_cpu_probe_other_failure():
+    """A probe that fails for another reason, such as a pull error, names image and error."""
+    # The Docker CLI ends a daemon error with a hint to its own help.
+    r = _cpu(
+        run_error="Unable to find image locally\n"
+        "docker: Error response from daemon: manifest unknown\n\n"
+        "Run 'docker run --help' for more information"
+    )
+    results = engine_gate(r, None, 12288, IMAGE)
+    assert (results[-1].key, results[-1].status) == ("providers.compose.cpu", "fail")
+    assert IMAGE in results[-1].message
+    assert "manifest unknown" in results[-1].message
+    assert "--help" not in results[-1].message
+    assert "AVX2" not in results[-1].message
+
+
+def test_cpu_probe_says_it_may_pull(capsys):
+    """The probe can pull a large image, so the user learns why the gate takes a while."""
+    engine_gate(_cpu(run_error=""), None, 12288, IMAGE)
+    err = capsys.readouterr().err
+    assert IMAGE in err
+    assert "pull" in err

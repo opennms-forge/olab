@@ -334,6 +334,7 @@ def gate(
     *,
     measurement: bool = False,
     lab_memory_mib: int = 0,
+    cpu_probe_image: str = "",
 ) -> list[CheckResult]:
     """Run the deterministic checks `olab up` needs to pass on a Proxmox, KVM or vSphere host.
 
@@ -341,9 +342,11 @@ def gate(
     environment of each ssh run; pass one without the token variable.
     `measurement` is the lab's own `measurement:`; it adds the checks that lab needs.
     `lab_memory_mib` is what its VMs add up to, which a measurement lab reserves.
+    `cpu_probe_image` is the image a compose engine must be able to start; the other
+    providers ignore it.
     """
     if pcfg.name == "compose":
-        return engine_gate(runner, env, lab_memory_mib)
+        return engine_gate(runner, env, lab_memory_mib, cpu_probe_image)
     if pcfg.name == "kvm":
         return _kvm_gate(cfg, pcfg, runner, known_hosts, env, measurement)
     if pcfg.name == "vmware":

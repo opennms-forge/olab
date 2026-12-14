@@ -21,6 +21,7 @@ from tests.helpers import (
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
     FIXTURE,
+    GLIBC_ERROR,
     OUTSIDE_API,
     POOL_XML,
     ROOT,
@@ -851,6 +852,16 @@ def test_up_compose_memory_short_allocates_nothing(lab, capsys):
     r = FakeRunner(stdout={"docker": fake_engine(mem=1024**3)})
     assert cli.main(["up", "-f", str(FIXTURE), "--provider", "compose"], runner=r) == 2
     assert "providers.compose.memory" in capsys.readouterr().err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def test_up_compose_without_avx2_allocates_nothing(lab, capsys):
+    compose_lab(lab)
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 2
+    err = capsys.readouterr().err
+    assert "providers.compose.cpu" in err
+    assert "AVX2 (x86-64-v3)" in err
     assert not list(lab["state"].rglob("allocation.json"))
 
 

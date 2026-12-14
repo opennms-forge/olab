@@ -9,6 +9,7 @@ from olab.run import RunError
 from tests.helpers import (
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
+    GLIBC_ERROR,
     ROOT,
     TOKEN,
     FakeInventory,
@@ -202,6 +203,23 @@ def test_check_compose_prints_gate_lines(lab, capsys):
         "ok    providers.compose.engine  the engine answers with Docker Engine API 1.51",
         "ok    providers.compose.compose  Docker Compose 5.5.0",
     ]
+
+
+def test_check_compose_spec_without_avx2_fails(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    spec = ROOT / "tests" / "fixtures" / "compose-core-single.yml"
+    assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  providers.compose.cpu" in out
+    assert "opennms/horizon:36.0.6" in out
+
+
+def test_check_compose_without_spec_runs_no_probe(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    assert cli.main(["check", "--provider", "compose"], runner=r) == 0
+    assert not [a for a, _, _ in r.calls if a[:2] == ["docker", "run"]]
 
 
 def test_check_compose_refuses_a_spec_compose_cannot_run(lab, capsys):

@@ -567,6 +567,19 @@ _HELPER_SUFFIX = re.compile(r"-(init|route(-\d+)?)$")
 _IMAGE_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
 
+def cpu_probe_image(spec: Spec) -> str:
+    """The image that shows whether the engine's CPU can run the lab, or "" for none.
+
+    The OpenNMS images are the ones with a CPU floor (x86-64-v3 since UBI 10), and Core,
+    Minion and Sentinel share a base, so the first OpenNMS component in spec order stands
+    for all of them.
+    """
+    for comp in spec.components.values():
+        if comp.kind.name.startswith("opennms-"):
+            return _RECIPES[comp.kind.name].image.format(version=comp.version)
+    return ""
+
+
 def check_spec(spec: Spec) -> None:
     """Raise SpecError, naming the field, for the first feature the compose provider cannot run."""
     gateway = gateway_component(spec)

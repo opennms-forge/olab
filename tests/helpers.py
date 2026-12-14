@@ -284,20 +284,29 @@ def compose_envs(r: FakeRunner) -> list[dict | None]:
     return [env for a, env, _ in r.calls if a in compose_calls(r)]
 
 
+# What glibc prints when a UBI 10 image starts on a CPU below x86-64-v3.
+GLIBC_ERROR = "Fatal glibc error: CPU does not support x86-64-v3"
+
+
 def fake_engine(
     api: str = "1.51",
     compose: str = "5.5.0",
     mem: int = 16 * 1024**3,
     networks: dict[str, list[str]] | None = None,
+    arch: str = "x86_64",
+    run_error: str = "",
 ) -> Callable[[list[str]], str]:
     """Return a responder for `FakeRunner.stdout["docker"]` that plays a container engine.
 
-    It answers the engine API version, the Compose version, the memory in bytes and its
-    networks, given as name to subnets.
+    It answers the engine API version, the Compose version, the memory in bytes, its
+    architecture and its networks, given as name to subnets. A `docker run` fails with
+    `run_error` as its stderr when that is set, and succeeds otherwise.
     """
     networks = networks or {}
 
     def respond(argv: list[str]) -> str:
+        if argv[1] == "run" and run_error:
+            raise RunError(argv, 127, output=run_error)
         if argv[1] == "version":
             return api
         if argv[1:3] == ["network", "ls"]:
@@ -313,6 +322,8 @@ def fake_engine(
             return compose
         if "{{.MemTotal}}" in argv:
             return str(mem)
+        if "{{.Architecture}}" in argv:
+            return arch
         return ""
 
     return respond

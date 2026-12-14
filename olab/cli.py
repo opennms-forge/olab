@@ -344,6 +344,7 @@ def _gate_or_raise(spec: Spec, cfg: Config, pcfg: ProviderConfig, runner: Runner
         cfg.base_env(),
         measurement=spec.measurement,
         lab_memory_mib=spec.memory_mib(),
+        cpu_probe_image=compose.cpu_probe_image(spec),
     )
     if bad := failed(gated):
         raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
@@ -451,6 +452,7 @@ def cmd_check(args, runner: Runner) -> int:
         env,
         measurement=spec.measurement if spec else False,
         lab_memory_mib=spec.memory_mib() if spec else 0,
+        cpu_probe_image=compose.cpu_probe_image(spec) if spec else "",
     )
     raw = yaml.safe_load(
         Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG).expanduser().read_text()

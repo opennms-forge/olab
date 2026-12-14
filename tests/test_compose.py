@@ -9,7 +9,14 @@ import yaml
 
 from olab import cli
 from olab.allocate import PORT_BLOCK_SIZE, allocate
-from olab.compose import check_spec, deploy, endpoints, published, render_project
+from olab.compose import (
+    check_spec,
+    cpu_probe_image,
+    deploy,
+    endpoints,
+    published,
+    render_project,
+)
 from olab.config import ProviderConfig
 from olab.spec import SpecError, load_spec
 from tests.helpers import FakeRunner
@@ -874,3 +881,28 @@ def test_mimir_names_the_address_the_core_reaches(tmp_path):
     config = yaml.safe_load(_file(doc, "metrics", "mimir.yaml"))
     assert config["ingester"]["ring"]["instance_addr"] == addr
     assert config["memberlist"]["advertise_addr"] == addr
+
+
+def test_cpu_probe_image_is_the_core_image():
+    assert cpu_probe_image(load_spec(FIXTURE)) == "opennms/horizon:36.0.6"
+
+
+def test_cpu_probe_image_is_the_first_opennms_component(tmp_path):
+    """Any OpenNMS image will do, as they share a base: the first in spec order is probed."""
+
+    data = yaml.safe_load(KAFKA_FIXTURE.read_text())
+    comps = data["components"]
+    minion = next(k for k, c in comps.items() if c["kind"] == "opennms-minion")
+    comps[minion]["version"] = "36.0.5"
+    data["components"] = {minion: comps.pop(minion), **comps}
+    path = tmp_path / "spec.yml"
+    # Unsorted, as `_spec` would sort the Minion back behind the Core.
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    assert cpu_probe_image(load_spec(path)) == "opennms/minion:36.0.5"
+
+
+def test_cpu_probe_image_none_without_opennms(tmp_path):
+    def database_only(data):
+        data["components"] = {"database": data["components"]["database"]}
+
+    assert cpu_probe_image(_spec(tmp_path, database_only)) == ""

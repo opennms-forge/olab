@@ -73,6 +73,9 @@ The gate checks that the container engine answers with Docker Engine API version
 It then checks that the Docker Compose in the olab image is 2.23.1 or newer.
 With `-f`, it first refuses a spec that a Compose lab cannot run, as `olab up` does.
 It then checks that the engine has as much memory as the lab's containers add up to.
+On an x86_64 engine it then starts the lab's OpenNMS image once to check that the CPU has AVX2 (x86-64-v3).
+The first run pulls that image, which can take a few minutes.
+An arm64 engine, or a lab without an OpenNMS component, skips this check.
 A Compose lab has no mgmt network, so there is no ping sweep.
 
 ## Exit codes
