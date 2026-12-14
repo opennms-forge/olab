@@ -687,7 +687,7 @@ def _route_helpers(node: Node, hops: list[tuple[str, str]]) -> dict[str, dict[st
         name = f"{node.key}-route" if i == 0 else f"{node.key}-route-{i + 1}"
         out[name] = {
             # Pinned by digest, as it runs with NET_ADMIN; Renovate moves tag and digest.
-            "image": "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",  # noqa: E501
+            "image": "busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4",  # noqa: E501
             "network_mode": f"service:{node.key}",
             "cap_add": ["NET_ADMIN"],
             "depends_on": {node.key: {"condition": "service_started", "restart": True}},
