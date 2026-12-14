@@ -3,8 +3,11 @@
 import os
 import pwd
 import re
+import socket
 import subprocess
 from pathlib import Path
+
+import pytest
 
 import olab
 
@@ -17,11 +20,22 @@ def test_wrapper_default_matches_package_version():
     assert m.group(1) == olab.__version__
 
 
-def _run_wrapper(tmp_path, *args, docker_info="", fake_uid=None, ssh_dir=True):
-    """Run bin/olab with a fake docker that prints its run arguments, one per line."""
+def _run_wrapper(
+    tmp_path,
+    *args,
+    docker_info="",
+    fake_uid=None,
+    ssh_dir=True,
+    config="ssh_private_key: ~/.ssh/k\n",
+    system="Darwin",
+    extra_env=None,
+):
+    """Run bin/olab with a fake docker that prints its run arguments, one per line.
+
+    uname reports `system`, and stat reports gid 4242 for any file."""
     home = tmp_path / "home"
     (home / ".config" / "olab").mkdir(parents=True, exist_ok=True)
-    (home / ".config" / "olab" / "config.yml").write_text("ssh_private_key: ~/.ssh/k\n")
+    (home / ".config" / "olab" / "config.yml").write_text(config)
     (home / ".local" / "share" / "olab").mkdir(parents=True, exist_ok=True)
     if ssh_dir:
         (home / ".ssh").mkdir(exist_ok=True)
@@ -39,8 +53,18 @@ def _run_wrapper(tmp_path, *args, docker_info="", fake_uid=None, ssh_dir=True):
             f'#!/bin/sh\n[ "$1" = -u ] && echo {fake_uid} || /usr/bin/id "$@"\n'
         )
         (fake / "id").chmod(0o755)
-    env = {**os.environ, "HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}"}
+    (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
+    (fake / "stat").write_text('#!/bin/sh\n[ "$1 $2 $3" = "-L -c %g" ] && echo 4242\n')
+    for tool in ("uname", "stat"):
+        (fake / tool).chmod(0o755)
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": f"{fake}:{os.environ['PATH']}",
+    }
     env.pop("OLAB_VERSION", None)
+    env.pop("DOCKER_HOST", None)
+    env.update(extra_env or {})
     out = subprocess.run(
         ["sh", str(WRAPPER), *(args or ("--version",))],
         env=env,
@@ -73,6 +97,100 @@ def test_state_owned_by_another_user_stops_with_the_chown_hint(tmp_path):
     _, out = _run_wrapper(tmp_path, fake_uid=os.getuid() + 4242)
     assert out.returncode == 1
     assert "sudo chown -R" in out.stderr
+
+
+COMPOSE_CONFIG = "ssh_private_key: ~/.ssh/k\nproviders:\n  kvm:\n    host: kvm1\n  compose: {}\n"
+
+
+def _socket_mounts(out):
+    args = out.stdout.splitlines()
+    return [args[i + 1] for i, a in enumerate(args) if a == "-v" and "docker.sock" in args[i + 1]]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        COMPOSE_CONFIG,
+        "providers: {compose: {}}\n",
+        "providers: {kvm: {host: kvm1}, compose: {}}\n",
+    ],
+    ids=["block", "flow", "flow-second"],
+)
+def test_mounts_socket_for_compose_provider(tmp_path, config):
+    _, out = _run_wrapper(tmp_path, "up", config=config)
+    assert _socket_mounts(out) == ["/var/run/docker.sock:/var/run/docker.sock"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "providers:\n  kvm:\n    host: kvm1\ncompose:\n  unrelated: 1\n",
+        "providers: {kvm: {host: kvm1}}\ncompose: {unrelated: 1}\n",
+        # The providers block ends at the next top-level key.
+        "providers:\n  kvm:\n    host: kvm1\nnotes:\n  compose: {}\n",
+    ],
+    ids=["block", "flow", "under-later-key"],
+)
+def test_no_socket_without_compose_provider(tmp_path, config):
+    _, out = _run_wrapper(tmp_path, "up", config=config)
+    assert _socket_mounts(out) == []
+    assert "--group-add" not in out.stdout.splitlines()
+
+
+def test_web_gets_no_socket(tmp_path):
+    # No web path runs docker, and the socket is root on the host.
+    _, out = _run_wrapper(tmp_path, "web", config=COMPOSE_CONFIG)
+    assert _socket_mounts(out) == []
+    assert "--group-add" not in out.stdout.splitlines()
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG)
+    assert _socket_mounts(out) == ["/var/run/docker.sock:/var/run/docker.sock"]
+
+
+def test_docker_host_socket_is_mounted_at_the_default_path(tmp_path):
+    env = {"DOCKER_HOST": "unix:///run/user/1000/docker.sock"}
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, extra_env=env)
+    assert _socket_mounts(out) == ["/run/user/1000/docker.sock:/var/run/docker.sock"]
+
+
+def _unix_socket(tmp_path, monkeypatch):
+    """A unix socket file in tmp_path, as a DOCKER_HOST environment."""
+    # Bind by a relative name: tmp_path can exceed the length limit of a socket path.
+    # The file stays after the socket closes.
+    monkeypatch.chdir(tmp_path)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind("docker.sock")
+    return {"DOCKER_HOST": f"unix://{tmp_path / 'docker.sock'}"}
+
+
+def test_socket_group_added_on_linux(tmp_path, monkeypatch):
+    env = _unix_socket(tmp_path, monkeypatch)
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, system="Linux", extra_env=env)
+    args = out.stdout.splitlines()
+    assert args[args.index("--group-add") + 1] == "4242"
+
+
+def test_missing_socket_on_linux_names_the_path(tmp_path):
+    env = {"DOCKER_HOST": f"unix://{tmp_path}/missing.sock"}
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, system="Linux", extra_env=env)
+    assert out.returncode == 1
+    assert out.stderr == (
+        f"olab: no Docker socket at {tmp_path}/missing.sock, "
+        f"start the container engine or set DOCKER_HOST=unix://<path>\n"
+    )
+
+
+def test_socket_group_is_root_on_macos(tmp_path):
+    # The engine runs in a VM, where the socket belongs to root, whatever the host file shows.
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, system="Darwin")
+    args = out.stdout.splitlines()
+    assert args[args.index("--group-add") + 1] == "0"
+
+
+def test_rootless_docker_adds_no_socket_group(tmp_path):
+    info = "[name=seccomp,profile=builtin name=rootless]"
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, docker_info=info)
+    assert _socket_mounts(out) == ["/var/run/docker.sock:/var/run/docker.sock"]
+    assert "--group-add" not in out.stdout.splitlines()
 
 
 def _publish(out):

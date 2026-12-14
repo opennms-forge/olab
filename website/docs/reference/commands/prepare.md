@@ -16,7 +16,7 @@ olab prepare [--provider <name>]
 
 | Option | Required | Default | Meaning |
 |---|---|---|---|
-| `--provider` | no | `default_provider` from the config | The provider to prepare: `proxmox`, `kvm` or `vmware`. |
+| `--provider` | no | `default_provider` from the config | The provider to prepare: `proxmox`, `kvm`, `vmware` or `compose`. |
 
 ## What it does
 
@@ -47,6 +47,11 @@ It creates the VM folder and deploys the image as an OVA.
 It removes the OVA's vApp configuration so clones read cloud-init from guestinfo.
 It then marks the VM as a template and prints its name.
 Put that name into the config as `providers.vmware.template`, or let Check template in the wizard do it.
+
+### Compose
+
+A Compose lab needs no preparation.
+`olab prepare --provider compose` prints that and exits 0.
 
 ## Exit codes
 

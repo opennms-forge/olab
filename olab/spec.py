@@ -203,6 +203,14 @@ def _shared(a: Component, b: Component) -> list[str]:
     return [n for n in a.networks if n in b.networks]
 
 
+def routed_cidr(comp: Component) -> str | None:
+    """CIDR a routing component forwards to, or None if its kind does not route."""
+    kind = comp.kind
+    if kind.routed_cidr_var is None:
+        return None
+    return str(comp.vars.get(kind.routed_cidr_var, kind.routed_cidr_default))
+
+
 def _one_peer(
     components: dict[str, Component], comp: Component, kinds: set[str], label: str, required: bool
 ) -> tuple[str, str] | None:
@@ -479,6 +487,10 @@ def load_spec(path: Path) -> Spec:
             where = f"components.{name}.routes[{i}].via"
             if via is None:
                 raise SpecError(where, f"no component named {r.via!r}")
+            if r.to is None and routed_cidr(via) is None:
+                raise SpecError(
+                    f"components.{name}.routes[{i}]", f"{r.via} has no routed network, set `to`"
+                )
             if not set(comp.networks) & set(via.networks):
                 raise SpecError(where, f"{name} and {r.via} share no internal network")
 

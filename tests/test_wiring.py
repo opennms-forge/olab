@@ -7,7 +7,7 @@ import pytest
 
 from olab.allocate import allocate
 from olab.config import load_config
-from olab.spec import SpecError, load_spec
+from olab.spec import load_spec
 from olab.wiring import host_vars, nic_name, routes
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -72,17 +72,6 @@ def test_spec_vars_win(tmp_path):
 
     v = host_vars(*_setup(tmp_path, mutate=m)[:2])["core-single-core"]
     assert v["opennms_datasource_db_host"] == "203.0.113.9"
-
-
-def test_route_error_when_via_has_no_routed_network(tmp_path):
-    def m(s):
-        s.components["core"].routes[0].via = "database"
-        s.components["core"].routes[0].to = None
-
-    spec, alloc, _ = _setup(tmp_path, mutate=m)
-    with pytest.raises(SpecError) as e:
-        routes(spec, alloc)
-    assert e.value.path == "components.core.routes[0]"
 
 
 def _distributed(tmp_path, provider="proxmox", mutate=None):
@@ -237,6 +226,20 @@ def test_kafka_properties_match_the_pinned_role_defaults():
         pytest.skip("run `make setup` to install the pinned collection")
     role = yaml.safe_load(defaults.read_text())["kafka_server_properties"]
     assert KAFKA_SERVER_PROPERTIES == role
+
+
+def test_remotewrite_version_matches_the_pinned_role_default():
+    """The Compose Core downloads the remote write plugin the opennms_core role installs."""
+    import yaml
+
+    from olab.compose import _REMOTEWRITE_VERSION
+
+    collection = Path(__file__).parent.parent / "build/collections/ansible_collections"
+    defaults = collection / "indigo423/opennms/roles/opennms_core/defaults/main.yml"
+    if not defaults.exists():
+        pytest.skip("run `make setup` to install the pinned collection")
+    role = yaml.safe_load(defaults.read_text())["opennms_remotewrite_version"]
+    assert _REMOTEWRITE_VERSION == str(role)
 
 
 def test_nic_name_vmware():

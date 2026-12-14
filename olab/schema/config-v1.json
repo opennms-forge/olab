@@ -4,8 +4,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "ssh_public_key",
-    "ssh_private_key",
     "providers"
   ],
   "properties": {
@@ -21,7 +19,8 @@
       "enum": [
         "proxmox",
         "kvm",
-        "vmware"
+        "vmware",
+        "compose"
       ]
     },
     "providers": {
@@ -37,11 +36,30 @@
         },
         "vmware": {
           "$ref": "#/$defs/vmware"
+        },
+        "compose": {
+          "$ref": "#/$defs/compose"
         }
       }
     }
   },
   "$defs": {
+    "compose": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "internal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
     "range": {
       "type": "string",
       "pattern": "^[0-9]+-[0-9]+$"

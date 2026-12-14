@@ -50,3 +50,34 @@ The Core reads flows from Elasticsearch and writes its time series to VictoriaMe
 Elasticsearch 8.18.2 runs with the OpenNMS drift plugin, which Horizon 36 needs for flow queries.
 The ten VMs take 25 vCPU, 57 GiB of memory and 340 GiB of disk.
 Like `core-kafka-gateway`, it needs an `outside` network in the provider config, see [Add a gateway](gateway.md).
+
+## compose-core-single
+
+`catalog/compose-core-single.yml` runs the `core-single` lab as containers on the `compose` provider.
+It is sized for a laptop: the Core gets 2 CPUs and 6 GiB, PostgreSQL and nl6 1 CPU and 1 GiB each.
+The Core serves its web UI over plain HTTP, published on 127.0.0.1 only.
+The [Compose quickstart](../quickstart/compose.md) brings it up.
+
+## compose-minion-kafka
+
+`catalog/compose-minion-kafka.yml` runs the `core-minion-kafka` lab as containers on the `compose` provider.
+Kafka and the Minion get 1 CPU and 2 GiB each.
+The rest is sized as in `compose-core-single`.
+The lab takes 12 GiB of memory.
+Give the engine 14 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
+The Minion reaches the nl6 devices, the Core does not.
+Create a requisition in the `minion` location to start polling.
+
+## compose-flows
+
+`catalog/compose-flows.yml` runs the `core-sentinel-flows` lab as containers on the `compose` provider, without the monitoring VM and the gateway.
+The Minion receives flows and hands them to Kafka, and the Sentinel alone persists them to Elasticsearch.
+The Core reads flows from Elasticsearch and writes its time series to VictoriaMetrics.
+Elasticsearch runs as a single node without security and without the OpenNMS drift plugin.
+The Core gets 2 CPUs and 4 GiB.
+Elasticsearch gets 1 CPU and 2 GiB.
+Every other container gets 1 CPU and 1 GiB.
+The lab takes 12 GiB of memory.
+Give the engine 14 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
+The Core downloads the Prometheus remote write plugin from its GitHub release on first start, so the engine needs internet access.
+To send flows, create nl6 devices that export to the Minion's `sim` address on port 9999.

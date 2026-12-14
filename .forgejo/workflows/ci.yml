@@ -110,7 +110,7 @@ jobs:
           fi
       - run: make check-identifiers
 
-  # olab: build the image and run its smoke test on every PR; the release job repeats it for both platforms.
+  # olab: build the image, run its smoke test and validate the rendered Compose labs on every PR; the release job repeats the smoke test for both platforms.
   image-smoke:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -122,3 +122,4 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: make image-smoke
+      - run: make compose-check

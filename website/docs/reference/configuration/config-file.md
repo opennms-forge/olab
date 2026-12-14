@@ -19,12 +19,12 @@ default_provider: proxmox
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `ssh_public_key` | path | yes | | The public key olab puts on every VM. Absolute, or starting with `~/`. |
-| `ssh_private_key` | path | yes | | The matching private key, with the same path rule. It has no passphrase, because the olab container has no ssh-agent. |
-| `default_provider` | `proxmox`, `kvm` or `vmware` | no | | The provider a command uses without `--provider`. Without it, `up`, `check` and `prepare` need `--provider`. |
-| `providers` | map | yes | | One block per hypervisor, described below. At least one. |
+| `ssh_public_key` | path | yes, unless `compose` is the only provider | | The public key olab puts on every VM. Absolute, or starting with `~/`. |
+| `ssh_private_key` | path | yes, unless `compose` is the only provider | | The matching private key, with the same path rule. It has no passphrase, because the olab container has no ssh-agent. |
+| `default_provider` | `proxmox`, `kvm`, `vmware` or `compose` | no | | The provider a command uses without `--provider`. Without it, `up`, `check` and `prepare` need `--provider`. |
+| `providers` | map | yes | | One block per provider, described below. At least one. |
 
-Every provider has a `mgmt` network with internet access.
+Every VM provider has a `mgmt` network with internet access.
 The lab VMs get their mgmt address from `mgmt.range`.
 
 ## Proxmox VE
@@ -176,6 +176,24 @@ The `outside` block is optional, for a gateway.
 | `outside.portgroup` | string | yes | | The distributed port group of the outside network. |
 
 vSphere has no `numa` list.
+
+## Compose
+
+```yaml
+providers:
+  compose:
+    internal:
+      cidr: 198.18.0.0/16
+```
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `internal.cidr` | CIDR | no | `198.18.0.0/16` | The block the lab networks are cut from, see [Internal lab networks](#internal-lab-networks). |
+
+The `compose` block may be empty, `compose: {}`.
+Compose labs run on the local container engine, so the block has no host, no `mgmt` network and no `numa` list.
+olab skips a `/24` that a network on the engine already uses.
+The [Compose quickstart](../../quickstart/compose.md) shows the whole config.
 
 ## Internal lab networks
 

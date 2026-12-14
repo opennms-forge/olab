@@ -29,6 +29,7 @@ from olab.config import (
     _mgmt,
     _outside,
 )
+from olab.engine import engine_gate
 from olab.image import BASE_IMAGE
 from olab.libvirt_host import command, jump_argv, remote, virsh
 from olab.proxmox import ApiError
@@ -341,6 +342,8 @@ def gate(
     `measurement` is the lab's own `measurement:`; it adds the checks that lab needs.
     `lab_memory_mib` is what its VMs add up to, which a measurement lab reserves.
     """
+    if pcfg.name == "compose":
+        return engine_gate(runner, env, lab_memory_mib)
     if pcfg.name == "kvm":
         return _kvm_gate(cfg, pcfg, runner, known_hosts, env, measurement)
     if pcfg.name == "vmware":

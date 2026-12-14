@@ -137,9 +137,13 @@ def test_kafka_play_downloads_with_retries():
 
 
 def _docker_manager(root):
-    """The file patterns and match string of the one Renovate regex manager for images."""
+    """The file patterns and match string of the Renovate regex manager for Ansible images."""
     renovate = json.loads((root / "renovate.json").read_text())
-    [manager] = [m for m in renovate["customManagers"] if m["datasourceTemplate"] == "docker"]
+    [manager] = [
+        m
+        for m in renovate["customManagers"]
+        if m["datasourceTemplate"] == "docker" and "ansible" in m["managerFilePatterns"][0]
+    ]
     [match] = manager["matchStrings"]
     # Renovate's named groups use the (?<name>...) syntax; Python spells it (?P<name>...).
     return [f.strip("/") for f in manager["managerFilePatterns"]], match.replace("(?<", "(?P<")

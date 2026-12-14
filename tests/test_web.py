@@ -24,7 +24,17 @@ from olab.config import OutsideNet, load_config
 from olab.setup import SSH_DIR_MESSAGE
 from olab.state import state_root
 from olab.web import UnreadableError, WebServer, build_model, list_deployments
-from tests.helpers import EXAMPLE, EXAMPLE_API, ROOT, TOKEN, FakeRunner, kvm_host
+from tests.helpers import (
+    COMPOSE_FIXTURE,
+    EXAMPLE,
+    EXAMPLE_API,
+    ROOT,
+    TOKEN,
+    FakeRunner,
+    compose_lab,
+    engine_runner,
+    kvm_host,
+)
 
 FIXTURE_STATE = Path(__file__).parent / "fixtures" / "state"
 NAME = "core-minion-kafka"
@@ -1296,3 +1306,34 @@ def test_vmware_default_secret_from_env_is_bound_to_server(
     assert envs
     for env in envs:
         assert "VSPHERE_PASSWORD" not in env and "PROXMOX_VE_API_TOKEN" not in env
+
+
+def test_model_of_a_compose_lab(lab):
+    """The compose provider has no mgmt network, and its containers no mgmt address or ssh."""
+    compose_lab(lab)
+    args = ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"]
+    assert cli.main(args, runner=engine_runner()) == 0
+    d = lab["state"] / "deployments" / "compose-core-single"
+    model = build_model(d, load_config(lab["cfg_path"]).provider("compose"))
+    assert model["mgmt"] == {"cidr": None}
+    assert all(vm["mgmt"] is None and vm["ssh"] is None for vm in model["vms"])
+    # A compose lab writes no tfvars, so a healthy one reports nothing missing.
+    assert model["missing"] == []
+    sizes = {vm["key"]: (vm["vcpu"], vm["memory_gib"]) for vm in model["vms"]}
+    assert sizes == {"database": (1, 1), "core": (2, 6), "nl6": (1, 1)}
+    assert {a["url"] for a in model["apps"]} == {
+        "http://127.0.0.1:18000/opennms/",
+        "http://127.0.0.1:18001/",
+    }
+
+
+def test_model_of_a_compose_lab_without_its_project(lab):
+    """A compose lab whose Compose project is gone names that file, not the VM tfvars."""
+    compose_lab(lab)
+    args = ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"]
+    assert cli.main(args, runner=engine_runner()) == 0
+    d = lab["state"] / "deployments" / "compose-core-single"
+    (d / "compose" / "compose.yml").unlink()
+    model = build_model(d, load_config(lab["cfg_path"]).provider("compose"))
+    assert model["missing"] == ["compose/compose.yml"]
+    assert all(vm["vcpu"] is None for vm in model["vms"])

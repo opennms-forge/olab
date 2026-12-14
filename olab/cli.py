@@ -20,11 +20,12 @@ from pathlib import Path
 import yaml
 
 from olab import __doc__ as olab_doc
-from olab import __version__
+from olab import __version__, compose
 from olab.allocate import Allocation, AllocationError, allocate, release
 from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, failed, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
 from olab.endpoints import _atomic, build_endpoints, write_endpoints
+from olab.engine import engine_subnets
 from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory, lab_jump_host
 from olab.libvirt_host import kvm_pool_path
@@ -128,7 +129,7 @@ def _forget_host_keys(
     known = known_hosts()
     if not known.exists():
         return
-    addrs = [str(node.mgmt) for node in alloc.nodes]
+    addrs = [str(node.mgmt) for node in alloc.nodes if node.mgmt is not None]
     if outside:
         addrs.append(str(outside))
     for addr in addrs:
@@ -203,17 +204,17 @@ def _write_inventory(
 
 
 def _summary(data: dict, alloc: Allocation | None = None) -> str:
-    lines = [
-        f"{data['deployment']} is up on {data['provider']} (jump host {data['jump_host']})",
-    ]
+    head = f"{data['deployment']} is up on {data['provider']}"
+    lines = [head + (f" (jump host {data['jump_host']})" if data["jump_host"] else "")]
     if data.get("measurement"):
         host = data.get("measurement_host")
         lines.append("  measurement: held still" + (f" on {host}" if host else ""))
     for name, comp in data["components"].items():
         ports = ", ".join(f"{k} {v}" for k, v in comp["ports"].items())
         for h in comp["hosts"]:
-            # The gateway is reached on its outside address, not on mgmt.
-            addr = h.get("outside", h["mgmt"])
+            # The gateway is reached on its outside address, not on mgmt. A container
+            # has neither: its URLs say where it answers.
+            addr = h.get("outside") or h.get("mgmt") or ""
             lines.append(f"  {name:<12} {h['name']:<28} {addr:<16} {ports}")
         for url in comp.get("urls", {}).values():
             lines.append(f"    {url}")
@@ -268,7 +269,16 @@ def cmd_down(args, runner: Runner) -> int:
     except ConfigError:
         if has_state:
             raise
-    if has_state:
+    # The project file, not the allocation, marks a compose lab: an unreadable allocation
+    # must not leave its containers, volumes and ports running.
+    if compose.has_project(d):
+        try:
+            compose.destroy(runner, d, cfg.base_env() if cfg else None)
+        except RunError as e:
+            raise PartialError(
+                f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
+            ) from None
+    elif has_state:
         pcfg = _provider(cfg, alloc.provider if alloc else None)
         tofu_env = _tofu_env(cfg, pcfg)
         chdir = f"-chdir={tofu_dir}"
@@ -301,7 +311,8 @@ def cmd_show(args, runner: Runner) -> int:
         if alloc is None:
             print(f"{d.name} (unreadable)")
             continue
-        addrs = ", ".join(str(n.mgmt) for n in alloc.nodes)
+        # A container has no mgmt address, so show where it sits on its first network.
+        addrs = ", ".join(str(n.mgmt or next(iter(n.internal.values()))) for n in alloc.nodes)
         print(f"{d.name:<20} {alloc.provider:<10} {len(alloc.nodes)} nodes  {addrs}")
     return 0
 
@@ -323,6 +334,21 @@ def cmd_endpoints(args, runner: Runner) -> int:
     return 0
 
 
+def _gate_or_raise(spec: Spec, cfg: Config, pcfg: ProviderConfig, runner: Runner) -> None:
+    """Run the provider gate for the lab and raise the first fail as a ConfigError."""
+    gated = gate(
+        cfg,
+        pcfg,
+        runner,
+        known_hosts(),
+        cfg.base_env(),
+        measurement=spec.measurement,
+        lab_memory_mib=spec.memory_mib(),
+    )
+    if bad := failed(gated):
+        raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
+
+
 def cmd_up(args, runner: Runner) -> int:
     spec = load_spec(Path(args.file))
     for i, pb in enumerate(spec.post_deploy):
@@ -330,6 +356,8 @@ def cmd_up(args, runner: Runner) -> int:
             raise SpecError(f"post_deploy[{i}]", f"playbook {pb} not found")
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
+    if pcfg.name == "compose":
+        return _up_compose(runner, spec, cfg, pcfg)
     tofu_env = _tofu_env(cfg, pcfg)
     if gateway_component(spec) and pcfg.outside is None:
         raise ConfigError(
@@ -348,17 +376,7 @@ def cmd_up(args, runner: Runner) -> int:
             "template is not set, run `olab prepare` and set it in the config",
             "providers.vmware.template",
         )
-    gated = gate(
-        cfg,
-        pcfg,
-        runner,
-        known_hosts(),
-        cfg.base_env(),
-        measurement=spec.measurement,
-        lab_memory_mib=spec.memory_mib(),
-    )
-    if bad := failed(gated):
-        raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
+    _gate_or_raise(spec, cfg, pcfg, runner)
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
@@ -385,6 +403,26 @@ def cmd_up(args, runner: Runner) -> int:
     return 0
 
 
+def _up_compose(runner: Runner, spec: Spec, cfg: Config, pcfg: ProviderConfig) -> int:
+    """Bring the lab up as a Compose project. No tofu, SSH, inventory or Ansible."""
+    compose.check_spec(spec)
+    # A lab that cannot run or fit must allocate nothing.
+    _gate_or_raise(spec, cfg, pcfg, runner)
+    env = cfg.base_env()
+    alloc = allocate(spec, pcfg, state_root(), avoid_subnets=engine_subnets(runner, env))
+    d = deployment_dir(spec.name)
+    try:
+        endpoints = compose.deploy(runner, spec, alloc, d, env)
+    except RunError as e:
+        raise PartialError(
+            f"{e}; deployment {spec.name} is partially created; "
+            f"re-run `olab up` or run `olab down {spec.name}`"
+        ) from None
+    write_endpoints(endpoints, d)
+    print(_summary(endpoints, alloc))
+    return 0
+
+
 _STATUS = {"pass": "ok", "warn": "warn", "fail": "FAIL"}
 
 
@@ -401,6 +439,10 @@ def cmd_check(args, runner: Runner) -> int:
     env = cfg.base_env()
     # Without a spec there is no lab to ask about, which is what `olab check` always did.
     spec = load_spec(Path(args.file)) if args.file else None
+    if spec and pcfg.name == "compose":
+        # As `olab up` does: a spec the compose provider cannot run is refused
+        # before the engine is asked.
+        compose.check_spec(spec)
     results = gate(
         cfg,
         pcfg,
@@ -616,6 +658,9 @@ def _prepare_vars(pcfg: ProviderConfig) -> dict:
 def cmd_prepare(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
+    if pcfg.name == "compose":
+        print("The compose provider needs no preparation")
+        return 0
     playbook = olab_home() / "ansible" / f"prepare-{pcfg.name}.yml"
     if not playbook.is_file():
         raise ConfigError(f"no playbook at {playbook}, check OLAB_HOME")

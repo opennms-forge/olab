@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
 from itertools import islice
@@ -17,6 +18,10 @@ from olab.spec import Spec, gateway_component
 
 FILE = "allocation.json"
 FIRST_HOST = 10
+# Compose labs share one engine, each publishing its ports in its own block of the host's.
+PORT_BLOCK_START = 18000
+PORT_BLOCK_SIZE = 100
+PORT_BLOCKS = 10
 
 
 class AllocationError(Exception):
@@ -49,7 +54,8 @@ class Node:
     hostname: str
     component: str
     index: int
-    mgmt: IPv4Address
+    # None on compose: containers have no management network.
+    mgmt: IPv4Address | None
     internal: dict[str, IPv4Address] = field(default_factory=dict)
     vm_id: int | None = None
     vcpu: int = 0
@@ -66,6 +72,8 @@ class Allocation:
     # The lab declared `measurement: true`: the hypervisor must not move it or
     # reclaim from it. Recorded so a re-run cannot change it underneath the lab.
     measurement: bool = False
+    # The first of the lab's PORT_BLOCK_SIZE host ports. None on VM providers.
+    port_base: int | None = None
 
     @property
     def isolated_mgmt(self) -> bool:
@@ -83,6 +91,7 @@ class Allocation:
             "provider": self.provider,
             "deployment": self.deployment,
             "measurement": self.measurement,
+            "port_base": self.port_base,
             "networks": {
                 n.name: {"cidr": str(n.cidr), "vlan": n.vlan} for n in self.networks.values()
             },
@@ -92,7 +101,7 @@ class Allocation:
                     "hostname": n.hostname,
                     "component": n.component,
                     "index": n.index,
-                    "mgmt": str(n.mgmt),
+                    "mgmt": str(n.mgmt) if n.mgmt is not None else None,
                     "internal": {k: str(v) for k, v in n.internal.items()},
                     "vm_id": n.vm_id,
                     "vcpu": n.vcpu,
@@ -113,6 +122,7 @@ class Allocation:
             provider=data["provider"],
             deployment=data["deployment"],
             measurement=data.get("measurement", False),
+            port_base=data.get("port_base"),
             networks={
                 name: Network(name, IPv4Network(v["cidr"]), v["vlan"])
                 for name, v in data["networks"].items()
@@ -123,7 +133,7 @@ class Allocation:
                     hostname=n["hostname"],
                     component=n["component"],
                     index=n["index"],
-                    mgmt=IPv4Address(n["mgmt"]),
+                    mgmt=IPv4Address(n["mgmt"]) if n["mgmt"] is not None else None,
                     internal={k: IPv4Address(v) for k, v in n["internal"].items()},
                     vm_id=n["vm_id"],
                     vcpu=n.get("vcpu", 0),
@@ -162,6 +172,7 @@ def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
 
     kind is "mgmt" (IPv4Address), "mgmt_net" (IPv4Network, a gateway lab's isolated mgmt),
     "vm_id" (int) or "vlan" (int).
+    A compose lab holds "subnet" (IPv4Network) and "port_base" (int) instead.
     """
     out: set[tuple[str, str, object]] = set()
     base = Path(state_root) / "deployments"
@@ -175,8 +186,12 @@ def used(state_root: Path, exclude: str) -> set[tuple[str, str, object]]:
             continue
         if alloc.isolated_mgmt:
             out.add((alloc.provider, "mgmt_net", alloc.networks["mgmt"].cidr))
+        if alloc.port_base is not None:
+            out.add((alloc.provider, "port_base", alloc.port_base))
+        if alloc.provider == "compose":
+            out.update((alloc.provider, "subnet", net.cidr) for net in alloc.networks.values())
         for n in alloc.nodes:
-            if not alloc.isolated_mgmt:
+            if n.mgmt is not None and not alloc.isolated_mgmt:
                 out.add((alloc.provider, "mgmt", n.mgmt))
             if n.vm_id is not None:
                 out.add((alloc.provider, "vm_id", n.vm_id))
@@ -289,18 +304,25 @@ def _matches(existing: Allocation, spec: Spec, planned) -> bool:
 
 
 def _internal_subnets(
-    cfg: ProviderConfig, need: int, mgmt_taken: set[IPv4Network] | None = None
+    cfg: ProviderConfig,
+    need: int,
+    mgmt_taken: set[IPv4Network] | None = None,
+    subnets_taken: set[IPv4Network] = frozenset(),
 ) -> list[IPv4Network]:
     """Return `need` /24s of the internal block, refusing any that clash with mgmt.
 
-    A routed lab (`mgmt_taken` is None) gets the first `need` /24s.
+    A routed lab (`mgmt_taken` is None) gets the first `need` /24s that overlap none of
+    `subnets_taken`.
     A gateway lab gets as its first /24 an isolated mgmt network no sibling uses,
     then the first /24s other than that one.
     """
     path = f"providers.{cfg.name}.internal.cidr"
     block = cfg.internal_cidr
     if mgmt_taken is None:
-        subnets = list(islice(block.subnets(new_prefix=24), need))
+        free = (
+            n for n in block.subnets(new_prefix=24) if not any(n.overlaps(t) for t in subnets_taken)
+        )
+        subnets = list(islice(free, need))
     else:
         mgmt = next((n for n in block.subnets(new_prefix=24) if n not in mgmt_taken), None)
         if mgmt is None:
@@ -314,7 +336,7 @@ def _internal_subnets(
         raise AllocationError(
             f"{path}: need {need} /24 networks, {block} has {len(subnets)}, widen it in the config"
         )
-    for net in subnets:
+    for net in subnets if cfg.mgmt is not None else ():
         if net.overlaps(cfg.mgmt.cidr):
             raise AllocationError(
                 f"{path}: {net} overlaps mgmt {cfg.mgmt.cidr}, pick another block"
@@ -325,7 +347,18 @@ def _internal_subnets(
     return subnets
 
 
-def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allocation:
+def allocate(
+    spec: Spec,
+    provider_cfg: ProviderConfig,
+    state_root: Path,
+    *,
+    avoid_subnets: Collection[IPv4Network] = (),
+) -> Allocation:
+    """Return the deployment's allocation, the stored one when the spec still matches it.
+
+    A new compose allocation takes no /24 that overlaps one of `avoid_subnets`, the
+    networks already on the engine. VM providers ignore them.
+    """
     path = _path(state_root, spec.name)
     planned = _expand(spec)
     _check_fit(spec, provider_cfg)
@@ -372,12 +405,18 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
     taken = used(state_root, spec.name)
     # known_hosts and the ssh ControlPath are shared by all providers, so block all providers.
     mgmt_nets = {v for _, k, v in taken if k == "mgmt_net"} if isolated else None
-    subnets = _internal_subnets(provider_cfg, len(net_names), mgmt_nets)
+    # The engine refuses overlapping subnets, so a compose lab takes no /24 of
+    # another compose lab or of any other network on the engine.
+    compose = pname == "compose"
+    engine_taken = set()
+    if compose:
+        engine_taken = {v for _, k, v in taken if k == "subnet"} | set(avoid_subnets)
+    subnets = _internal_subnets(provider_cfg, len(net_names), mgmt_nets, engine_taken)
     # Mgmt ranges may overlap across providers on one physical VLAN, so block all providers.
     mgmt_taken = {v for _, k, v in taken if k == "mgmt"}
     mgmt = provider_cfg.mgmt
     addrs: list[IPv4Address] = []
-    if not isolated:
+    if not compose and not isolated:
         addrs = _take(
             _addresses(mgmt.range_start, mgmt.range_end),
             mgmt_taken,
@@ -407,12 +446,36 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
             "VLAN ids",
         )
 
+    port_base = None
+    if compose:
+        held = {v for _, k, v in taken if k == "port_base"}
+        port_base = next(
+            (
+                b
+                for b in range(
+                    PORT_BLOCK_START,
+                    PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE,
+                    PORT_BLOCK_SIZE,
+                )
+                if b not in held
+            ),
+            None,
+        )
+        if port_base is None:
+            end = PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE - 1
+            raise AllocationError(
+                f"all {PORT_BLOCKS} port blocks {PORT_BLOCK_START}-{end} are taken, "
+                f"run `olab down` on a compose lab"
+            )
+
     placements = _place(spec, planned, provider_cfg, node_load(state_root, spec.name, pname))
     networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(net_names)}
     nodes = []
     for i, (key, comp_name, index) in enumerate(planned):
         comp = spec.components[comp_name]
-        if isolated:
+        if compose:
+            node_mgmt = None
+        elif isolated:
             cidr = networks["mgmt"].cidr
             if comp.kind.name == "gateway":
                 node_mgmt = _gateway_mgmt(cidr)
@@ -437,7 +500,7 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
                 numa=placements[i],
             )
         )
-    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement)
+    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement, port_base)
     _write(path, alloc)
     return alloc
 

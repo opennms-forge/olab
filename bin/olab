@@ -63,6 +63,21 @@ if [ -n "$web_port" ]; then
 fi
 set -- -v "$PWD:/work" -w /work "$@"
 set -- -v "$config_dir:$config_dir$config_mount" -v "$state_dir:$state_dir" "$@"
+# A compose provider drives the host engine through its socket, which gives root
+# on the host. A unix:// DOCKER_HOST names the local socket; olab inside the
+# container always uses the default path. Remote engines are not supported.
+# The awk prints the providers key and its indented lines; compose: may stand
+# there as a block key or inside a flow mapping, `providers: {compose: {}}`.
+# `olab web` never runs docker, so it gets no socket (web_port is set only for it).
+socket=
+if [ -z "$web_port" ] && [ -f "$config" ] && awk '/^providers:/ { p = 1; print; next } /^[^[:space:]#]/ { p = 0 } p' "$config" |
+  grep -Eq '(^[[:space:]]+|[{,][[:space:]]*)compose:'; then
+  case "${DOCKER_HOST:-}" in
+    unix://*) socket=${DOCKER_HOST#unix://} ;;
+    *) socket=/var/run/docker.sock ;;
+  esac
+  set -- -v "$socket:/var/run/docker.sock" "$@"
+fi
 # Run as the caller, so files olab writes belong to them (#44). Rootless Docker
 # and Podman already map container root to the caller, so --user is left out there.
 # HOME stays container-local; the host paths reach olab explicitly.
@@ -74,6 +89,22 @@ if ! { docker --version 2>/dev/null | grep -qi podman || docker info --format '{
     exit 1
   fi
   set -- --user "$(id -u):$(id -g)" -e "OLAB_HOST_USER=$(id -un)" "$@"
+  # The caller needs the socket's group. On Linux the container sees the host
+  # file. macOS engines run in a VM where the socket belongs to root, so the
+  # host file's group does not apply there.
+  if [ -n "$socket" ]; then
+    case $(uname -s) in
+      Linux)
+        if [ ! -S "$socket" ]; then
+          echo "olab: no Docker socket at $socket, start the container engine or set DOCKER_HOST=unix://<path>" >&2
+          exit 1
+        fi
+        socket_gid=$(stat -L -c %g "$socket")
+        ;;
+      *) socket_gid=0 ;;
+    esac
+    set -- --group-add "$socket_gid" "$@"
+  fi
 fi
 set -- -e "OLAB_HOST_HOME=$HOME" -e "OLAB_CONFIG=$config" -e "OLAB_STATE_DIR=$state_dir" "$@"
 

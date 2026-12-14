@@ -17,6 +17,7 @@ from olab.vsphere_host import VsphereError
 
 ROOT = Path(__file__).parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "core-single.yml"
+COMPOSE_FIXTURE = ROOT / "tests" / "fixtures" / "compose-core-single.yml"
 EXAMPLE = ROOT / "tests" / "fixtures" / "config.example.yml"
 TOKEN = "olab-test-token-9f3a1c"
 
@@ -265,6 +266,75 @@ class FakeRunner:
     def after_gate(self):
         """The calls without the gate's ssh probes."""
         return [c for c in self.calls if not is_gate_probe(c[0])]
+
+
+def compose_lab(lab) -> None:
+    """Replace the lab's config with one that has only the compose provider."""
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+
+
+def compose_beside_proxmox(lab) -> None:
+    """Add the compose provider to the lab's config, which keeps its proxmox provider."""
+    cfg = {**lab["cfg"], "providers": {**lab["cfg"]["providers"], "compose": {}}}
+    lab["cfg_path"].write_text(yaml.safe_dump(cfg))
+
+
+def compose_envs(r: FakeRunner) -> list[dict | None]:
+    """The environment of every `docker compose` call that `compose_calls` lists."""
+    return [env for a, env, _ in r.calls if a in compose_calls(r)]
+
+
+def fake_engine(
+    api: str = "1.51",
+    compose: str = "5.5.0",
+    mem: int = 16 * 1024**3,
+    networks: dict[str, list[str]] | None = None,
+) -> Callable[[list[str]], str]:
+    """Return a responder for `FakeRunner.stdout["docker"]` that plays a container engine.
+
+    It answers the engine API version, the Compose version, the memory in bytes and its
+    networks, given as name to subnets.
+    """
+    networks = networks or {}
+
+    def respond(argv: list[str]) -> str:
+        if argv[1] == "version":
+            return api
+        if argv[1:3] == ["network", "ls"]:
+            return "".join(f"{name}\n" for name in networks)
+        if argv[1:3] == ["network", "inspect"]:
+            return json.dumps(
+                [
+                    {"Name": n, "IPAM": {"Config": [{"Subnet": s} for s in networks[n]]}}
+                    for n in argv[3:]
+                ]
+            )
+        if argv[1] == "compose":
+            return compose
+        if "{{.MemTotal}}" in argv:
+            return str(mem)
+        return ""
+
+    return respond
+
+
+def engine_runner(
+    compose_fails: str | None = None, networks: dict[str, list[str]] | None = None
+) -> FakeRunner:
+    """A FakeRunner playing a container engine with API 1.51, Compose 5.5.0 and 16 GiB.
+
+    `compose_fails` names a `docker compose` subcommand (up, down) that exits non-zero.
+    `networks` are the engine's networks, as for `fake_engine`.
+    """
+    return FakeRunner(
+        fail_on=lambda a: a[:2] == ["docker", "compose"] and compose_fails in a,
+        stdout={"docker": fake_engine(networks=networks)},
+    )
+
+
+def compose_calls(r: FakeRunner) -> list[list[str]]:
+    """The argv of every `docker compose` call but the gate's version probe."""
+    return [a for a, _, _ in r.calls if a[:2] == ["docker", "compose"] and "version" not in a]
 
 
 def write_modified(tmp_path, mutate) -> Path:

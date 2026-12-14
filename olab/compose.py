@@ -1,0 +1,932 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Render a lab spec and its compose allocation into one self-contained Compose project.
+
+Nothing else in olab knows about Compose. Each kind has a recipe here: its image, what it
+adds to its service, the container ports users reach, the peers it waits for and the
+component `vars` it translates. Every other var is refused, because on the compose provider
+no Ansible role reads it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import yaml
+
+import olab
+from olab.allocate import PORT_BLOCK_SIZE, Allocation, Node
+from olab.endpoints import _atomic
+from olab.run import Runner
+from olab.secrets import ensure_secrets
+from olab.spec import Component, Spec, SpecError, gateway_component, routed_cidr
+from olab.wiring import derived_vars, peer_address, routes
+
+
+@dataclass(frozen=True)
+class _Container:
+    """What a recipe adds to the service of one node.
+
+    `fields` are Compose service keys (environment, command, healthcheck, ...).
+    `files` maps a container path to its content, mounted from an inline config.
+    Compose interpolates `$` in content and fields: write `$$` for a literal one.
+    `volumes` maps a volume name, unique within the node, to its container path.
+    `init` holds the service keys of a one-shot run of the same image with the same
+    volumes, which must succeed before the node starts. It is on none of the lab's
+    networks, so it sets its own `network_mode`.
+    """
+
+    fields: dict[str, Any]
+    files: dict[str, str] = field(default_factory=dict)
+    volumes: dict[str, str] = field(default_factory=dict)
+    init: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class _Recipe:
+    # Formatted with the component's version.
+    image: str
+    container: Callable[[Spec, Allocation, Component, Node], _Container]
+    # Container ports published on the host, by the port name the endpoints show.
+    ports: dict[str, int] = field(default_factory=dict)
+    # Peer roles (see Component.peers) whose services must be up first: healthy when
+    # their container has a healthcheck, else started.
+    waits_for: tuple[str, ...] = ()
+    # Kinds whose every service must be up first, for an order no peer role holds.
+    starts_after: tuple[str, ...] = ()
+    # The component vars translated on compose, each with the keys of its mapping.
+    vars: dict[str, frozenset[str]] = field(default_factory=dict)
+
+
+def _properties(props: dict[str, Any]) -> str:
+    """A Java properties file, one `key=value` per line, as the roles render them."""
+    return "".join(f"{key}={value}\n" for key, value in props.items())
+
+
+def _secret(key: str) -> str:
+    """The Compose reference to a secret, which `render_project` puts in `.env`."""
+    return f"${{{key.upper()}}}"
+
+
+def _spec_var(comp: Component, name: str) -> dict[str, str]:
+    """The mapping the component var `name` holds in the spec, each value as literal text.
+
+    Compose interpolates `$` anywhere in the document, so each one is doubled.
+    """
+    return {key: str(value).replace("$", "$$") for key, value in comp.vars.get(name, {}).items()}
+
+
+def _postgresql(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    return _Container(
+        fields={
+            "environment": {"POSTGRES_PASSWORD": _secret("postgres_password")},
+            # Over TCP: during its first start the image runs a socket-only server that
+            # answers pg_isready and then stops again.
+            "healthcheck": {
+                "test": ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"],
+                "interval": "2s",
+                "timeout": "2s",
+                "retries": 30,
+            },
+        },
+        volumes={"data": "/var/lib/postgresql"},
+    )
+
+
+_JVM_CONF = "opennms_jvm_conf"
+
+# Stores the database credentials in scv.jce in the etc volume, as the opennms_core role
+# does with scvcli on a VM. scvcli reads etc/java.conf, which a fresh etc volume lacks
+# until runjava writes it. The passwords travel on stdin, never on a command line.
+_SCV_SCRIPT = """set -e
+cd /opt/opennms/bin
+./runjava -s
+printf %s "$$POSTGRES_PASSWORD" | ./scvcli set --from-stdin postgres-admin postgres
+printf %s "$$OPENNMS_DATASOURCE_DB_PASSWORD" | ./scvcli set --from-stdin postgres opennms
+"""
+
+# Switches off every adapter on the flow queues, as the opennms_core role does for a Core
+# whose flows a Sentinel persists: Core and Sentinel share one Kafka consumer group, so a
+# Core adapter would take a share of the flows. Edits the packaged file in the etc volume.
+_FLOW_ADAPTERS_OFF_SCRIPT = r"""
+sed -i -E '/<queue name="(Netflow-5|Netflow-9|IPFIX|SFlow)"/,/<\/queue>/ {
+  s/(<adapter [^>]*enabled=")true"/\1false"/
+}' /opt/opennms/etc/telemetryd-configuration.xml
+"""
+
+# The release the opennms_core role installs: a test holds this to the pinned role's
+# opennms_remotewrite_version.
+_REMOTEWRITE_VERSION = "2.2.0"
+_REMOTEWRITE_KAR_URL = (
+    "https://github.com/OpenNMS-Plugins/opennms-prometheus-remotewrite-plugin/releases/"
+    f"download/v{_REMOTEWRITE_VERSION}/opennms-prometheus-remotewrite-plugin.kar"
+)
+# As the role does: the file in the deploy volume names its version, so a bump downloads
+# the new one, and every other version goes first, so Karaf never sees two. The temporary
+# name keeps a broken download out of Karaf.
+_REMOTEWRITE_KAR_SCRIPT = f"""deploy=/opt/opennms/deploy
+kar="$$deploy/opennms-prometheus-remotewrite-plugin-{_REMOTEWRITE_VERSION}.kar"
+for old in "$$deploy"/opennms-prometheus-remotewrite-plugin-*.kar; do
+  [ "$$old" = "$$kar" ] || rm -f "$$old"
+done
+if [ ! -f "$$kar" ]; then
+  curl -fsSL --retry 3 -o "$$kar.part" {_REMOTEWRITE_KAR_URL}
+  mv "$$kar.part" "$$kar"
+fi
+"""
+
+
+def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    db = spec.components[comp.peers["database"][0]]
+    derived = derived_vars(spec, alloc, comp, node)
+    etc = "/opt/opennms-etc-overlay"
+    overlay = {
+        f"{etc}/featuresBoot.d/disable-datachoices.boot": "!datachoices\n",
+        f"{etc}/opennms.properties.d/usage-data-collection.properties": (
+            "opennms.userDataCollection.show=false\n"
+        ),
+    }
+    volumes = {"etc": "/opt/opennms/etc", "data": "/opennms-data"}
+    init_script = _SCV_SCRIPT
+    init_network = "none"
+    broker = derived.get("opennms_properties_message_broker")
+    if broker is not None:
+        # The Core's IPC over Kafka needs no feature: these properties switch it on.
+        overlay[f"{etc}/opennms.properties.d/kafka.properties"] = _properties(broker)
+    flows = derived.get("opennms_elastic_flows")
+    if flows is not None:
+        # The Core reads flows from here, and persists them when no Sentinel does.
+        overlay[f"{etc}/org.opennms.features.flows.persistence.elastic.cfg"] = _properties(flows)
+    if derived.get("opennms_core_flow_adapters_enabled") is False:
+        init_script += _FLOW_ADAPTERS_OFF_SCRIPT
+    store = derived.get("opennms_remotewrite")
+    if store is not None:
+        # The files the opennms_core role writes for the remote_write plugin.
+        overlay[f"{etc}/opennms.properties.d/timeseries.properties"] = (
+            "org.opennms.timeseries.strategy=integration\n"
+        )
+        overlay[f"{etc}/featuresBoot.d/tss-prometheus.boot"] = (
+            "opennms-plugins-prometheus-remotewrite\n"
+        )
+        overlay[f"{etc}/org.opennms.plugins.tss.prometheus.cfg"] = _properties(
+            {"writeUrl": store["write_url"], "readUrl": store["read_url"], "organizationId": ""}
+        )
+        volumes["deploy"] = "/opt/opennms/deploy"
+        init_script += _REMOTEWRITE_KAR_SCRIPT
+        # The engine's default bridge reaches the internet; the lab's networks need not.
+        init_network = "bridge"
+    jvm = _spec_var(comp, _JVM_CONF)
+    # The entrypoint passes JAVA_OPTS to the Core's JVM only. Without a heap var, half the
+    # memory limit leaves the rest of the container for metaspace and native memory.
+    opts = [f"-Xmx{jvm.get('JAVA_HEAP_SIZE', comp.size.memory_mib // 2)}m"]
+    if "JAVA_INITIAL_HEAP_SIZE" in jvm:
+        opts.insert(0, f"-Xms{jvm['JAVA_INITIAL_HEAP_SIZE']}m")
+    # The image's own JAVA_OPTS sets the metaspace limit. The Base64 option is the
+    # opennms_core role's default workaround for CVE-2026-114938. Options from the spec
+    # come last, so HotSpot lets them win.
+    opts += ["-XX:MaxMetaspaceSize=512m", "-XX:-UseBASE64Intrinsics"]
+    if "ADDITIONAL_MANAGER_OPTIONS" in jvm:
+        opts.append(jvm["ADDITIONAL_MANAGER_OPTIONS"])
+    return _Container(
+        fields={
+            "command": ["-s"],
+            "environment": {
+                # The pristine opennms-datasources.xml reads these; scv.jce holds the rest.
+                "POSTGRES_HOST": peer_address(alloc, comp.peers["database"]),
+                "POSTGRES_PORT": str(db.kind.ports["postgresql"]),
+                "JAVA_OPTS": " ".join(opts),
+                # Every JVM reads this, the installer that checks the PostgreSQL version too.
+                "JAVA_TOOL_OPTIONS": (
+                    f"-Dopennms.postgresql.maxVersion={_major(db.version) + 1}.0"
+                ),
+            },
+            "healthcheck": {
+                "test": [
+                    "CMD",
+                    "curl",
+                    "-fsS",
+                    "-o",
+                    "/dev/null",
+                    "http://localhost:8980/opennms/login.jsp",
+                ],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+                # The first start creates the database schema, which takes minutes.
+                "start_period": "10m",
+                "start_interval": "5s",
+            },
+        },
+        files=overlay,
+        volumes=volumes,
+        init={
+            "network_mode": init_network,
+            "entrypoint": ["/bin/bash", "-c"],
+            "command": [init_script],
+            "environment": {
+                "POSTGRES_PASSWORD": _secret("postgres_password"),
+                "OPENNMS_DATASOURCE_DB_PASSWORD": _secret("opennms_datasource_db_password"),
+            },
+        },
+    )
+
+
+_MINION_CONTROLLER = "opennms_minion_controller"
+
+
+def _opennms_minion(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    derived = derived_vars(spec, alloc, comp, node)
+    # A location from the spec replaces the default, the component name.
+    controller = {**derived[_MINION_CONTROLLER], **_spec_var(comp, _MINION_CONTROLLER)}
+    # The entrypoint turns these into -Xms and -Xmx. Its default of 2g for both would
+    # fill a small container, so the heap is half the memory limit, as on the Core.
+    heap = f"{comp.size.memory_mib // 2}m"
+    overlay = "/opt/minion-etc-overlay"
+    return _Container(
+        fields={
+            "environment": {
+                "JAVA_MIN_MEM": heap,
+                "JAVA_MAX_MEM": heap,
+                # The opennms_minion role's default workaround for CVE-2026-114938.
+                "JAVA_OPTS": "-XX:-UseBASE64Intrinsics",
+                # The Minion package on a VM listens for every flow protocol on 9999.
+                # The image only does so when asked, and on 50000 by default.
+                "FLOWS_LISTENER_ENABLED": "true",
+                "FLOWS_PORT": "9999",
+            },
+            "healthcheck": {
+                "test": ["CMD", "/health.sh"],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+                "start_period": "5m",
+                "start_interval": "5s",
+            },
+        },
+        # The files the opennms_minion role writes for Kafka IPC. The entrypoint copies
+        # the overlay into etc last, so these win over its own MINION_* defaults.
+        files={
+            f"{overlay}/featuresBoot.d/disable-activemq.boot": (
+                "!minion-jms\n!opennms-core-ipc-jms\n"
+            ),
+            f"{overlay}/featuresBoot.d/kafka.boot": "opennms-core-ipc-kafka\n",
+            f"{overlay}/org.opennms.core.ipc.kafka.cfg": _properties(
+                derived["opennms_minion_kafka"]
+            ),
+            f"{overlay}/org.opennms.minion.controller.cfg": _properties(controller),
+        },
+    )
+
+
+_KAFKA_DATA = "/var/lib/kafka/data"
+
+
+def _kafka(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    props = {**derived_vars(spec, alloc, comp, node)["kafka_server_properties"]}
+    props["log.dirs"] = _KAFKA_DATA
+    heap = comp.size.memory_mib // 2
+    return _Container(
+        fields={
+            # The image's default heap of 1g would not fit a container under 2Gi.
+            "environment": {"KAFKA_HEAP_OPTS": f"-Xms{heap}m -Xmx{heap}m"},
+            "healthcheck": {
+                # KRaft opens 9092 before the broker serves requests, so an open port is
+                # not enough. The tool's JVM would otherwise take the broker's heap.
+                "test": [
+                    "CMD-SHELL",
+                    "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh"
+                    " --bootstrap-server localhost:9092 > /dev/null",
+                ],
+                "interval": "5s",
+                "timeout": "10s",
+                "retries": 30,
+            },
+        },
+        # The image starts from a server.properties mounted here, the same broker config
+        # the stub_kafka role writes on a VM.
+        files={"/mnt/shared/config/server.properties": _properties(props)},
+        volumes={"data": _KAFKA_DATA},
+    )
+
+
+_SENTINEL_CONTROLLER = "opennms_sentinel_controller"
+
+# The flow adapters the opennms_sentinel role configures by default, by file suffix:
+# the queue and the adapter class.
+_SENTINEL_ADAPTERS = {
+    "netflow5": (
+        "Netflow-5",
+        "org.opennms.netmgt.telemetry.protocols.netflow.adapter.netflow5.Netflow5Adapter",
+    ),
+    "netflow9": (
+        "Netflow-9",
+        "org.opennms.netmgt.telemetry.protocols.netflow.adapter.netflow9.Netflow9Adapter",
+    ),
+    "ipfix": ("IPFIX", "org.opennms.netmgt.telemetry.protocols.netflow.adapter.ipfix.IpfixAdapter"),
+    "sflow": ("SFlow", "org.opennms.netmgt.telemetry.protocols.sflow.adapter.SFlowAdapter"),
+}
+
+
+def _opennms_sentinel(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    derived = derived_vars(spec, alloc, comp, node)
+    db = spec.components[comp.peers["database"][0]]
+    # A location from the spec replaces the default, the component name.
+    controller = {**derived[_SENTINEL_CONTROLLER], **_spec_var(comp, _SENTINEL_CONTROLLER)}
+    heap = f"{comp.size.memory_mib // 2}m"
+    overlay = "/opt/sentinel-etc-overlay"
+    kafka = _properties(derived["opennms_sentinel_kafka"])
+    # The files the opennms_sentinel role writes. The entrypoint copies the overlay into
+    # etc last, so these win over the image's defaults.
+    files = {
+        f"{overlay}/org.opennms.core.ipc.sink.kafka.cfg": kafka,
+        f"{overlay}/org.opennms.core.ipc.sink.kafka.consumer.cfg": kafka,
+        f"{overlay}/org.opennms.features.flows.persistence.elastic.cfg": _properties(
+            derived["opennms_elastic_flows"]
+        ),
+        f"{overlay}/org.opennms.sentinel.controller.cfg": _properties(controller),
+        # The image's /health.sh asks this REST service, which the image does not boot.
+        f"{overlay}/featuresBoot.d/health.boot": "opennms-health-rest-service\n",
+    }
+    for name, (queue, adapter) in _SENTINEL_ADAPTERS.items():
+        files[f"{overlay}/org.opennms.features.telemetry.adapters-{name}.cfg"] = _properties(
+            {"name": queue, "adapters.0.name": f"{queue}-Adapter", "adapters.0.class-name": adapter}
+        )
+    return _Container(
+        fields={
+            "environment": {
+                # The image's datasource config reads these. The password stays in `.env`.
+                "POSTGRES_HOST": peer_address(alloc, comp.peers["database"]),
+                "POSTGRES_PORT": str(db.kind.ports["postgresql"]),
+                "POSTGRES_USER": "opennms",
+                "POSTGRES_PASSWORD": _secret("opennms_datasource_db_password"),
+                "POSTGRES_DB": "opennms",
+                # The entrypoint boots the Kafka IPC and flow features from these.
+                "SENTINEL_IPC": "kafka",
+                "SENTINEL_FLOWS_ENABLED": "true",
+                # Half the memory limit, as on the Minion.
+                "JAVA_MIN_MEM": heap,
+                "JAVA_MAX_MEM": heap,
+                # The opennms_sentinel role's default workaround for CVE-2026-114938.
+                "JAVA_OPTS": "-XX:-UseBASE64Intrinsics",
+            },
+            "healthcheck": {
+                "test": ["CMD", "/health.sh"],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+                "start_period": "5m",
+                "start_interval": "5s",
+            },
+        },
+        files=files,
+    )
+
+
+def _elasticsearch(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    heap = comp.size.memory_mib // 2
+    return _Container(
+        fields={
+            "environment": {
+                # A single node skips the bootstrap checks, vm.max_map_count among them.
+                "discovery.type": "single-node",
+                "xpack.security.enabled": "false",
+                "ES_JAVA_OPTS": f"-Xms{heap}m -Xmx{heap}m",
+            },
+            "healthcheck": {
+                "test": [
+                    "CMD",
+                    "curl",
+                    "-fsS",
+                    "-o",
+                    "/dev/null",
+                    "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s",
+                ],
+                "interval": "5s",
+                "timeout": "5s",
+                "retries": 60,
+            },
+        },
+        volumes={"data": "/usr/share/elasticsearch/data"},
+    )
+
+
+def _victoriametrics(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    return _Container(
+        fields={
+            # The retention the stub_victoriametrics role sets.
+            "command": ["-storageDataPath=/storage", "-retentionPeriod=1d"],
+            "healthcheck": {
+                "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8428/health"],
+                "interval": "2s",
+                "timeout": "2s",
+                "retries": 30,
+            },
+        },
+        volumes={"data": "/storage"},
+    )
+
+
+_MIMIR_CONFIG = "/etc/mimir/mimir.yaml"
+
+
+def _mimir(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    # Mimir finds no address of its own on a network outside the private ranges, so every
+    # ring names one: the address the Core reaches it on, else its first network's.
+    addr = derived_vars(spec, alloc, comp, node).get(
+        "mimir_instance_addr", str(node.internal[comp.networks[0]])
+    )
+
+    def ring(**extra: int) -> dict[str, Any]:
+        # A new mapping for each use, so the YAML has no anchors and aliases.
+        return {"instance_addr": addr, "kvstore": {"store": "inmemory"}, **extra}
+
+    data = "/data"
+    # The single-node config the stub_mimir role renders, with its OpenNMS limits.
+    config = {
+        "multitenancy_enabled": False,
+        "server": {"http_listen_port": comp.kind.ports["http"], "log_level": "warn"},
+        "limits": {
+            "ingestion_rate": 1000000,
+            "ingestion_burst_size": 2000000,
+            "max_global_series_per_user": 0,
+            "max_global_series_per_metric": 0,
+        },
+        "ingester": {"ring": ring(replication_factor=1)},
+        "distributor": {"ring": ring()},
+        "ruler": {"rule_path": f"{data}/data-ruler", "ring": ring()},
+        "alertmanager": {"data_dir": f"{data}/data-alertmanager", "sharding_ring": ring()},
+        "memberlist": {"advertise_addr": addr},
+        "store_gateway": {"sharding_ring": ring(replication_factor=1)},
+        "compactor": {"data_dir": f"{data}/compactor", "sharding_ring": ring()},
+        "frontend": {"address": addr},
+        "blocks_storage": {
+            "backend": "filesystem",
+            "filesystem": {"dir": f"{data}/blocks"},
+            "tsdb": {"dir": f"{data}/tsdb"},
+            "bucket_store": {"sync_dir": f"{data}/tsdb-sync"},
+        },
+        "ruler_storage": {"backend": "filesystem", "filesystem": {"dir": f"{data}/ruler"}},
+        "alertmanager_storage": {
+            "backend": "filesystem",
+            "filesystem": {"dir": f"{data}/alertmanager"},
+        },
+    }
+    # The image has no shell, so no healthcheck: the Core waits for it to start.
+    return _Container(
+        fields={"command": [f"-config.file={_MIMIR_CONFIG}"]},
+        files={_MIMIR_CONFIG: yaml.safe_dump(config, sort_keys=False)},
+        volumes={"data": data},
+    )
+
+
+def _nl6(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    return _Container(
+        fields={
+            # nl6 creates a tun device and veth pairs and routes the simulated devices.
+            # SYS_ADMIN: its device netns needs `mount --make-shared /var/run/netns`.
+            "cap_add": ["NET_ADMIN", "SYS_ADMIN"],
+            # Docker's default AppArmor profile denies that mount.
+            "security_opt": ["apparmor=unconfined"],
+            "devices": ["/dev/net/tun"],
+            # nl6 cannot set it itself: /proc/sys is read-only in a container.
+            "sysctls": {"net.ipv4.ip_forward": 1},
+            "healthcheck": {
+                "test": ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/api/v1/status"],
+                "interval": "2s",
+                "timeout": "2s",
+                "retries": 30,
+            },
+        }
+    )
+
+
+_RECIPES: dict[str, _Recipe] = {
+    "postgresql": _Recipe(image="postgres:{version}", container=_postgresql),
+    "opennms-core": _Recipe(
+        image="opennms/horizon:{version}",
+        container=_opennms_core,
+        # Plain HTTP: the VM Core's HTTPS on 8443 comes from the Ansible role.
+        ports={"web": 8980},
+        waits_for=("database", "broker", "flows", "timeseries"),
+        vars={
+            _JVM_CONF: frozenset(
+                {"JAVA_HEAP_SIZE", "JAVA_INITIAL_HEAP_SIZE", "ADDITIONAL_MANAGER_OPTIONS"}
+            )
+        },
+    ),
+    "opennms-minion": _Recipe(
+        image="opennms/minion:{version}",
+        container=_opennms_minion,
+        waits_for=("broker",),
+        # As on a VM, where site.yml installs the Minions after the Core.
+        starts_after=("opennms-core",),
+        vars={_MINION_CONTROLLER: frozenset({"location"})},
+    ),
+    "opennms-sentinel": _Recipe(
+        image="opennms/sentinel:{version}",
+        container=_opennms_sentinel,
+        waits_for=("database", "broker", "flows"),
+        # As on a VM, where site.yml installs the Sentinels after the Core, which creates
+        # the database schema.
+        starts_after=("opennms-core",),
+        vars={_SENTINEL_CONTROLLER: frozenset({"location"})},
+    ),
+    "kafka": _Recipe(image="apache/kafka:{version}", container=_kafka),
+    "elasticsearch": _Recipe(
+        image="docker.elastic.co/elasticsearch/elasticsearch:{version}",
+        container=_elasticsearch,
+        ports={"http": 9200},
+    ),
+    # The release tags carry a v, the spec's version does not.
+    "victoriametrics": _Recipe(
+        image="victoriametrics/victoria-metrics:v{version}",
+        container=_victoriametrics,
+        ports={"http": 8428},
+    ),
+    "mimir": _Recipe(image="grafana/mimir:{version}", container=_mimir, ports={"http": 8080}),
+    # The release tags carry a v, the spec's version does not.
+    "nl6": _Recipe(
+        image="ghcr.io/labmonkeys-space/nl6:v{version}", container=_nl6, ports={"api": 8080}
+    ),
+}
+
+
+def _major(version: str) -> int | None:
+    """The leading integer of an image tag, 18 for "18", "18.1" and "18-alpine"."""
+    match = re.match(r"\d+", version)
+    return int(match.group()) if match else None
+
+
+_HELPER_SUFFIX = re.compile(r"-(init|route(-\d+)?)$")
+# Docker's tag grammar. It also keeps a $ out of the image line, where Compose would
+# interpolate it.
+_IMAGE_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+
+
+def check_spec(spec: Spec) -> None:
+    """Raise SpecError, naming the field, for the first feature the compose provider cannot run."""
+    gateway = gateway_component(spec)
+    if gateway is not None:
+        raise SpecError(
+            f"components.{gateway.name}.kind",
+            "a gateway has no meaning on the compose provider, remove it or use a VM provider",
+        )
+    if spec.measurement:
+        raise SpecError(
+            "measurement", "the compose provider cannot hold a lab still for a measurement"
+        )
+    if spec.external:
+        raise SpecError(
+            f"external.{next(iter(spec.external))}",
+            "the compose provider runs no Ansible, so it cannot configure external hosts",
+        )
+    if spec.post_deploy:
+        raise SpecError(
+            "post_deploy[0]", "the compose provider runs no Ansible, so it cannot run playbooks"
+        )
+    for comp in spec.components.values():
+        base = f"components.{comp.name}"
+        recipe = _RECIPES.get(comp.kind.name)
+        if recipe is None:
+            raise SpecError(
+                f"{base}.kind",
+                f"{comp.kind.name!r} is not available on the compose provider, "
+                f"use one of {sorted(_RECIPES)}",
+            )
+        # The helper services of node k are k-init and k-route, k-route-2, ... Node keys
+        # are the component name or name-NN, so this keeps every service name unique.
+        if _HELPER_SUFFIX.search(comp.name):
+            raise SpecError(
+                base, "names ending in -init or -route[-n] belong to helper services, rename it"
+            )
+        if not comp.networks:
+            raise SpecError(
+                f"{base}.networks", "a container gets its address on a network, list at least one"
+            )
+        if not _IMAGE_TAG.fullmatch(comp.version):
+            raise SpecError(
+                f"{base}.version",
+                f"{comp.version!r} is not an image tag, use letters, digits, _, . and -",
+            )
+        # The Core bounds the PostgreSQL version it accepts by the database's major.
+        if comp.kind.name == "postgresql" and _major(comp.version) is None:
+            raise SpecError(
+                f"{base}.version",
+                f"{comp.version!r} has no major version, use a tag such as 18 or 18-alpine",
+            )
+        for name, value in comp.vars.items():
+            where = f"{base}.vars.{name}"
+            if name not in recipe.vars:
+                accepted = sorted(recipe.vars) or "no vars"
+                raise SpecError(
+                    where,
+                    f"is not translated on the compose provider, {comp.name} takes {accepted}",
+                )
+            if not isinstance(value, dict):
+                raise SpecError(where, "must be a mapping")
+            for key, item in value.items():
+                if key not in recipe.vars[name]:
+                    raise SpecError(
+                        f"{where}.{key}",
+                        f"is not translated on the compose provider, "
+                        f"{name} takes {sorted(recipe.vars[name])}",
+                    )
+                # Each value becomes one line of a properties file or one option.
+                if not isinstance(item, (str, int)) or re.search(r"[\r\n]", str(item)):
+                    raise SpecError(f"{where}.{key}", "must be a string or a number on one line")
+    # published() numbers the lab's ports from the start of its block, one per node and
+    # port. The refusal names the component that publishes the most, the one to shrink.
+    ports = {c.name: c.count * len(_RECIPES[c.kind.name].ports) for c in spec.components.values()}
+    if sum(ports.values()) > PORT_BLOCK_SIZE:
+        raise SpecError(
+            f"components.{max(ports, key=ports.__getitem__)}.count",
+            f"the compose provider publishes at most {PORT_BLOCK_SIZE} ports per lab, "
+            f"this lab needs {sum(ports.values())}",
+        )
+
+
+def _nodes(alloc: Allocation, comp: str) -> list[Node]:
+    return [n for n in alloc.nodes if n.component == comp]
+
+
+def published(spec: Spec, alloc: Allocation) -> dict[str, dict[str, int]]:
+    """The host port of each published container port, by node key and port name.
+
+    The node key is the component name when its count is 1. Ports are numbered from
+    `alloc.port_base` in spec order of component, node and port name, so they stay
+    stable while the spec keeps its components. `check_spec` keeps them in the lab's block.
+    """
+    out: dict[str, dict[str, int]] = {}
+    assert alloc.port_base is not None, "published() needs a compose allocation"
+    port = alloc.port_base
+    for comp in spec.components.values():
+        names = _RECIPES[comp.kind.name].ports
+        for node in _nodes(alloc, comp.name):
+            for name in names:
+                out.setdefault(node.key, {})[name] = port
+                port += 1
+    return out
+
+
+def _route_helpers(node: Node, hops: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    """Services that add the node's routes inside its network namespace and stay up.
+
+    The OpenNMS images have no `ip` binary and run unprivileged, so a busybox helper
+    shares the namespace. `replace` keeps a rerun idempotent. `restart: true` reruns the
+    helper when Compose restarts the node, whose new namespace has lost the route.
+    The helper stays up because `up --wait` fails on a service that exits, even with 0,
+    unless another service waits for its completion. Its health is the route, so
+    `--wait` and `docker compose ps` never show a lab healthy without it.
+    """
+    out = {}
+    for i, (to, via) in enumerate(hops):
+        name = f"{node.key}-route" if i == 0 else f"{node.key}-route-{i + 1}"
+        out[name] = {
+            # Pinned by digest, as it runs with NET_ADMIN; Renovate moves tag and digest.
+            "image": "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",  # noqa: E501
+            "network_mode": f"service:{node.key}",
+            "cap_add": ["NET_ADMIN"],
+            "depends_on": {node.key: {"condition": "service_started", "restart": True}},
+            "command": ["sh", "-c", f"ip route replace {to} via {via} && exec sleep infinity"],
+            "healthcheck": {
+                # The space after the address keeps .1 from matching .10.
+                "test": ["CMD-SHELL", f"ip route show {to} | grep -q 'via {via} '"],
+                "interval": "30s",
+                "start_period": "30s",
+                "start_interval": "1s",
+            },
+            # sleep as PID 1 ignores SIGTERM, and there is nothing to shut down cleanly.
+            "stop_signal": "SIGKILL",
+            "restart": "no",
+        }
+    return out
+
+
+def render_project(
+    spec: Spec, alloc: Allocation, secrets: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return the Compose document for a spec that passed `check_spec`, and its `.env`.
+
+    The document names the project `olab-<deployment>`, gives each node one service with
+    the allocation's fixed addresses, and publishes ports on 127.0.0.1 only. It refers to
+    each secret as `${KEY}`, the key upper-cased; the `.env` mapping holds the values.
+    """
+    services: dict[str, dict[str, Any]] = {}
+    configs: dict[str, dict[str, str]] = {}
+    volumes: dict[str, dict] = {}
+    ports = published(spec, alloc)
+    hops = routes(spec, alloc)
+    # Built first: a node's depends_on looks at whether its peers have a healthcheck.
+    parts: dict[str, _Container] = {}
+    for node in alloc.nodes:
+        comp = spec.components[node.component]
+        parts[node.key] = _RECIPES[comp.kind.name].container(spec, alloc, comp, node)
+    for node in alloc.nodes:
+        comp = spec.components[node.component]
+        recipe = _RECIPES[comp.kind.name]
+        part = parts[node.key]
+        image = recipe.image.format(version=comp.version)
+        mounts = [
+            {"type": "volume", "source": f"{node.key}-{name}", "target": target}
+            for name, target in part.volumes.items()
+        ]
+        volumes.update((m["source"], {}) for m in mounts)
+        # The components whose services must be up before this node starts: healthy, or
+        # started for an image that has no way to check its health.
+        before = [comp.peers[role][0] for role in recipe.waits_for if role in comp.peers]
+        before += [c.name for c in spec.components.values() if c.kind.name in recipe.starts_after]
+        depends_on = {
+            peer.key: {
+                "condition": "service_healthy"
+                if "healthcheck" in parts[peer.key].fields
+                else "service_started"
+            }
+            for name in before
+            for peer in _nodes(alloc, name)
+        }
+        if part.init is not None:
+            services[f"{node.key}-init"] = {
+                "image": image,
+                **part.init,
+                "volumes": mounts,
+            }
+            depends_on[f"{node.key}-init"] = {"condition": "service_completed_successfully"}
+        service: dict[str, Any] = {
+            "image": image,
+            "networks": {net: {"ipv4_address": str(a)} for net, a in node.internal.items()},
+            # From the spec, not the allocation: a re-up keeps the allocation, and the
+            # limits must match the heap the recipe derives from the same size.
+            "deploy": {
+                "resources": {
+                    "limits": {"cpus": str(comp.size.vcpu), "memory": f"{comp.size.memory_mib}M"}
+                }
+            },
+            **part.fields,
+        }
+        if mounts:
+            service["volumes"] = mounts
+        if part.files:
+            service["configs"] = []
+            for target, content in part.files.items():
+                name = f"{node.key}-{PurePosixPath(target).name}"
+                configs[name] = {"content": content}
+                # The Core's entrypoint copies the overlay into etc keeping the mode, and
+                # its installer refuses an etc file it cannot write. Compose mounts 0444 by
+                # default. A string keeps the octal mode readable in compose.yml.
+                service["configs"].append({"source": name, "target": target, "mode": "0644"})
+        if depends_on:
+            service["depends_on"] = depends_on
+        if node.key in ports:
+            service["ports"] = [
+                f"127.0.0.1:{ports[node.key][name]}:{container}"
+                for name, container in recipe.ports.items()
+            ]
+        services[node.key] = service
+        services.update(_route_helpers(node, hops[node.hostname]))
+    doc: dict[str, Any] = {
+        "name": f"olab-{spec.name}",
+        "services": services,
+        "networks": {
+            name: {"ipam": {"config": [{"subnet": str(net.cidr)}]}}
+            for name, net in alloc.networks.items()
+        },
+    }
+    if volumes:
+        doc["volumes"] = volumes
+    if configs:
+        doc["configs"] = configs
+    return doc, {key.upper(): value for key, value in secrets.items()}
+
+
+# Where each kind's web app answers behind its published port, by the app's endpoint name.
+_URLS = {
+    "opennms-core": ("opennms", "web", "/opennms/"),
+    "nl6": ("nl6", "api", "/"),
+    "elasticsearch": ("elasticsearch", "http", "/"),
+    "victoriametrics": ("victoriametrics", "http", "/vmui/"),
+    "mimir": ("mimir", "http", "/"),
+}
+
+
+def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
+    """The endpoints file of a compose lab, in the shape `build_endpoints` gives VM labs.
+
+    Hosts have their container addresses and no mgmt address. A component's `ports` are
+    the container ports on its networks. The Core, nl6 and the stores have URLs on
+    127.0.0.1, at the host ports `published` gives.
+    """
+    ports = published(spec, alloc)
+    components: dict[str, Any] = {}
+    for name, comp in spec.components.items():
+        nodes = _nodes(alloc, name)
+        entry: dict[str, Any] = {
+            "kind": comp.kind.name,
+            "version": comp.version,
+            "hosts": [
+                {"name": n.hostname, "networks": {k: str(v) for k, v in n.internal.items()}}
+                for n in nodes
+            ],
+            # The recipe's ports win: the Core serves plain HTTP on 8980 in a container.
+            "ports": {**comp.kind.ports, **_RECIPES[comp.kind.name].ports},
+        }
+        cidr = routed_cidr(comp)
+        if cidr is not None:
+            entry["sim_network"] = cidr
+        if comp.kind.name in _URLS:
+            app, port, path = _URLS[comp.kind.name]
+            entry["urls"] = {app: f"http://127.0.0.1:{ports[nodes[0].key][port]}{path}"}
+        components[name] = entry
+    return {
+        "olab": olab.__version__,
+        "deployment": spec.name,
+        "provider": alloc.provider,
+        "measurement": False,
+        "jump_host": None,
+        "components": components,
+        "external": {},
+    }
+
+
+def _compose(project: Path, *args: str) -> list[str]:
+    return ["docker", "compose", "--project-directory", str(project), *args]
+
+
+def _project(d: Path) -> Path:
+    """The Compose project directory of the deployment directory `d`."""
+    return d / "compose"
+
+
+# The project file, relative to the deployment directory.
+PROJECT_FILE = "compose/compose.yml"
+
+
+def has_project(d: Path) -> bool:
+    """Whether `deploy` wrote a Compose project into the deployment directory `d`.
+
+    This marks a compose lab even when its allocation is unreadable.
+    """
+    return (d / PROJECT_FILE).is_file()
+
+
+def node_sizes(d: Path) -> dict[str, dict[str, int]] | None:
+    """The vCPUs and MiB of each node of the compose lab in `d`, from its rendered project.
+
+    Keys are node keys, values hold `vcpu` and `memory_mib`, as in the VM tfvars.
+    None when the project is missing or unreadable.
+    """
+    try:
+        services = yaml.safe_load((d / PROJECT_FILE).read_text())["services"]
+        return {
+            name: {
+                "vcpu": int(limits["cpus"]),
+                "memory_mib": int(limits["memory"].removesuffix("M")),
+            }
+            for name, svc in services.items()
+            if (limits := (svc.get("deploy") or {}).get("resources", {}).get("limits"))
+        }
+    except (OSError, yaml.YAMLError, TypeError, KeyError, ValueError, AttributeError):
+        return None
+
+
+def deploy(
+    runner: Runner, spec: Spec, alloc: Allocation, d: Path, env: dict[str, str]
+) -> dict[str, Any]:
+    """Bring the lab up as a Compose project in `d/compose` and return its endpoints.
+
+    Creates the deployment's secrets when they are missing. Writes `compose.yml`, and
+    `.env` with the secrets and mode 0600. Then runs `docker compose up --wait`, which
+    returns once every service is healthy and every route to nl6 is set. Raises RunError
+    when Compose fails; the project stays for `destroy`. `env` is the environment the
+    docker CLI runs in.
+    """
+    project = _project(d)
+    write_project(spec, alloc, ensure_secrets(d), project)
+    runner.run(_compose(project, "up", "-d", "--wait", "--remove-orphans"), env=env)
+    return endpoints(spec, alloc)
+
+
+def write_project(spec: Spec, alloc: Allocation, secrets: dict[str, str], project: Path) -> None:
+    """Write the rendered lab into the directory `project` as `compose.yml` and `.env`.
+
+    Creates the directory. `.env` holds the secrets and has mode 0600. `docker compose`
+    run in `project` finds both files.
+    """
+    doc, dotenv = render_project(spec, alloc, secrets)
+    project.mkdir(parents=True, exist_ok=True)
+    _atomic(project / "compose.yml", yaml.safe_dump(doc, sort_keys=False))
+    # mkstemp in _atomic creates the file with mode 0600. Single quotes keep the values
+    # literal: Compose interpolates `$` in unquoted and double-quoted ones.
+    _atomic(project / ".env", "".join(f"{k}='{v}'\n" for k, v in dotenv.items()))
+
+
+def destroy(runner: Runner, d: Path, env: dict[str, str] | None) -> None:
+    """Remove the lab's containers, networks and volumes. Raises RunError when Compose fails.
+
+    Does nothing when `deploy` never wrote the project.
+    """
+    if has_project(d):
+        runner.run(_compose(_project(d), "down", "-v", "--remove-orphans"), env=env)

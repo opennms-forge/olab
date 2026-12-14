@@ -18,8 +18,7 @@ from olab.allocate import Allocation
 from olab.config import ProviderConfig
 from olab.inventory import lab_jump_host
 from olab.monitoring import optional_apps
-from olab.spec import Spec, gateway_component, monitoring_component
-from olab.wiring import _routed_cidr
+from olab.spec import Spec, gateway_component, monitoring_component, routed_cidr
 
 # Paths the lab's proxy serves, and the kind each needs.
 # "monitoring" paths need the monitoring VM, which serves them.
@@ -82,7 +81,7 @@ def build_endpoints(
             "hosts": hosts,
             "ports": dict(comp.kind.ports),
         }
-        cidr = _routed_cidr(comp)
+        cidr = routed_cidr(comp)
         if cidr is not None:
             entry["sim_network"] = cidr
         if is_gateway:

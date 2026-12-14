@@ -185,6 +185,21 @@ def test_unknown_route_target(tmp_path):
     assert _path_of(tmp_path, m) == "components.core.routes[0].via"
 
 
+def test_route_via_component_without_routed_network_needs_to(tmp_path):
+    def m(d):
+        d["components"]["core"]["routes"] = [{"via": "database"}]
+
+    assert _path_of(tmp_path, m) == "components.core.routes[0]"
+
+
+def test_route_via_component_without_routed_network_with_to(tmp_path):
+    def m(d):
+        d["components"]["core"]["routes"] = [{"via": "database", "to": "198.51.100.0/24"}]
+
+    spec = load_spec(write_modified(tmp_path, m))
+    assert spec.components["core"].routes[0].to == "198.51.100.0/24"
+
+
 def test_mgmt_not_listable(tmp_path):
     def m(d):
         d["components"]["core"]["networks"] = ["mgmt"]

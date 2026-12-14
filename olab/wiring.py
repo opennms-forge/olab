@@ -20,6 +20,7 @@ from olab.spec import (
     Spec,
     SpecError,
     _shared,
+    routed_cidr,
 )
 
 # The pinned stub_kafka role applies this dict verbatim for a single broker, so the
@@ -56,22 +57,15 @@ def _nodes(alloc: Allocation, comp: str) -> list[Node]:
     return [n for n in alloc.nodes if n.component == comp]
 
 
-def _addr(alloc: Allocation, peer: tuple[str, str]) -> str:
+def peer_address(alloc: Allocation, peer: tuple[str, str]) -> str:
     """Address of a peer's first VM on the network the peer is reached on."""
     name, net = peer
     return str(_nodes(alloc, name)[0].internal[net])
 
 
-def _endpoint(spec: Spec, alloc: Allocation, peer: tuple[str, str], port: str) -> str:
+def peer_endpoint(spec: Spec, alloc: Allocation, peer: tuple[str, str], port: str) -> str:
     """`address:port` of a peer, the port taken from its kind's registry entry."""
-    return f"{_addr(alloc, peer)}:{spec.components[peer[0]].kind.ports[port]}"
-
-
-def _routed_cidr(comp: Component) -> str | None:
-    kind = comp.kind
-    if kind.routed_cidr_var is None:
-        return None
-    return str(comp.vars.get(kind.routed_cidr_var, kind.routed_cidr_default))
+    return f"{peer_address(alloc, peer)}:{spec.components[peer[0]].kind.ports[port]}"
 
 
 def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
@@ -79,7 +73,7 @@ def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> di
     # is what Traefik on a gateway or monitor needs, so olab sets no web variables.
     out: dict[str, Any] = {}
     if "database" in comp.peers:
-        out["opennms_datasource_db_host"] = _addr(alloc, comp.peers["database"])
+        out["opennms_datasource_db_host"] = peer_address(alloc, comp.peers["database"])
     if "broker" in comp.peers:
         out["opennms_message_broker"] = "kafka"
         out["opennms_properties_message_broker"] = {
@@ -87,12 +81,12 @@ def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> di
             "org.opennms.core.ipc.strategy": "kafka",
             "org.opennms.core.ipc.sink.initialSleepTime": 60000,
             "org.opennms.core.ipc.kafka.bootstrap.servers": (
-                _endpoint(spec, alloc, comp.peers["broker"], "broker")
+                peer_endpoint(spec, alloc, comp.peers["broker"], "broker")
             ),
         }
     if "flows" in comp.peers:
         out["opennms_elastic_flows"] = {
-            "elasticUrl": f"http://{_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
+            "elasticUrl": f"http://{peer_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
         }
         # A Sentinel that writes to the same store persists the flows; the Core only reads them.
         if any(
@@ -102,7 +96,7 @@ def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> di
             out["opennms_core_flow_adapters_enabled"] = False
     if "timeseries" in comp.peers:
         store, _ = comp.peers["timeseries"]
-        base = f"http://{_endpoint(spec, alloc, comp.peers['timeseries'], 'http')}"
+        base = f"http://{peer_endpoint(spec, alloc, comp.peers['timeseries'], 'http')}"
         if spec.components[store].kind.name == "mimir":
             write, read = f"{base}/api/v1/push", f"{base}/prometheus/api/v1"
         else:
@@ -114,7 +108,7 @@ def _core_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> di
 def _minion_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
     return {
         "opennms_minion_kafka": {
-            "bootstrap.servers": _endpoint(spec, alloc, comp.peers["broker"], "broker")
+            "bootstrap.servers": peer_endpoint(spec, alloc, comp.peers["broker"], "broker")
         },
         "opennms_minion_controller": {"id": node.hostname, "location": comp.name},
     }
@@ -123,17 +117,17 @@ def _minion_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> 
 def _sentinel_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if "database" in comp.peers:
-        out["opennms_datasource_db_host"] = _addr(alloc, comp.peers["database"])
+        out["opennms_datasource_db_host"] = peer_address(alloc, comp.peers["database"])
     return {
         **out,
         # The role's own default would take the broker's mgmt address from the inventory.
         "opennms_sentinel_kafka": {
-            "bootstrap.servers": _endpoint(spec, alloc, comp.peers["broker"], "broker"),
+            "bootstrap.servers": peer_endpoint(spec, alloc, comp.peers["broker"], "broker"),
             # One group for all Sentinels, so they split the flows between them.
             "group.id": "OpenNMS",
         },
         "opennms_elastic_flows": {
-            "elasticUrl": f"http://{_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
+            "elasticUrl": f"http://{peer_endpoint(spec, alloc, comp.peers['flows'], 'http')}"
         },
         "opennms_sentinel_controller": {"id": node.hostname, "location": comp.name},
     }
@@ -144,7 +138,7 @@ def _kafka_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> d
         return {}
     props = dict(KAFKA_SERVER_PROPERTIES)
     props["advertised.listeners"] = (
-        f"PLAINTEXT://{_endpoint(spec, alloc, comp.peers['clients'], 'broker')}"
+        f"PLAINTEXT://{peer_endpoint(spec, alloc, comp.peers['clients'], 'broker')}"
     )
     return {"kafka_server_properties": props}
 
@@ -206,14 +200,18 @@ def _merge_vars(derived: dict[str, Any], spec_vars: dict[str, Any]) -> None:
             derived[key] = value
 
 
+def derived_vars(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> dict[str, Any]:
+    """The role vars olab derives for one node from its peers, without the spec's own `vars`."""
+    derive = _VARS.get(comp.kind.name)
+    return {} if derive is None else derive(spec, alloc, comp, node)
+
+
 def host_vars(spec: Spec, alloc: Allocation) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for node in alloc.nodes:
         comp = spec.components[node.component]
         v: dict[str, Any] = {comp.kind.version_var: comp.version}
-        derive = _VARS.get(comp.kind.name)
-        if derive is not None:
-            v.update(derive(spec, alloc, comp, node))
+        v.update(derived_vars(spec, alloc, comp, node))
         v.update(agent_vars(spec, alloc, comp))
         _merge_vars(v, comp.vars)
         out[node.hostname] = v
@@ -227,10 +225,9 @@ def routes(spec: Spec, alloc: Allocation) -> dict[str, list[tuple[str, str]]]:
         rs: list[tuple[str, str]] = []
         for i, r in enumerate(comp.routes):
             via = spec.components[r.via]
-            to = r.to or _routed_cidr(via)
+            # load_spec refused a route via a component that routes no network without `to`.
+            to = r.to or routed_cidr(via)
             where = f"components.{comp.name}.routes[{i}]"
-            if to is None:
-                raise SpecError(where, f"{r.via} has no routed network, set `to`")
             shared = _shared(comp, via)
             if not shared:
                 msg = f"{comp.name} and {r.via} share no internal network"

@@ -24,6 +24,9 @@ It destroys the VMs with OpenTofu, removes the deployment's directory and frees 
 It removes the lab's host keys from olab's `known_hosts`, so a later lab on the same addresses connects without a host key warning.
 It does not ask for confirmation.
 
+A Compose lab has no VMs and no host keys.
+There it runs `docker compose down -v --remove-orphans`, which removes the containers, networks and volumes, then removes the deployment's directory and frees its lab networks and host ports.
+
 It also works on a deployment whose `up` failed halfway.
 It reads the provider from the deployment, so it takes no `--provider`.
 

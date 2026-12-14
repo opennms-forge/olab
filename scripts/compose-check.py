@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+"""Render every compose-*.yml of a catalog as a Compose project and validate it with Compose.
+
+Usage: compose-check.py CATALOG OUT
+Refuses each spec `olab up` would refuse. Writes every other lab to OUT/<name>/
+(compose.yml and .env), then runs `docker compose config -q` there.
+Writes no olab state: the allocation lives in a temporary directory and the secrets
+are fixed placeholders.
+Exits 1 when any spec is refused or Compose rejects its project, after checking all of them.
+The script reads nothing next to itself, so it also runs from stdin (`python - ...`).
+"""
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from olab.allocate import allocate
+from olab.compose import check_spec, write_project
+from olab.config import load_config
+from olab.secrets import KEYS
+from olab.spec import SpecError, load_spec
+
+
+def main(catalog: Path, out: Path) -> int:
+    secrets = {key: f"compose-check-{key}" for key in KEYS}
+    failed = []
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp)
+        # Through the loader, so the provider gets the defaults a `compose: {}` config gets.
+        (state / "config.yml").write_text("providers:\n  compose: {}\n")
+        provider = load_config(state / "config.yml").provider("compose")
+        for path in sorted(catalog.glob("compose-*.yml")):
+            spec = load_spec(path)
+            try:
+                check_spec(spec)
+            except SpecError as e:
+                failed.append(f"{spec.name}: {e}")
+                continue
+            project = out / spec.name
+            write_project(spec, allocate(spec, provider, state), secrets, project)
+            argv = ["docker", "compose", "--project-directory", str(project), "config", "-q"]
+            if subprocess.run(argv, check=False).returncode == 0:
+                print(f"compose-check: {spec.name} ok")
+            else:
+                failed.append(f"Compose rejects {project}/compose.yml")
+    for message in failed:
+        print(f"compose-check: {message}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2])))

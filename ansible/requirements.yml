@@ -2,7 +2,7 @@
 collections:
   - name: https://github.com/opennms-forge/ansible-opennms.git
     type: git
-    version: 58be1bc7550e9d4043feeaeb5cd97472ce6f5138  # v0.19.0
+    version: 47b8662db6b62024c606296fd8ce6a914d695841  # v0.18.0
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
@@ -14,7 +14,7 @@ collections:
   - name: community.vmware
     version: "7.0.0"
   - name: vmware.vmware
-    version: "2.14.0"
+    version: "2.13.0"
   - name: community.general
     version: "14.1.0"
   - name: ansible.posix
