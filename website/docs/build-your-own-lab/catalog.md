@@ -19,7 +19,7 @@ Changing the components, their `count` or their networks needs `olab down` first
 
 ## core-single
 
-`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 36.0.6 and the nl6 network simulator.
+`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 37.0.0 and the nl6 network simulator.
 It is the lab the quickstarts bring up.
 
 ## core-minion-kafka

@@ -29,7 +29,7 @@ Component vars are passed to the collection role of that component:
 components:
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 4
       memory: 16Gi
@@ -97,7 +97,7 @@ The `opennms_core` role renders `opennms_jvm_conf` into `opennms.conf`, so this 
 components:
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 8
       memory: 32Gi
