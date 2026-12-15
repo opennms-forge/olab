@@ -151,6 +151,7 @@ A Compose lab runs application containers, with no VMs, no SSH and no Ansible.
 - A component without `networks`, because a container gets its address on a lab network.
 - A component name that ends in `-init`, `-route` or `-route-` and a number, because olab names its helper containers that way.
 - A component `version` that is not an image tag, such as one with a space, a `/` or a `$`.
+- A `postgresql` version below 18, because the data volume follows the layout of the 18 images.
 - Component `vars` that olab does not translate for containers.
 - A translated var whose value is not a string or a number on one line.
 - More than 100 published ports, because each lab owns a block of 100 host ports.
@@ -158,6 +159,7 @@ A Compose lab runs application containers, with no VMs, no SSH and no Ansible.
 olab translates these vars:
 
 - On the Core, `JAVA_HEAP_SIZE`, `JAVA_INITIAL_HEAP_SIZE` and `ADDITIONAL_MANAGER_OPTIONS` in `opennms_jvm_conf`.
+  Both heap sizes are whole MiB, such as `2048`, as on a VM.
   Without `JAVA_HEAP_SIZE`, the heap is half the component's memory.
 - On the Minion and the Sentinel, `location` in `opennms_minion_controller` and `opennms_sentinel_controller`.
 

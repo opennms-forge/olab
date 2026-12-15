@@ -239,7 +239,7 @@ def test_remotewrite_version_matches_the_pinned_role_default():
     if not defaults.exists():
         pytest.skip("run `make setup` to install the pinned collection")
     role = yaml.safe_load(defaults.read_text())["opennms_remotewrite_version"]
-    assert _REMOTEWRITE_VERSION == str(role)
+    assert _REMOTEWRITE_VERSION == str(role), "bump _REMOTEWRITE_SHA256 with the version"
 
 
 def test_nic_name_vmware():

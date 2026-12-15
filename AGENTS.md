@@ -45,7 +45,7 @@
 - `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15, 10.42.0.0/16 and the link-local 169.254.0.0/16, and on hostnames from `$OLAB_DENYLIST`.
   Use documentation addresses in tests and docs.
 - Collections are pinned by commit SHA with the release tag as a trailing comment.
-  The nl6 version in `catalog/core-single.yml` must match the `labmonkeys.nl6` pin, and a test checks it.
+  The nl6 version in every catalog spec must match the `labmonkeys.nl6` pin, and a test checks it.
 - `tests/fixtures/core-single.yml` is a copy of `catalog/core-single.yml`.
   Change both.
 - Proxmox guests name NIC n `ens{18+n}` on q35, with `enp6s*` only as an altname.

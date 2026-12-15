@@ -69,12 +69,19 @@ def test_catalog_specs_are_listed_in_the_docs():
         assert f"catalog/{spec.name}" in text
 
 
-def test_core_single_nl6_matches_collection_pin():
+def test_catalog_nl6_matches_collection_pin():
+    """Every catalog nl6, on a VM or in a container, runs the release the collection pins."""
     text = (CATALOG.parent / "ansible" / "requirements.yml").read_text()
     pin = re.search(r"labmonkeys-space/nl6\.git.*\n.*\n\s+version: [0-9a-f]{40}  # v(\S+)", text)
     assert pin, "labmonkeys.nl6 is not pinned to a release commit SHA with a # vX.Y.Z comment"
-    nl6 = load_spec(CATALOG / "core-single.yml").components["nl6"]
-    assert nl6.version == pin.group(1)
+    versions = {
+        f"{path.name}: {comp.name}": comp.version
+        for path in sorted(CATALOG.glob("*.yml"))
+        for comp in load_spec(path).components.values()
+        if comp.kind.name == "nl6"
+    }
+    assert any(name.startswith("compose-") for name in versions)
+    assert versions == dict.fromkeys(versions, pin.group(1))
 
 
 def test_vm_catalog_horizon_meets_the_collection_floor():

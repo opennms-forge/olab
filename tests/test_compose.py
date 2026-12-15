@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
 from olab import cli
+from olab import compose as compose_module
 from olab.allocate import PORT_BLOCK_SIZE, allocate_compose
 from olab.compose import (
     check_spec,
@@ -113,6 +115,28 @@ def test_refuses_unknown_jvm_key(tmp_path):
     assert path == "components.core.vars.opennms_jvm_conf.PYROSCOPE_AGENT_ENABLED"
 
 
+def _heap(tmp_path, key, value):
+    def mutate(d):
+        d["components"]["core"]["vars"] = {"opennms_jvm_conf": {key: value}}
+
+    return _spec(tmp_path, mutate)
+
+
+@pytest.mark.parametrize("key", ["JAVA_HEAP_SIZE", "JAVA_INITIAL_HEAP_SIZE"])
+@pytest.mark.parametrize("value", ["4g", 0, True, "-1", "²", "٢٠٤٨"])
+def test_refuses_heap_that_is_not_mib(tmp_path, key, value):
+    """The heap becomes -Xmx<value>m, so "4g" would fail minutes into `up --wait`."""
+    with pytest.raises(SpecError) as e:
+        check_spec(_heap(tmp_path, key, value))
+    assert e.value.path == f"components.core.vars.opennms_jvm_conf.{key}"
+    assert "MiB" in e.value.message
+
+
+@pytest.mark.parametrize("value", [2048, "2048"])
+def test_accepts_heap_in_mib(tmp_path, value):
+    check_spec(_heap(tmp_path, "JAVA_HEAP_SIZE", value))
+
+
 def test_refuses_non_mapping_var(tmp_path):
     def mutate(d):
         d["components"]["core"]["vars"] = {"opennms_jvm_conf": 4}
@@ -131,6 +155,27 @@ def test_refuses_database_version_without_major(tmp_path):
         check_spec(_spec(tmp_path, mutate))
     assert e.value.path == "components.database.version"
     assert "major version" in e.value.message
+
+
+@pytest.mark.parametrize("version", ["16", "17-alpine"])
+def test_refuses_postgresql_below_18(tmp_path, version):
+    """The data volume sits at /var/lib/postgresql, where only 18 and newer keep their data."""
+
+    def mutate(d):
+        d["components"]["database"]["version"] = version
+
+    with pytest.raises(SpecError) as e:
+        check_spec(_spec(tmp_path, mutate))
+    assert e.value.path == "components.database.version"
+    assert "18" in e.value.message
+
+
+@pytest.mark.parametrize("version", ["18", "18-alpine", "19"])
+def test_accepts_postgresql_18_and_newer(tmp_path, version):
+    def mutate(d):
+        d["components"]["database"]["version"] = version
+
+    check_spec(_spec(tmp_path, mutate))
 
 
 @pytest.mark.parametrize(
@@ -793,31 +838,63 @@ def test_core_downloads_remotewrite_plugin(tmp_path):
     assert init["network_mode"] == "bridge"
 
 
-def test_remotewrite_plugin_bump_replaces_the_old_kar(tmp_path):
-    """Like the opennms_core role: the file names its version and other versions go."""
+def _run_kar_script(tmp_path, served: str, pinned: str | None = None):
+    """Run the remote write plugin script against `tmp_path`/deploy, with a curl that
+    serves `served`. `pinned` replaces the script's sha256, by default with the one of
+    `served`. Returns the deploy directory and the completed process."""
+    import hashlib
     import subprocess
 
-    from olab.compose import _REMOTEWRITE_KAR_SCRIPT, _REMOTEWRITE_VERSION
+    from olab.compose import _REMOTEWRITE_KAR_SCRIPT, _REMOTEWRITE_SHA256
+
+    deploy_dir = tmp_path / "deploy"
+    deploy_dir.mkdir(exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    curl = bin_dir / "curl"
+    curl.write_text(
+        f'#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nprintf %s {served!r} > "$2"\n'
+    )
+    curl.chmod(0o755)
+    pinned = pinned or hashlib.sha256(served.encode()).hexdigest()
+    # Compose turns $$ into $; the test runs the script as the container would see it.
+    script = (
+        _REMOTEWRITE_KAR_SCRIPT.replace("$$", "$")
+        .replace("/opt/opennms/deploy", str(deploy_dir))
+        .replace(_REMOTEWRITE_SHA256, pinned)
+    )
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin:/sbin"}
+    return deploy_dir, subprocess.run(["sh", "-ec", script], env=env, capture_output=True)
+
+
+def test_remotewrite_plugin_bump_replaces_the_old_kar(tmp_path):
+    """Like the opennms_core role: the file names its version and other versions go."""
+    from olab.compose import _REMOTEWRITE_VERSION
 
     deploy_dir = tmp_path / "deploy"
     deploy_dir.mkdir()
     (deploy_dir / "opennms-prometheus-remotewrite-plugin-0.9.0.kar").write_text("old")
     (deploy_dir / "README").write_text("keep")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    # A curl that writes the URL it was asked for to the -o file.
-    curl = bin_dir / "curl"
-    curl.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho "$3" > "$2"\n')
-    curl.chmod(0o755)
-    # Compose turns $$ into $; the test runs the script as the container would see it.
-    script = _REMOTEWRITE_KAR_SCRIPT.replace("$$", "$").replace(
-        "/opt/opennms/deploy", str(deploy_dir)
-    )
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
-    subprocess.run(["sh", "-ec", script], env=env, check=True)
+    _, run = _run_kar_script(tmp_path, "plugin bytes")
+    assert run.returncode == 0, run.stderr
     kar = f"opennms-prometheus-remotewrite-plugin-{_REMOTEWRITE_VERSION}.kar"
     assert sorted(p.name for p in deploy_dir.iterdir()) == ["README", kar]
-    assert f"download/v{_REMOTEWRITE_VERSION}/" in (deploy_dir / kar).read_text()
+    assert (deploy_dir / kar).read_text() == "plugin bytes"
+
+
+def test_remotewrite_plugin_with_another_checksum_is_not_deployed(tmp_path):
+    """A download that does not match the pinned sha256 fails the init and leaves nothing
+    for Karaf, so the next `olab up` downloads again."""
+    deploy_dir, run = _run_kar_script(tmp_path, "tampered", pinned="0" * 64)
+    assert run.returncode != 0
+    assert list(deploy_dir.iterdir()) == []
+
+
+def test_remotewrite_plugin_pins_the_release_checksum():
+    from olab.compose import _REMOTEWRITE_KAR_SCRIPT, _REMOTEWRITE_SHA256
+
+    assert re.fullmatch(r"[0-9a-f]{64}", _REMOTEWRITE_SHA256)
+    assert _REMOTEWRITE_KAR_SCRIPT.index("sha256sum -c") < _REMOTEWRITE_KAR_SCRIPT.index("mv ")
 
 
 def test_core_without_store_has_no_network_init(tmp_path):
@@ -921,3 +998,22 @@ def test_endpoints_share_the_envelope_of_vm_labs(tmp_path):
     vm = json.loads((Path(__file__).parent / "fixtures" / "core-single.endpoints.json").read_text())
     spec, alloc, _, _ = _render(tmp_path)
     assert list(endpoints(spec, alloc)) == list(vm)
+
+
+def test_overlay_files_with_one_basename_get_their_own_configs(tmp_path, monkeypatch):
+    """A config is named by the node and the whole target path, so two files that share a
+    basename in different directories cannot overwrite each other."""
+    recipe = compose_module._RECIPES["nl6"]
+
+    def two_files(spec, alloc, comp, node):
+        part = recipe.container(spec, alloc, comp, node)
+        files = {"/etc/a/x.cfg": "a\n", "/etc/b/x.cfg": "b\n"}
+        return replace(part, files={**part.files, **files})
+
+    monkeypatch.setitem(compose_module._RECIPES, "nl6", replace(recipe, container=two_files))
+    _, _, doc, _ = _render(tmp_path)
+    sources = {m["target"]: m["source"] for m in doc["services"]["nl6"]["configs"]}
+    assert doc["configs"][sources["/etc/a/x.cfg"]]["content"] == "a\n"
+    assert doc["configs"][sources["/etc/b/x.cfg"]]["content"] == "b\n"
+    for name in doc["configs"]:
+        assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name

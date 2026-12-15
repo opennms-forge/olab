@@ -199,9 +199,21 @@ def test_internal_block_from_config(tmp_path):
 
 
 def test_internal_block_too_small(tmp_path):
-    with pytest.raises(AllocationError, match=r"providers\.proxmox\.internal\.cidr: need 2"):
+    with pytest.raises(
+        AllocationError,
+        match=r"providers\.proxmox\.internal\.cidr: 198\.18\.0\.0/24 has 1 free /24 networks, "
+        "the lab needs 2",
+    ):
         allocate(_spec(), _with_block("198.18.0.0/24"), tmp_path)
     assert not (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
+
+
+def test_compose_block_counts_free_networks(tmp_path):
+    """The message counts the /24s left after other labs, not the size of the block."""
+    cfg = replace(_compose(), internal_cidr=IPv4Network("198.18.0.0/23"))
+    allocate_compose(_spec(), cfg, tmp_path)
+    with pytest.raises(AllocationError, match="198.18.0.0/23 has 0 free /24 networks, the lab"):
+        allocate_compose(_spec("other"), cfg, tmp_path)
 
 
 def _with_mgmt(**changes):

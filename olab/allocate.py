@@ -334,7 +334,8 @@ def _internal_subnets(
         subnets = [mgmt, *islice(rest, need - 1)]
     if len(subnets) < need:
         raise AllocationError(
-            f"{path}: need {need} /24 networks, {block} has {len(subnets)}, widen it in the config"
+            f"{path}: {block} has {len(subnets)} free /24 networks, the lab needs {need}, "
+            "widen it in the config"
         )
     for net in subnets if cfg.mgmt is not None else ():
         if net.overlaps(cfg.mgmt.cidr):

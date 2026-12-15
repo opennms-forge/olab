@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -98,6 +98,8 @@ def _postgresql(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _
 
 
 _JVM_CONF = "opennms_jvm_conf"
+# The opennms_jvm_conf keys that hold a heap size in MiB.
+_HEAP_KEYS = frozenset({"JAVA_HEAP_SIZE", "JAVA_INITIAL_HEAP_SIZE"})
 
 # Stores the database credentials in scv.jce in the etc volume, as the opennms_core role
 # does with scvcli on a VM. scvcli reads etc/java.conf, which a fresh etc volume lacks
@@ -121,13 +123,15 @@ sed -i -E '/<queue name="(Netflow-5|Netflow-9|IPFIX|SFlow)"/,/<\/queue>/ {
 # The release the opennms_core role installs: a test holds this to the pinned role's
 # opennms_remotewrite_version.
 _REMOTEWRITE_VERSION = "2.2.0"
+# The sha256 of that release's .kar. A version bump changes both.
+_REMOTEWRITE_SHA256 = "258e674214d5e13962c899c835b69a710b3b4cc93487544622241b96515cc97e"
 _REMOTEWRITE_KAR_URL = (
     "https://github.com/OpenNMS-Plugins/opennms-prometheus-remotewrite-plugin/releases/"
     f"download/v{_REMOTEWRITE_VERSION}/opennms-prometheus-remotewrite-plugin.kar"
 )
 # As the role does: the file in the deploy volume names its version, so a bump downloads
 # the new one, and every other version goes first, so Karaf never sees two. The temporary
-# name keeps a broken download out of Karaf.
+# name keeps a broken or tampered download out of Karaf, and the init fails on it.
 _REMOTEWRITE_KAR_SCRIPT = f"""deploy=/opt/opennms/deploy
 kar="$$deploy/opennms-prometheus-remotewrite-plugin-{_REMOTEWRITE_VERSION}.kar"
 for old in "$$deploy"/opennms-prometheus-remotewrite-plugin-*.kar; do
@@ -135,6 +139,11 @@ for old in "$$deploy"/opennms-prometheus-remotewrite-plugin-*.kar; do
 done
 if [ ! -f "$$kar" ]; then
   curl -fsSL --retry 3 -o "$$kar.part" {_REMOTEWRITE_KAR_URL}
+  if ! echo "{_REMOTEWRITE_SHA256}  $$kar.part" | sha256sum -c - >/dev/null; then
+    rm -f "$$kar.part"
+    echo "the remote write plugin download does not match its sha256" >&2
+    exit 1
+  fi
   mv "$$kar.part" "$$kar"
 fi
 """
@@ -626,11 +635,21 @@ def check_spec(spec: Spec) -> None:
                 f"{comp.version!r} is not an image tag, use letters, digits, _, . and -",
             )
         # The Core bounds the PostgreSQL version it accepts by the database's major.
-        if comp.kind.name == "postgresql" and _major(comp.version) is None:
-            raise SpecError(
-                f"{base}.version",
-                f"{comp.version!r} has no major version, use a tag such as 18 or 18-alpine",
-            )
+        if comp.kind.name == "postgresql":
+            major = _major(comp.version)
+            if major is None:
+                raise SpecError(
+                    f"{base}.version",
+                    f"{comp.version!r} has no major version, use a tag such as 18 or 18-alpine",
+                )
+            # The data volume sits at /var/lib/postgresql, the layout of the 18 images.
+            # Older images keep their data in an anonymous volume under it, which
+            # `olab down` would lose track of.
+            if major < 18:
+                raise SpecError(
+                    f"{base}.version",
+                    f"PostgreSQL {major} is not supported on the compose provider, use 18 or newer",
+                )
         for name, value in comp.vars.items():
             where = f"{base}.vars.{name}"
             if name not in recipe.vars:
@@ -651,6 +670,12 @@ def check_spec(spec: Spec) -> None:
                 # Each value becomes one line of a properties file or one option.
                 if not isinstance(item, (str, int)) or re.search(r"[\r\n]", str(item)):
                     raise SpecError(f"{where}.{key}", "must be a string or a number on one line")
+                # The heap becomes -Xmx<value>m, so anything but MiB fails the JVM late.
+                # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
+                if key in _HEAP_KEYS and (not re.fullmatch(r"[0-9]+", str(item)) or int(item) == 0):
+                    raise SpecError(
+                        f"{where}.{key}", "must be a positive integer of MiB, such as 2048"
+                    )
     # published() numbers the lab's ports from the start of its block, one per node and
     # port. The refusal names the component that publishes the most, the one to shrink.
     ports = {c.name: c.count * len(_RECIPES[c.kind.name].ports) for c in spec.components.values()}
@@ -785,7 +810,8 @@ def render_project(
         if part.files:
             service["configs"] = []
             for target, content in part.files.items():
-                name = f"{node.key}-{PurePosixPath(target).name}"
+                # The whole path, so two files with one basename keep their own config.
+                name = node.key + target.replace("/", "_")
                 configs[name] = {"content": content}
                 # The Core's entrypoint copies the overlay into etc keeping the mode, and
                 # its installer refuses an etc file it cannot write. Compose mounts 0444 by
