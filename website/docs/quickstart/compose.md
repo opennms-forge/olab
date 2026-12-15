@@ -22,7 +22,8 @@ A Compose lab needs no hypervisor.
   `olab up` compares the memory the engine reports with the lab's sum, and Docker Desktop reports a little less than its configured limit.
   `docker info --format '{{.MemTotal}}'` prints the reported value in bytes.
   On macOS the engine runs in a VM, so raise that VM's memory limit in the settings of your engine's app.
-- The Docker socket at `/var/run/docker.sock`, or `DOCKER_HOST` set to its `unix://` path, see [The Docker socket](#the-docker-socket).
+- On Linux, the Docker socket at `/var/run/docker.sock`, or `DOCKER_HOST` set to its `unix://` path.
+  On macOS, the engine serves that path inside its VM, see [The Docker socket](#the-docker-socket).
 - Internet access for the engine, to pull the images.
 - On amd64, a CPU with AVX2, see [known limitations](../operations/known-limitations.md).
 
@@ -132,8 +133,11 @@ olab no longer reserves them, so the copy may collide with a lab you bring up la
 When the config has a `compose` provider, the wrapper mounts the host's Docker socket into the olab container.
 Access to that socket is root on the host, so the olab container is root-equivalent on your machine.
 Configure the `compose` provider only where you accept that.
-The wrapper finds the socket at `/var/run/docker.sock`, or at the path of a `unix://` `DOCKER_HOST`.
-Engines you select only with `docker context`, such as Colima or Docker Desktop for Linux, need `DOCKER_HOST` set to their socket.
+On macOS the wrapper always mounts `/var/run/docker.sock`.
+The engine resolves that path inside its own VM, not on your Mac.
+The mount does not depend on `DOCKER_HOST` there.
+On Linux the wrapper finds the socket at `/var/run/docker.sock`, or at the path of a `unix://` `DOCKER_HOST`.
+Engines you select only with `docker context`, such as Docker Desktop for Linux, need `DOCKER_HOST` set to their socket.
 
 ## What a Compose lab refuses
 

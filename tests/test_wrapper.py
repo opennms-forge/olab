@@ -146,10 +146,18 @@ def test_web_gets_no_socket(tmp_path):
     assert _socket_mounts(out) == ["/var/run/docker.sock:/var/run/docker.sock"]
 
 
-def test_docker_host_socket_is_mounted_at_the_default_path(tmp_path):
-    env = {"DOCKER_HOST": "unix:///run/user/1000/docker.sock"}
-    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, extra_env=env)
-    assert _socket_mounts(out) == ["/run/user/1000/docker.sock:/var/run/docker.sock"]
+def test_docker_host_socket_is_mounted_at_the_default_path_on_linux(tmp_path, monkeypatch):
+    env = _unix_socket(tmp_path, monkeypatch)
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, system="Linux", extra_env=env)
+    assert _socket_mounts(out) == [f"{tmp_path}/docker.sock:/var/run/docker.sock"]
+
+
+def test_macos_mounts_the_engine_socket_whatever_docker_host_says(tmp_path):
+    """On macOS the engine resolves the mount source inside its VM, where every engine
+    serves /var/run/docker.sock and a forwarded host socket such as Colima's is absent."""
+    env = {"DOCKER_HOST": f"unix://{tmp_path}/.colima/default/docker.sock"}
+    _, out = _run_wrapper(tmp_path, "up", config=COMPOSE_CONFIG, system="Darwin", extra_env=env)
+    assert _socket_mounts(out) == ["/var/run/docker.sock:/var/run/docker.sock"]
 
 
 def _unix_socket(tmp_path, monkeypatch):

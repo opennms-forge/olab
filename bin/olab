@@ -64,18 +64,23 @@ fi
 set -- -v "$PWD:/work" -w /work "$@"
 set -- -v "$config_dir:$config_dir$config_mount" -v "$state_dir:$state_dir" "$@"
 # A compose provider drives the host engine through its socket, which gives root
-# on the host. A unix:// DOCKER_HOST names the local socket; olab inside the
-# container always uses the default path. Remote engines are not supported.
+# on the host. olab inside the container always uses the default path.
+# On Linux a unix:// DOCKER_HOST names the local socket. On macOS the engine
+# resolves the mount source inside its own VM, so the wrapper mounts the VM's
+# /var/run/docker.sock; a host path such as Colima's forwarded socket is not
+# there. Only OrbStack is tested. Remote engines are not supported.
 # The awk prints the providers key and its indented lines; compose: may stand
 # there as a block key or inside a flow mapping, `providers: {compose: {}}`.
 # `olab web` never runs docker, so it gets no socket (web_port is set only for it).
 socket=
 if [ -z "$web_port" ] && [ -f "$config" ] && awk '/^providers:/ { p = 1; print; next } /^[^[:space:]#]/ { p = 0 } p' "$config" |
   grep -Eq '(^[[:space:]]+|[{,][[:space:]]*)compose:'; then
-  case "${DOCKER_HOST:-}" in
-    unix://*) socket=${DOCKER_HOST#unix://} ;;
-    *) socket=/var/run/docker.sock ;;
-  esac
+  socket=/var/run/docker.sock
+  if [ "$(uname -s)" = Linux ]; then
+    case "${DOCKER_HOST:-}" in
+      unix://*) socket=${DOCKER_HOST#unix://} ;;
+    esac
+  fi
   set -- -v "$socket:/var/run/docker.sock" "$@"
 fi
 # Run as the caller, so files olab writes belong to them (#44). Rootless Docker
