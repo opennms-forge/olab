@@ -347,57 +347,97 @@ def _internal_subnets(
     return subnets
 
 
-def allocate(
-    spec: Spec,
-    provider_cfg: ProviderConfig,
-    state_root: Path,
-    *,
-    avoid_subnets: Collection[IPv4Network] = (),
-) -> Allocation:
-    """Return the deployment's allocation, the stored one when the spec still matches it.
+def _reuse(spec: Spec, cfg: ProviderConfig, path: Path, planned) -> Allocation | None:
+    """The stored allocation when the spec still matches it, None when there is none.
 
-    A new compose allocation takes no /24 that overlaps one of `avoid_subnets`, the
-    networks already on the engine. VM providers ignore them.
+    Raises AllocationError when one is stored that the spec cannot reuse.
     """
-    path = _path(state_root, spec.name)
-    planned = _expand(spec)
-    _check_fit(spec, provider_cfg)
     existing = _load(path)
-    if existing is not None:
-        if existing.provider != provider_cfg.name:
-            raise AllocationError(
-                f"deployment {spec.name} exists on provider {existing.provider}; "
-                f"run `olab down {spec.name}` first"
-            )
-        # A second `olab up` re-applies tofu and re-runs the playbooks. Under a lab
-        # that is being measured that changes the thing being measured, so it is
-        # refused whatever else changed: the mark added, the mark dropped, or the
-        # provider's `host` edited, each of which would move or restart the VMs.
-        if existing.measurement or spec.measurement:
-            raise AllocationError(
-                f"deployment {spec.name} is a measurement and has state from an "
-                f"earlier `olab up`; run `olab down {spec.name}` first"
-            )
-        if _matches(existing, spec, planned):
-            if existing.nodes[0].numa is not None and provider_cfg.numa is None:
-                raise AllocationError(
-                    f"deployment {spec.name} is pinned to NUMA nodes; "
-                    f"restore providers.{provider_cfg.name}.numa "
-                    f"or run `olab down {spec.name}`"
-                )
-            if existing.nodes[0].numa is None and provider_cfg.numa is not None:
-                raise AllocationError(
-                    f"deployment {spec.name} was created without NUMA placement; "
-                    f"run `olab down {spec.name}` and `olab up` to pin it"
-                )
-            return existing
+    if existing is None:
+        return None
+    if existing.provider != cfg.name:
+        raise AllocationError(
+            f"deployment {spec.name} exists on provider {existing.provider}; "
+            f"run `olab down {spec.name}` first"
+        )
+    # A second `olab up` re-applies tofu and re-runs the playbooks. Under a lab
+    # that is being measured that changes the thing being measured, so it is
+    # refused whatever else changed: the mark added, the mark dropped, or the
+    # provider's `host` edited, each of which would move or restart the VMs.
+    if existing.measurement or spec.measurement:
+        raise AllocationError(
+            f"deployment {spec.name} is a measurement and has state from an "
+            f"earlier `olab up`; run `olab down {spec.name}` first"
+        )
+    if not _matches(existing, spec, planned):
         raise AllocationError(
             f"deployment {spec.name} exists with a different shape; "
             f"run `olab down {spec.name}` first"
         )
+    if existing.nodes[0].numa is not None and cfg.numa is None:
+        raise AllocationError(
+            f"deployment {spec.name} is pinned to NUMA nodes; "
+            f"restore providers.{cfg.name}.numa "
+            f"or run `olab down {spec.name}`"
+        )
+    if existing.nodes[0].numa is None and cfg.numa is not None:
+        raise AllocationError(
+            f"deployment {spec.name} was created without NUMA placement; "
+            f"run `olab down {spec.name}` and `olab up` to pin it"
+        )
+    return existing
 
+
+def _check_count(planned) -> None:
     if len(planned) > 254 - FIRST_HOST + 1:
         raise AllocationError(f"{len(planned)} nodes do not fit a /24 internal network")
+
+
+def _build(
+    spec: Spec,
+    pname: str,
+    path: Path,
+    planned,
+    networks: dict[str, Network],
+    mgmt: list[IPv4Address | None],
+    vm_ids: list[int | None],
+    placements: list[Placement | None],
+    port_base: int | None = None,
+) -> Allocation:
+    """Write and return the allocation of the planned nodes; the lists run in plan order."""
+    nodes = []
+    for i, (key, comp_name, index) in enumerate(planned):
+        comp = spec.components[comp_name]
+        nodes.append(
+            Node(
+                key=key,
+                hostname=f"{spec.name}-{key}",
+                component=comp_name,
+                index=index,
+                mgmt=mgmt[i],
+                internal={
+                    net: networks[net].cidr.network_address + FIRST_HOST + i
+                    for net in comp.networks
+                },
+                vm_id=vm_ids[i],
+                vcpu=comp.size.vcpu,
+                memory_mib=comp.size.memory_mib,
+                numa=placements[i],
+            )
+        )
+    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement, port_base)
+    _write(path, alloc)
+    return alloc
+
+
+def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allocation:
+    """Return a VM lab's allocation, the stored one when the spec still matches it."""
+    path = _path(state_root, spec.name)
+    planned = _expand(spec)
+    _check_fit(spec, provider_cfg)
+    if (existing := _reuse(spec, provider_cfg, path, planned)) is not None:
+        return existing
+    _check_count(planned)
 
     pname = provider_cfg.name
     net_names = _planned_networks(spec)
@@ -405,18 +445,12 @@ def allocate(
     taken = used(state_root, spec.name)
     # known_hosts and the ssh ControlPath are shared by all providers, so block all providers.
     mgmt_nets = {v for _, k, v in taken if k == "mgmt_net"} if isolated else None
-    # The engine refuses overlapping subnets, so a compose lab takes no /24 of
-    # another compose lab or of any other network on the engine.
-    compose = pname == "compose"
-    engine_taken = set()
-    if compose:
-        engine_taken = {v for _, k, v in taken if k == "subnet"} | set(avoid_subnets)
-    subnets = _internal_subnets(provider_cfg, len(net_names), mgmt_nets, engine_taken)
+    subnets = _internal_subnets(provider_cfg, len(net_names), mgmt_nets)
     # Mgmt ranges may overlap across providers on one physical VLAN, so block all providers.
     mgmt_taken = {v for _, k, v in taken if k == "mgmt"}
     mgmt = provider_cfg.mgmt
     addrs: list[IPv4Address] = []
-    if not compose and not isolated:
+    if not isolated:
         addrs = _take(
             _addresses(mgmt.range_start, mgmt.range_end),
             mgmt_taken,
@@ -446,63 +480,58 @@ def allocate(
             "VLAN ids",
         )
 
-    port_base = None
-    if compose:
-        held = {v for _, k, v in taken if k == "port_base"}
-        port_base = next(
-            (
-                b
-                for b in range(
-                    PORT_BLOCK_START,
-                    PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE,
-                    PORT_BLOCK_SIZE,
-                )
-                if b not in held
-            ),
-            None,
-        )
-        if port_base is None:
-            end = PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE - 1
-            raise AllocationError(
-                f"all {PORT_BLOCKS} port blocks {PORT_BLOCK_START}-{end} are taken, "
-                f"run `olab down` on a compose lab"
-            )
-
     placements = _place(spec, planned, provider_cfg, node_load(state_root, spec.name, pname))
     networks = {name: Network(name, subnets[k], vlans[k]) for k, name in enumerate(net_names)}
-    nodes = []
-    for i, (key, comp_name, index) in enumerate(planned):
-        comp = spec.components[comp_name]
-        if compose:
-            node_mgmt = None
-        elif isolated:
-            cidr = networks["mgmt"].cidr
-            if comp.kind.name == "gateway":
-                node_mgmt = _gateway_mgmt(cidr)
-            else:
-                node_mgmt = cidr.network_address + FIRST_HOST + i
+    node_mgmt: list[IPv4Address | None] = []
+    for i, (_, comp_name, _) in enumerate(planned):
+        if not isolated:
+            node_mgmt.append(addrs[i])
+        elif spec.components[comp_name].kind.name == "gateway":
+            node_mgmt.append(_gateway_mgmt(networks["mgmt"].cidr))
         else:
-            node_mgmt = addrs[i]
-        nodes.append(
-            Node(
-                key=key,
-                hostname=f"{spec.name}-{key}",
-                component=comp_name,
-                index=index,
-                mgmt=node_mgmt,
-                internal={
-                    net: networks[net].cidr.network_address + FIRST_HOST + i
-                    for net in comp.networks
-                },
-                vm_id=vm_ids[i],
-                vcpu=comp.size.vcpu,
-                memory_mib=comp.size.memory_mib,
-                numa=placements[i],
-            )
+            node_mgmt.append(networks["mgmt"].cidr.network_address + FIRST_HOST + i)
+    return _build(spec, pname, path, planned, networks, node_mgmt, vm_ids, placements)
+
+
+def allocate_compose(
+    spec: Spec,
+    provider_cfg: ProviderConfig,
+    state_root: Path,
+    avoid_subnets: Collection[IPv4Network] = (),
+) -> Allocation:
+    """Return a compose lab's allocation, the stored one when the spec still matches it.
+
+    A compose lab gets internal subnets and a block of host ports, and no mgmt
+    addresses, VM ids or VLANs. A new one takes no /24 that overlaps one of
+    `avoid_subnets`, the networks already on the engine, or another compose lab's.
+    """
+    path = _path(state_root, spec.name)
+    planned = _expand(spec)
+    if (existing := _reuse(spec, provider_cfg, path, planned)) is not None:
+        return existing
+    _check_count(planned)
+
+    net_names = list(spec.networks)
+    taken = used(state_root, spec.name)
+    # The engine refuses overlapping subnets.
+    engine_taken = {v for _, k, v in taken if k == "subnet"} | set(avoid_subnets)
+    subnets = _internal_subnets(provider_cfg, len(net_names), None, engine_taken)
+    held = {v for _, k, v in taken if k == "port_base"}
+    blocks = range(
+        PORT_BLOCK_START, PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE, PORT_BLOCK_SIZE
+    )
+    port_base = next((b for b in blocks if b not in held), None)
+    if port_base is None:
+        end = PORT_BLOCK_START + PORT_BLOCKS * PORT_BLOCK_SIZE - 1
+        raise AllocationError(
+            f"all {PORT_BLOCKS} port blocks {PORT_BLOCK_START}-{end} are taken, "
+            f"run `olab down` on a compose lab"
         )
-    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement, port_base)
-    _write(path, alloc)
-    return alloc
+    networks = {name: Network(name, subnets[k], None) for k, name in enumerate(net_names)}
+    nothing: list = [None] * len(planned)
+    return _build(
+        spec, provider_cfg.name, path, planned, networks, nothing, nothing, nothing, port_base
+    )
 
 
 def _write(path: Path, alloc: Allocation) -> None:

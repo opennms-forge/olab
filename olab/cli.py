@@ -21,15 +21,17 @@ import yaml
 
 from olab import __doc__ as olab_doc
 from olab import __version__, compose
-from olab.allocate import Allocation, AllocationError, allocate, release
-from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, failed, gate
+from olab.allocate import Allocation, AllocationError, allocate, allocate_compose, release
+from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
-from olab.endpoints import _atomic, build_endpoints, write_endpoints
+from olab.endpoints import build_endpoints, write_endpoints
 from olab.engine import engine_subnets
+from olab.files import write_atomic
 from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory, lab_jump_host
 from olab.libvirt_host import kvm_pool_path
 from olab.outside import OutsideAddressError, outside_address
+from olab.results import failed
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
@@ -213,7 +215,7 @@ def _write_inventory(
     # The known_hosts file is shared with the SSH wait, so accepted keys are reused.
     inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, known_hosts(), outside)
     path = d / "inventory.yml"
-    _atomic(path, yaml.safe_dump(inv, sort_keys=False))
+    write_atomic(path, yaml.safe_dump(inv, sort_keys=False))
     return path
 
 
@@ -424,7 +426,7 @@ def _up_compose(runner: Runner, spec: Spec, cfg: Config, pcfg: ProviderConfig) -
     # A lab that cannot run or fit must allocate nothing.
     _gate_or_raise(spec, cfg, pcfg, runner)
     env = cfg.base_env()
-    alloc = allocate(spec, pcfg, state_root(), avoid_subnets=engine_subnets(runner, env))
+    alloc = allocate_compose(spec, pcfg, state_root(), engine_subnets(runner, env))
     d = deployment_dir(spec.name)
     try:
         endpoints = compose.deploy(runner, spec, alloc, d, env)
@@ -599,7 +601,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
     tfvars = render_vars(
         spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key, pool_dir=pool_dir
     )
-    _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
+    write_atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
 
     chdir = f"-chdir={tofu_dir}"
     apply = ["tofu", chdir, "apply", "-auto-approve", "-input=false"]
@@ -617,7 +619,7 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
         # Recorded before the first ssh adds its key, so `olab down` can forget it even
         # when this `up` fails before it writes the endpoints (#187).
         if outside_ip is not None:
-            _atomic(d / OUTSIDE_FILE, f"{outside_ip}\n")
+            write_atomic(d / OUTSIDE_FILE, f"{outside_ip}\n")
         _forget_host_keys(runner, alloc, plain_env, outside_ip)
         _wait_for_gateway(runner, node.hostname, outside_ip, cfg.ssh_private_key, plain_env)
     runner.run(apply, env=tofu_env)

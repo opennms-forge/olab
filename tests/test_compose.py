@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from olab import cli
-from olab.allocate import PORT_BLOCK_SIZE, allocate
+from olab.allocate import PORT_BLOCK_SIZE, allocate_compose
 from olab.compose import (
     check_spec,
     cpu_probe_image,
@@ -48,7 +48,7 @@ def _spec(tmp_path, mutate=None, fixture=FIXTURE):
 
 def _render(tmp_path, mutate=None, fixture=FIXTURE):
     spec = _spec(tmp_path, mutate, fixture)
-    alloc = allocate(spec, _compose(), tmp_path / "state")
+    alloc = allocate_compose(spec, _compose(), tmp_path / "state")
     doc, env = render_project(spec, alloc, SECRETS)
     return spec, alloc, doc, env
 
@@ -260,7 +260,7 @@ def test_limits_follow_a_resized_spec(tmp_path):
         d["components"]["core"]["resources"] = {"cpu": 4, "memory": "10Gi"}
 
     spec = _spec(tmp_path, mutate)
-    assert allocate(spec, _compose(), tmp_path / "state") == alloc
+    assert allocate_compose(spec, _compose(), tmp_path / "state") == alloc
     doc, _ = render_project(spec, alloc, SECRETS)
     limits = doc["services"]["core"]["deploy"]["resources"]["limits"]
     assert limits == {"cpus": "4", "memory": "10240M"}
@@ -487,7 +487,7 @@ def test_endpoints_sim_network(tmp_path):
 
 def test_deploy_writes_project_and_runs_compose(tmp_path):
     spec = _spec(tmp_path)
-    alloc = allocate(spec, _compose(), tmp_path / "state")
+    alloc = allocate_compose(spec, _compose(), tmp_path / "state")
     d = tmp_path / "dep"
     d.mkdir()
     r = FakeRunner()
@@ -906,3 +906,18 @@ def test_cpu_probe_image_none_without_opennms(tmp_path):
         data["components"] = {"database": data["components"]["database"]}
 
     assert cpu_probe_image(_spec(tmp_path, database_only)) == ""
+
+
+def test_endpoints_match_the_golden_file(tmp_path):
+    spec, alloc, _, _ = _render(tmp_path)
+    data = endpoints(spec, alloc)
+    data["olab"] = "VERSION"
+    want = (Path(__file__).parent / "fixtures" / "compose-core-single.endpoints.json").read_text()
+    assert json.dumps(data, indent=2) + "\n" == want
+
+
+def test_endpoints_share_the_envelope_of_vm_labs(tmp_path):
+    """web.py and the summary read the same top-level keys for every provider."""
+    vm = json.loads((Path(__file__).parent / "fixtures" / "core-single.endpoints.json").read_text())
+    spec, alloc, _, _ = _render(tmp_path)
+    assert list(endpoints(spec, alloc)) == list(vm)

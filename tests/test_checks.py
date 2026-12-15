@@ -15,20 +15,18 @@ from olab.checks import (
     REQUIRED_PRIVILEGES,
     STEPS,
     STEPS_VMWARE,
-    CheckResult,
     check_step,
     choices,
-    failed,
     find_image,
     find_template,
     gate,
-    key,
     provider_of,
     steps_for,
 )
 from olab.config import load_config
 from olab.image import BASE_IMAGE
 from olab.proxmox import ApiError
+from olab.results import CheckResult, failed, key
 from olab.run import RunError
 from olab.vsphere_host import CERTIFICATE_NOT_TRUSTED, VsphereError
 from tests.helpers import (

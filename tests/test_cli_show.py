@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from olab import cli
-from olab.allocate import allocate
+from olab.allocate import allocate_compose
 from olab.cli import _summary
 from olab.config import ProviderConfig
 from olab.spec import load_spec
@@ -41,7 +41,7 @@ def test_an_endpoints_file_from_before_this_change_still_renders():
 def test_show_compose_lab(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("OLAB_STATE_DIR", str(tmp_path))
     spec = load_spec(Path(__file__).parent / "fixtures" / "core-single.yml")
-    allocate(spec, ProviderConfig(name="compose", jump_host=None, mgmt=None), tmp_path)
+    allocate_compose(spec, ProviderConfig(name="compose", jump_host=None, mgmt=None), tmp_path)
     assert cli.main(["show"]) == 0
     out = capsys.readouterr().out
     assert "compose" in out

@@ -18,9 +18,9 @@ from typing import Any
 
 import yaml
 
-import olab
 from olab.allocate import PORT_BLOCK_SIZE, Allocation, Node
-from olab.endpoints import _atomic
+from olab.endpoints import envelope
+from olab.files import write_atomic
 from olab.run import Runner
 from olab.secrets import ensure_secrets
 from olab.spec import Component, Spec, SpecError, gateway_component, routed_cidr
@@ -853,15 +853,9 @@ def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
             app, port, path = _URLS[comp.kind.name]
             entry["urls"] = {app: f"http://127.0.0.1:{ports[nodes[0].key][port]}{path}"}
         components[name] = entry
-    return {
-        "olab": olab.__version__,
-        "deployment": spec.name,
-        "provider": alloc.provider,
-        "measurement": False,
-        "jump_host": None,
-        "components": components,
-        "external": {},
-    }
+    # check_spec refuses measurement labs, external hosts and gateways, so the lab has
+    # no measurement mark, no external hosts and no jump host.
+    return envelope(spec, alloc, components)
 
 
 def _compose(project: Path, *args: str) -> list[str]:
@@ -930,10 +924,10 @@ def write_project(spec: Spec, alloc: Allocation, secrets: dict[str, str], projec
     """
     doc, dotenv = render_project(spec, alloc, secrets)
     project.mkdir(parents=True, exist_ok=True)
-    _atomic(project / "compose.yml", yaml.safe_dump(doc, sort_keys=False))
-    # mkstemp in _atomic creates the file with mode 0600. Single quotes keep the values
+    write_atomic(project / "compose.yml", yaml.safe_dump(doc, sort_keys=False))
+    # write_atomic creates the file with mode 0600. Single quotes keep the values
     # literal: Compose interpolates `$` in unquoted and double-quoted ones.
-    _atomic(project / ".env", "".join(f"{k}='{v}'\n" for k, v in dotenv.items()))
+    write_atomic(project / ".env", "".join(f"{k}='{v}'\n" for k, v in dotenv.items()))
 
 
 def destroy(runner: Runner, d: Path, env: dict[str, str] | None) -> None:

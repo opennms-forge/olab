@@ -11,10 +11,10 @@ from collections.abc import Callable
 from ipaddress import IPv4Network, ip_network
 from typing import TYPE_CHECKING
 
+from olab.results import CheckResult, key
 from olab.run import RunError
 
 if TYPE_CHECKING:
-    from olab.checks import CheckResult
     from olab.run import Runner
 
 MIN_COMPOSE = (2, 23, 1)
@@ -41,8 +41,6 @@ def engine_gate(
     `cpu_probe_image` is the lab's OpenNMS image; "" skips the CPU check. On an x86_64
     engine the check starts it once, which pulls it when the engine does not have it.
     """
-    # Imported here because olab.checks imports this module.
-    from olab.checks import CheckResult, key
 
     def ask(*argv: str) -> str:
         return runner.run(["docker", *argv], env=env, quiet=True, capture=True) or ""
@@ -104,8 +102,6 @@ def engine_gate(
 
 def _memory(ask: Callable[..., str], memory: str, lab_memory_mib: int) -> CheckResult:
     """Whether the engine has `lab_memory_mib` MiB, as `docker info` reports it."""
-    from olab.checks import CheckResult
-
     try:
         have_mib = int(ask("info", "--format", "{{.MemTotal}}").strip()) // (1024 * 1024)
     except (RunError, ValueError):
@@ -132,8 +128,6 @@ def _cpu(runner: Runner, env: dict[str, str] | None, cpu: str, image: str) -> Ch
     exactly the engines where the image's own services would. Prints one line to stderr
     first, as the run pulls the image when the engine does not have it.
     """
-    from olab.checks import CheckResult
-
     print(f"checking the engine's CPU with {image}; the first run pulls it", file=sys.stderr)
     try:
         # Captured, as the loader's message goes to stderr and /bin/true prints nothing.

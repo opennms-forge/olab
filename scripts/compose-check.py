@@ -17,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from olab.allocate import allocate
+from olab.allocate import allocate_compose
 from olab.compose import check_spec, write_project
 from olab.config import load_config
 from olab.secrets import KEYS
@@ -40,7 +40,7 @@ def main(catalog: Path, out: Path) -> int:
                 failed.append(f"{spec.name}: {e}")
                 continue
             project = out / spec.name
-            write_project(spec, allocate(spec, provider, state), secrets, project)
+            write_project(spec, allocate_compose(spec, provider, state), secrets, project)
             argv = ["docker", "compose", "--project-directory", str(project), "config", "-q"]
             if subprocess.run(argv, check=False).returncode == 0:
                 print(f"compose-check: {spec.name} ok")
