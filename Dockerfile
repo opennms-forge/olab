@@ -47,7 +47,7 @@ RUN set -eu; \
 
 # The docker CLI for Compose labs: a static binary, so the musl-based image's copy runs here.
 # Only the client; the engine stays on the host.
-COPY --from=docker.io/library/docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker.io/library/docker:29.10.2-cli@sha256:58be15472bcf1c174d3aac1364b098f164c27a27649ab8768cacc0193acae3af /usr/local/bin/docker /usr/local/bin/docker
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \
       amd64) arch=x86_64; sum="$COMPOSE_SHA256_AMD64" ;; \
