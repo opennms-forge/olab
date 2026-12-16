@@ -47,7 +47,7 @@ RUN set -eu; \
 
 # The docker CLI for Compose labs: a static binary, so the musl-based image's copy runs here.
 # Only the client; the engine stays on the host.
-COPY --from=docker.io/library/docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker.io/library/docker:29.10.2-cli@sha256:58be15472bcf1c174d3aac1364b098f164c27a27649ab8768cacc0193acae3af /usr/local/bin/docker /usr/local/bin/docker
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \
       amd64) arch=x86_64; sum="$COMPOSE_SHA256_AMD64" ;; \
@@ -70,7 +70,7 @@ ENV OLAB_HOME=/opt/olab \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Runtime dependencies come from uv.lock, so the image runs the versions CI tested.
-COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 /uv /usr/local/bin/uv
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY olab olab
