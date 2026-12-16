@@ -84,27 +84,37 @@ class VsphereError(Exception):
 
 
 class Inventory(Protocol):
-    def datacenters(self) -> list[str]: ...
-    def clusters(self, dc: str) -> list[str]: ...
+    # A docstring is each method's whole body: a `...` after it is a statement with no effect.
+
+    def datacenters(self) -> list[str]:
+        """Names of the datacenters the session can see."""
+
+    def clusters(self, dc: str) -> list[str]:
+        """Names of the clusters in the datacenter."""
+
     def datastores(self, dc: str) -> list[tuple[str, int]]:
         """(name, free GiB) of each datastore of the datacenter."""
-        ...
 
-    def switches(self, dc: str) -> list[str]: ...
-    def portgroups(self, dc: str) -> list[str]: ...
+    def switches(self, dc: str) -> list[str]:
+        """Names of the distributed switches in the datacenter."""
+
+    def portgroups(self, dc: str) -> list[str]:
+        """Names of the datacenter's networks, without distributed switch uplink port groups."""
+
     def folders(self, dc: str) -> list[str]:
         """VM folders, as paths below the datacenter's vm folder."""
-        ...
 
-    def hosts(self, dc: str, cluster: str) -> list[str]: ...
-    def drs_enabled(self, dc: str, cluster: str) -> bool: ...
+    def hosts(self, dc: str, cluster: str) -> list[str]:
+        """Names of the ESXi hosts in the cluster."""
+
+    def drs_enabled(self, dc: str, cluster: str) -> bool:
+        """Whether DRS is on for the cluster."""
+
     def host_memory_mib(self, dc: str, cluster: str, host: str) -> int:
         """The memory the ESXi host is built with, in MiB; 0 when the cluster has no such host."""
-        ...
 
     def template(self, dc: str, name: str) -> str | None:
         """None when no VM has that name, else "vm" or "template"."""
-        ...
 
     def privileges(self, cluster: tuple[str, str] | None = None) -> frozenset[str]:
         """The privilege ids the session holds on `(datacenter, cluster)`, or on the root folder.
@@ -112,9 +122,9 @@ class Inventory(Protocol):
         vCenter grants a privilege on an entity and everything below it, so a session can
         hold a privilege on one cluster and not at the root. Ask about the entity you mean.
         """
-        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """End the vCenter session."""
 
 
 def _type_name(exc: BaseException) -> str:

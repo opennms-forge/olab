@@ -307,8 +307,10 @@ def _kafka(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Conta
                 # not enough. The tool's JVM would otherwise take the broker's heap.
                 "test": [
                     "CMD-SHELL",
-                    "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh"
-                    " --bootstrap-server localhost:9092 > /dev/null",
+                    (
+                        "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh"
+                        " --bootstrap-server localhost:9092 > /dev/null"
+                    ),
                 ],
                 "interval": "5s",
                 "timeout": "10s",
