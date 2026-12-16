@@ -14,8 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-import olab
-from olab import checks, compose, config, vsphere_host
+from olab import __version__, checks, compose, config, vsphere_host
 from olab.cli import _parser
 from olab.kinds import KINDS, Kind
 
@@ -152,7 +151,7 @@ def release_base() -> str:
     """
     badge = re.search(r"\]\((https://[^)\s]+)/releases/latest\)", (ROOT / "README.md").read_text())
     assert badge, "the README has no release badge"
-    return f"{badge[1]}/releases/download/v{olab.__version__}"
+    return f"{badge[1]}/releases/download/v{__version__}"
 
 
 @pytest.mark.parametrize("page", INSTALL_PAGES, ids=lambda p: p.name)

@@ -377,9 +377,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if not trusted_host(self.headers.get("Host")):
-            return self._send(
+            self._send(
                 HTTPStatus.FORBIDDEN, b"unexpected Host header\n", "text/plain; charset=utf-8"
             )
+            return
         path = urlsplit(self.path).path
         root = self.server.root
         if path == "/":
@@ -408,13 +409,16 @@ class Handler(BaseHTTPRequestHandler):
             name, _, rest = unquote(path[len(API) + 1 :]).partition("/")
             d = deployment_path(root, name)
             if d is None:
-                return self._not_found()
+                self._not_found()
+                return
             if rest:
                 what, _, app = rest.partition("/")
                 password = app_password(d, app) if what == "password" else None
                 if password is None:
-                    return self._not_found()
-                return self._json({"password": password})
+                    self._not_found()
+                    return
+                self._json({"password": password})
+                return
             alloc = _read(d / ALLOCATION)
             provider = alloc.get("provider") if isinstance(alloc, dict) else None
             try:
@@ -422,7 +426,8 @@ class Handler(BaseHTTPRequestHandler):
                 pcfg = cfg.providers.get(provider) if cfg and provider else None
                 model = build_model(d, pcfg, str(cfg.ssh_private_key) if cfg else None)
             except UnreadableError:
-                return self._not_found()
+                self._not_found()
+                return
             self._json(model)
         else:
             self._not_found()
