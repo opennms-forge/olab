@@ -24,7 +24,7 @@ collections:
   - name: indigo423.grafana
     version: "7.6.0"
   - name: community.grafana
-    version: "2.3.0"
+    version: "3.0.0"
   - name: community.library_inventory_filtering_v1
     version: "1.1.5"
   # ansible-opennms >= 0.16.0 builds the Core web UI keystore with it.
