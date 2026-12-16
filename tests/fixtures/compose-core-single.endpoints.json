@@ -1,0 +1,63 @@
+{
+  "olab": "VERSION",
+  "deployment": "compose-core-single",
+  "provider": "compose",
+  "measurement": false,
+  "jump_host": null,
+  "components": {
+    "database": {
+      "kind": "postgresql",
+      "version": "18",
+      "hosts": [
+        {
+          "name": "compose-core-single-database",
+          "networks": {
+            "db": "198.18.0.10"
+          }
+        }
+      ],
+      "ports": {
+        "postgresql": 5432
+      }
+    },
+    "core": {
+      "kind": "opennms-core",
+      "version": "36.0.6",
+      "hosts": [
+        {
+          "name": "compose-core-single-core",
+          "networks": {
+            "db": "198.18.0.11",
+            "sim": "198.18.1.11"
+          }
+        }
+      ],
+      "ports": {
+        "web": 8980
+      },
+      "urls": {
+        "opennms": "http://127.0.0.1:18000/opennms/"
+      }
+    },
+    "nl6": {
+      "kind": "nl6",
+      "version": "0.41.0",
+      "hosts": [
+        {
+          "name": "compose-core-single-nl6",
+          "networks": {
+            "sim": "198.18.1.12"
+          }
+        }
+      ],
+      "ports": {
+        "api": 8080
+      },
+      "sim_network": "10.42.0.0/16",
+      "urls": {
+        "nl6": "http://127.0.0.1:18001/"
+      }
+    }
+  },
+  "external": {}
+}

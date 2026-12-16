@@ -16,7 +16,7 @@ olab check [--provider <name>] [-f <spec file>]
 
 | Option | Required | Default | Meaning |
 |---|---|---|---|
-| `--provider` | no | `default_provider` from the config | The provider to check: `proxmox`, `kvm` or `vmware`. |
+| `--provider` | no | `default_provider` from the config | The provider to check: `proxmox`, `kvm`, `vmware` or `compose`. |
 | `-f`, `--file` | no | none | A lab spec. The checks that lab needs run too, so you learn before `olab up` whether the host can run it. |
 
 ## What it does
@@ -67,10 +67,22 @@ So does a template that is still a plain VM.
 The password comes from the variable named in `password_env`.
 When the login fails, `olab check` skips the ping sweep, because a second rejected login brings a vCenter account lockout closer.
 
+### Compose
+
+The gate checks that the container engine answers with Docker Engine API version 1.44 or newer, which is Docker 25.
+It then checks that the Docker Compose in the olab image is 2.23.1 or newer.
+With `-f`, it first refuses a spec that a Compose lab cannot run, as `olab up` does.
+It then checks that the engine has as much memory as the lab's containers add up to.
+On an x86_64 engine it then starts the lab's OpenNMS image once to check that the CPU has AVX2 (x86-64-v3).
+The first run pulls that image, which can take a few minutes.
+An arm64 engine, or a lab without an OpenNMS component, skips this check.
+A Compose lab has no mgmt network, so there is no ping sweep.
+
 ## Exit codes
 
 It exits 1 when a check fails and 0 when every check passes or only warns.
 It exits 2 when the config cannot be loaded, or when `-f` names a spec that does not exist or does not parse.
+On the `compose` provider it also exits 2 for a spec that a Compose lab cannot run.
 
 ## Examples
 

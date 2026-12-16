@@ -13,11 +13,12 @@ from olab.allocate import (
     AllocationError,
     Placement,
     allocate,
+    allocate_compose,
     node_load,
     release,
     used,
 )
-from olab.config import NumaNode, load_config, parse_cpuset
+from olab.config import NumaNode, ProviderConfig, load_config, parse_cpuset
 from olab.sizes import Size
 from olab.spec import load_spec
 from tests.helpers import write_modified
@@ -198,9 +199,21 @@ def test_internal_block_from_config(tmp_path):
 
 
 def test_internal_block_too_small(tmp_path):
-    with pytest.raises(AllocationError, match=r"providers\.proxmox\.internal\.cidr: need 2"):
+    with pytest.raises(
+        AllocationError,
+        match=r"providers\.proxmox\.internal\.cidr: 198\.18\.0\.0/24 has 1 free /24 networks, "
+        "the lab needs 2",
+    ):
         allocate(_spec(), _with_block("198.18.0.0/24"), tmp_path)
     assert not (tmp_path / "deployments" / "core-single" / "allocation.json").exists()
+
+
+def test_compose_block_counts_free_networks(tmp_path):
+    """The message counts the /24s left after other labs, not the size of the block."""
+    cfg = replace(_compose(), internal_cidr=IPv4Network("198.18.0.0/23"))
+    allocate_compose(_spec(), cfg, tmp_path)
+    with pytest.raises(AllocationError, match="198.18.0.0/23 has 0 free /24 networks, the lab"):
+        allocate_compose(_spec("other"), cfg, tmp_path)
 
 
 def _with_mgmt(**changes):
@@ -509,3 +522,84 @@ def test_an_allocation_written_before_this_change_is_not_a_measurement():
     data = Allocation("kvm", "lab", [], {}).to_json()
     del data["measurement"]
     assert Allocation.from_json(data).measurement is False
+
+
+def _compose():
+    return ProviderConfig(name="compose", jump_host=None, mgmt=None)
+
+
+def test_compose_nodes_have_no_mgmt(tmp_path):
+    a = allocate_compose(_spec(), _compose(), tmp_path)
+    for n in a.nodes:
+        assert n.mgmt is None
+        assert n.vm_id is None
+        assert list(n.internal) == _spec().components[n.component].networks
+
+
+def test_compose_first_lab_gets_first_block(tmp_path):
+    a = allocate_compose(_spec(), _compose(), tmp_path)
+    assert a.port_base == 18000
+    assert a.networks["db"].cidr.compressed == "198.18.0.0/24"
+    assert a.networks["sim"].cidr.compressed == "198.18.1.0/24"
+
+
+def test_compose_second_lab_avoids_first(tmp_path):
+    first = allocate_compose(_spec(), _compose(), tmp_path)
+    second = allocate_compose(_spec("other"), _compose(), tmp_path)
+    assert second.port_base == 18100
+    assert {n.cidr for n in second.networks.values()}.isdisjoint(
+        {n.cidr for n in first.networks.values()}
+    )
+
+
+def test_compose_subnets_ignore_vm_labs(tmp_path):
+    allocate(_spec("vm-lab"), _pve(), tmp_path)
+    a = allocate_compose(_spec(), _compose(), tmp_path)
+    assert a.networks["db"].cidr.compressed == "198.18.0.0/24"
+
+
+def test_compose_blocks_exhausted(tmp_path):
+    for i in range(10):
+        allocate_compose(_spec(f"lab{i}"), _compose(), tmp_path)
+    with pytest.raises(AllocationError, match="18000-18999"):
+        allocate_compose(_spec("lab10"), _compose(), tmp_path)
+
+
+def test_compose_avoids_engine_subnets(tmp_path):
+    # A /25 inside the first /24 overlaps it as much as the /24 itself.
+    avoid = {IPv4Network("198.18.0.128/25"), IPv4Network("198.18.1.0/24")}
+    a = allocate_compose(_spec(), _compose(), tmp_path, avoid)
+    assert a.networks["db"].cidr.compressed == "198.18.2.0/24"
+    assert a.networks["sim"].cidr.compressed == "198.18.3.0/24"
+
+
+def test_compose_rerun_keeps_allocation_on_engine(tmp_path):
+    first = allocate_compose(_spec(), _compose(), tmp_path)
+    own = {n.cidr for n in first.networks.values()}
+    assert allocate_compose(_spec(), _compose(), tmp_path, own) == first
+
+
+def test_compose_realloc_is_stable(tmp_path):
+    assert allocate_compose(_spec(), _compose(), tmp_path) == allocate_compose(
+        _spec(), _compose(), tmp_path
+    )
+
+
+def test_allocation_json_without_port_base(tmp_path):
+    data = allocate(_spec(), _pve(), tmp_path).to_json()
+    data.pop("port_base", None)
+    assert Allocation.from_json(data).port_base is None
+
+
+def test_vm_lab_after_compose_lab_keeps_first_subnets(tmp_path):
+    allocate_compose(_spec("compose-lab"), _compose(), tmp_path)
+    a = allocate(_spec(), _pve(), tmp_path)
+    assert a.networks["db"].cidr.compressed == "198.18.0.0/24"
+
+
+def test_vm_allocation_takes_no_engine_subnets():
+    """Only a compose lab has an engine whose networks it must avoid."""
+    import inspect
+
+    assert "avoid_subnets" not in inspect.signature(allocate).parameters
+    assert "avoid_subnets" in inspect.signature(allocate_compose).parameters

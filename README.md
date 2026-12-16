@@ -4,19 +4,21 @@
 [![Release](https://img.shields.io/github/v/release/opennms-forge/olab)](https://github.com/opennms-forge/olab/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-olab brings OpenNMS labs up on a Proxmox VE host, a KVM host or VMware vSphere and tears them down again.
+olab brings OpenNMS labs up on a Proxmox VE host, a KVM host, VMware vSphere or a local container engine, and tears them down again.
 You describe a lab in a small YAML spec: which components, which versions, which sizes and which networks.
 olab creates the VMs with OpenTofu, configures them with the `indigo423.opennms` and `labmonkeys.nl6` Ansible collections, and writes an endpoints file that tells you where everything is.
+On a container engine, olab runs the lab as a Compose project of application containers instead.
 olab ships as a container image, so the only thing you install on your machine is Docker and a small wrapper script.
 
 ## Quickstart
 
-Pick your hypervisor.
+Pick your provider.
 Each page takes you from nothing to a running first lab.
 
 - [KVM](website/docs/quickstart/kvm.md)
 - [Proxmox VE](website/docs/quickstart/proxmox.md)
 - [vSphere (vCenter)](website/docs/quickstart/vsphere.md)
+- [Compose](website/docs/quickstart/compose.md)
 
 ## Install
 
@@ -63,7 +65,7 @@ olab --version
 The user documentation lives in `website/docs`.
 `make docs-serve` previews it as a site on your machine.
 
-- [Quickstart](website/docs/quickstart/kvm.md): from nothing to a first lab, one page per hypervisor.
+- [Quickstart](website/docs/quickstart/kvm.md): from nothing to a first lab, one page per provider.
 - [Build your own lab](website/docs/build-your-own-lab/catalog.md): the catalog of ready-made specs, and how to write a spec, add a gateway or a monitoring VM, pin VMs to NUMA nodes and [add a component kind](website/docs/build-your-own-lab/add-a-kind.md).
 - [Reference](website/docs/reference/commands/index.md): every `olab` command, every key of the [config file](website/docs/reference/configuration/config-file.md) and every field of a [lab spec](website/docs/reference/lab-specs/index.md).
 - [Operations](website/docs/operations/pin-the-version.md): pin the olab version, [upgrade notes](website/docs/operations/upgrade-notes.md) and [known limitations](website/docs/operations/known-limitations.md).
@@ -75,6 +77,7 @@ Install [mise](https://mise.run), then run `make setup`; it installs the pinned 
 Run `make help` for the development targets.
 `make check` runs the format check, lint, tests and the wheel build, as the CI gate does.
 `make image` builds the container image and `make image-smoke` checks it.
+`make compose-check` validates the Compose catalog labs with the Compose in that image, so it needs the image from `make image` or `make image-smoke` first.
 
 `make check-identifiers` rejects lab hostnames matching the regexes in `$OLAB_DENYLIST`, one per line.
 Set `OLAB_DENYLIST` as a repository secret for CI and keep the patterns in `~/.config/olab/denylist` locally.

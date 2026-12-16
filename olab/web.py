@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from olab import setup
+from olab import compose, setup
 from olab.checks import (
     DEFAULT_PASSWORD_ENV,
     check_step,
@@ -181,10 +181,19 @@ def build_model(
     if not isinstance(endpoints, dict):
         missing.append(ENDPOINTS)
         endpoints = {}
-    tfvars = _read(d / DEPLOYMENT_TFVARS)
-    if not isinstance(tfvars, dict):
-        missing.append(DEPLOYMENT_TFVARS)
-        tfvars = {}
+    # The sizes come from what the provider was given: the tfvars of a VM lab, the
+    # rendered Compose project of a compose lab.
+    if provider == "compose":
+        sizes = compose.node_sizes(d)
+        if sizes is None:
+            missing.append(compose.PROJECT_FILE)
+            sizes = {}
+    else:
+        tfvars = _read(d / DEPLOYMENT_TFVARS)
+        if not isinstance(tfvars, dict):
+            missing.append(DEPLOYMENT_TFVARS)
+            tfvars = {}
+        sizes = tfvars.get("nodes") or {}
 
     jump_host = endpoints.get("jump_host")
     components = endpoints.get("components") or {}
@@ -194,7 +203,6 @@ def build_model(
         for h in c.get("hosts") or []
         if h.get("outside")
     }
-    sizes = tfvars.get("nodes") or {}
     vms = []
     for n in nodes:
         comp = components.get(n.get("component")) or {}
@@ -238,7 +246,9 @@ def build_model(
         for name, e in (endpoints.get("external") or {}).items()
     ]
     apps_via, apps = _apps(components)
-    cidr = isolated["cidr"] if isolated else str(provider_cfg.mgmt.cidr) if provider_cfg else None
+    # The compose provider has no mgmt network.
+    mgmt_net = provider_cfg.mgmt if provider_cfg else None
+    cidr = isolated["cidr"] if isolated else str(mgmt_net.cidr) if mgmt_net else None
     return {
         "deployment": alloc.get("deployment", d.name),
         "provider": provider,

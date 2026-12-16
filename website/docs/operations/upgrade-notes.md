@@ -4,6 +4,17 @@ sidebar_position: 2
 
 # Upgrade notes
 
+## 0.13.0: VM labs run Horizon 37
+
+olab 0.13.0 deploys OpenNMS with ansible-opennms v0.19.0, which installs JDK 25.
+Horizon 36 starts on JDK 21 only, so the Core, Minion and Sentinel roles refuse a version below 37.0.0 before they install anything.
+The VM catalog specs run Horizon 37.0.0.
+In your own specs, set every `opennms-core`, `opennms-minion` and `opennms-sentinel` version to `37.0.0` or later.
+Compose labs run the OpenNMS images and keep the version their spec names.
+
+A lab that already runs Horizon 36 does not upgrade in place in one run.
+Bring it down with `olab down` and up again with `olab up`.
+
 ## 0.11.0: `size` becomes `resources`
 
 olab 0.11.0 reads spec format 2 only.

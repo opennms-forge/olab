@@ -405,3 +405,46 @@ def test_jump_host_still_required_off_vmware(tmp_path, provider):
     error = _error(tmp_path, mutate)
     assert "jump_host" in str(error)
     assert error.path == f"providers.{provider}.jump_host"
+
+
+def _write(tmp_path, data):
+    p = tmp_path / "config.yml"
+    p.write_text(yaml.safe_dump(data))
+    return p
+
+
+def test_compose_provider_needs_no_keys(tmp_path):
+    cfg = load_config(_write(tmp_path, {"providers": {"compose": {}}}))
+    compose = cfg.provider("compose")
+    assert compose.mgmt is None
+    assert compose.jump_host is None
+    assert compose.internal_cidr == IPv4Network("198.18.0.0/16")
+    assert cfg.ssh_public_key is None
+    assert cfg.ssh_private_key is None
+
+
+def test_compose_internal_cidr(tmp_path):
+    data = {"providers": {"compose": {"internal": {"cidr": "198.18.64.0/18"}}}}
+    cfg = load_config(_write(tmp_path, data))
+    assert cfg.provider("compose").internal_cidr == IPv4Network("198.18.64.0/18")
+
+
+def test_compose_default_provider(tmp_path):
+    data = {"default_provider": "compose", "providers": {"compose": {}}}
+    assert load_config(_write(tmp_path, data)).default_provider == "compose"
+
+
+def test_vm_provider_still_needs_keys(tmp_path):
+    def mutate(d):
+        kvm = d["providers"]["kvm"]
+        d["providers"] = {"compose": {}, "kvm": kvm}
+        d.pop("default_provider", None)
+        del d["ssh_private_key"]
+
+    assert _error(tmp_path, mutate).path == "ssh_private_key"
+
+
+def test_compose_rejects_vm_keys(tmp_path):
+    mgmt = yaml.safe_load(EXAMPLE.read_text())["providers"]["kvm"]["mgmt"]
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, {"providers": {"compose": {"mgmt": mgmt}}}))

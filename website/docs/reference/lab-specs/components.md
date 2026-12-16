@@ -84,7 +84,7 @@ olab sets these role variables, unless `vars` sets them:
   Without a `kafka` the core keeps the collection's default.
   Two brokers on shared networks is an error.
 - `opennms-core` that shares a network with an `elasticsearch` gets `opennms_elastic_flows` with `elasticUrl` pointing at it.
-  The `stub_elasticsearch` role installs the OpenNMS drift plugin for the pair `es_version` and `drift_version`; an `elasticsearch` version other than the role default needs a matching `drift_version` in `vars`.
+  The `stub_elasticsearch` role installs no OpenNMS drift plugin, and removes one that earlier versions of the role installed.
 - `opennms-core` that shares a network with a `mimir` or `victoriametrics` gets `opennms_remotewrite` enabled with that store's write and read URLs.
   One metric store per core.
 - `opennms-core` keeps the collection's web defaults: HTTPS on port 8443 with a self-signed certificate, an `https://%x%c/` base URL, and plain HTTP on 8980 bound to the VM's loopback.

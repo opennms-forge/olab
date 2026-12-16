@@ -17,7 +17,7 @@ olab up -f <spec> [--provider <name>]
 | Option | Required | Default | Meaning |
 |---|---|---|---|
 | `-f`, `--file` | yes | | The [spec file](../lab-specs/index.md) to deploy. |
-| `--provider` | no | `default_provider` from the config | The provider to deploy on: `proxmox`, `kvm` or `vmware`. |
+| `--provider` | no | `default_provider` from the config | The provider to deploy on: `proxmox`, `kvm`, `vmware` or `compose`. |
 
 ## What it does
 
@@ -32,6 +32,20 @@ olab up -f <spec> [--provider <name>]
 The deployment is named after `name` in the spec.
 Running `olab up` again applies the spec again, so a changed version or changed `vars` update the lab in place.
 Changing the components, their `count` or their networks needs `olab down` first.
+
+### Compose
+
+On the `compose` provider there is no OpenTofu, no SSH and no Ansible.
+`olab up` refuses a spec that needs them, as the [Compose quickstart](../../quickstart/compose.md#what-a-compose-lab-refuses) lists.
+It runs the gate, then reserves the lab networks and a block of host ports, and creates the deployment's secrets.
+It renders the lab as a Compose project into the deployment's `compose/` directory.
+Then it runs `docker compose up --wait`, which returns once every container is healthy and every route to nl6 is set.
+It prints the summary with `http://127.0.0.1:<port>` URLs.
+
+A changed version is not always applied in place on the `compose` provider.
+The Core keeps its etc directory in a volume, so a new Core version would start with the old version's configuration.
+PostgreSQL refuses a data volume of an older major version.
+Run `olab down` before you change the Core's version or PostgreSQL's major version.
 
 A spec with a [gateway](../lab-specs/gateway.md) needs an `outside` network in the [provider config](../configuration/config-file.md).
 A lab on Proxmox VE needs `template_vm_id` in the config and a lab on vSphere needs `template`.

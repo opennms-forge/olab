@@ -9,6 +9,8 @@
 - The Makefile is the ci-standard contract: never edit `mk/` or the root Makefile above the `include` line; olab's targets go below it.
 - `make image-smoke`: build the image for the host and check it.
   `PLATFORM=linux/amd64` checks another platform.
+- `make compose-check`: render every Compose catalog spec in the image and validate it with the image's Compose.
+  It needs the image from `make image` or `make image-smoke` first.
 - `make docs` builds the user docs site from `website/`, and `make docs-serve` previews it.
   Both install the site packages on first use, with `npm ci --ignore-scripts`; `make setup` does not, so jobs that never build the site run no npm.
   `make check` includes the build, and a broken link fails it.
@@ -18,6 +20,7 @@
 ## Architecture
 
 - `olab/cli.py` drives `up`: load spec and config, `allocate.py` reserves addresses, VM ids and VLANs, `tofu.py` renders inputs for the OpenTofu root in `providers/<provider>/`, then `inventory.py` and `wiring.py` build the Ansible inventory for `ansible/site.yml`, and `endpoints.py` writes the summary.
+- With the `compose` provider, `cmd_up` returns early: `compose.py` checks the spec, renders the lab as one Compose project of application images and runs `docker compose up --wait`, with no OpenTofu, SSH or Ansible.
 - The roles for the monitoring VM and the gateway (`olab_monitoring`, `olab_gateway`) live in `ansible/roles/`, by decision.
   Every other component comes from the pinned collections in `ansible/requirements.yml`.
 - Users run olab through `bin/olab`, which runs the container image.
@@ -42,7 +45,7 @@
 - `make check-identifiers` fails on IPv4 addresses outside 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15, 10.42.0.0/16 and the link-local 169.254.0.0/16, and on hostnames from `$OLAB_DENYLIST`.
   Use documentation addresses in tests and docs.
 - Collections are pinned by commit SHA with the release tag as a trailing comment.
-  The nl6 version in `catalog/core-single.yml` must match the `labmonkeys.nl6` pin, and a test checks it.
+  The nl6 version in every catalog spec must match the `labmonkeys.nl6` pin, and a test checks it.
 - `tests/fixtures/core-single.yml` is a copy of `catalog/core-single.yml`.
   Change both.
 - Proxmox guests name NIC n `ens{18+n}` on q35, with `enp6s*` only as an altname.

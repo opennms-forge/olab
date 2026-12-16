@@ -9,9 +9,12 @@ from olab.run import RunError
 from tests.helpers import (
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
+    GLIBC_ERROR,
+    ROOT,
     TOKEN,
     FakeInventory,
     FakeRunner,
+    fake_engine,
     kvm_host,
 )
 
@@ -189,3 +192,49 @@ def test_check_with_a_missing_file_fails_before_touching_the_hypervisor(lab, cap
     r = FakeRunner()
     assert cli.main(["check", "-f", str(lab["tmp"] / "nope.yml")], runner=r) == 2
     assert r.argv0s() == []
+
+
+def test_check_compose_prints_gate_lines(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine()})
+    assert cli.main(["check", "--provider", "compose"], runner=r) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        "ok    providers.compose.engine  the engine answers with Docker Engine API 1.51",
+        "ok    providers.compose.compose  Docker Compose 5.5.0",
+    ]
+
+
+def test_check_compose_spec_without_avx2_fails(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    spec = ROOT / "tests" / "fixtures" / "compose-core-single.yml"
+    assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  providers.compose.cpu" in out
+    assert "opennms/horizon:36.0.6" in out
+
+
+def test_check_compose_without_spec_runs_no_probe(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    assert cli.main(["check", "--provider", "compose"], runner=r) == 0
+    assert not [a for a, _, _ in r.calls if a[:2] == ["docker", "run"]]
+
+
+def test_check_compose_refuses_a_spec_compose_cannot_run(lab, capsys):
+    """As for a spec that does not load: the refusal, and no probe of the engine."""
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine()})
+    spec = ROOT / "catalog" / "core-kafka-gateway.yml"
+    assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 2
+    assert "components.gw.kind" in capsys.readouterr().err
+    assert r.calls == []
+
+
+def test_prepare_compose(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner()
+    assert cli.main(["prepare", "--provider", "compose"], runner=r) == 0
+    assert "The compose provider needs no preparation" in capsys.readouterr().out
+    assert r.calls == []

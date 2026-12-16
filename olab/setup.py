@@ -21,10 +21,11 @@ from typing import Any
 import yaml
 
 from olab.allocate import AllocationError, allocate
-from olab.checks import DEFAULT_PASSWORD_ENV, CheckResult, key
+from olab.checks import DEFAULT_PASSWORD_ENV
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, _key_path, load_config
-from olab.endpoints import _atomic
+from olab.files import write_atomic
 from olab.libvirt_host import kvm_pool_path
+from olab.results import CheckResult, key
 from olab.run import RunError, Runner
 from olab.spec import SpecError, load_spec
 from olab.state import known_hosts
@@ -146,7 +147,7 @@ def save(path: Path, new: dict) -> dict:
     if path.exists():
         backup = _backup_name(path)
         shutil.copy2(path, backup)
-    _atomic(path, render(new))
+    write_atomic(path, render(new))
     os.chmod(path, 0o600)
     return {"written": True, "backup": backup}
 
@@ -209,7 +210,7 @@ def rehearse(
             ssh_private_key=cfg.ssh_private_key,
             pool_dir=pool_dir,
         )
-        _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
+        write_atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
         for step in ("init", "plan"):
             try:
                 runner.run(

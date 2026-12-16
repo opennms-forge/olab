@@ -144,11 +144,11 @@ Wiring has two halves, in two modules.
 
 2. Turn the peer into role variables in `olab/wiring.py`.
    Write a function that returns the variables for one host, or extend the one of the kind that gets the address.
-   `_addr` gives the peer's address on the shared network, and `_endpoint` gives `address:port` with a port from the peer's `ports`:
+   `peer_address` gives the peer's address on the shared network, and `peer_endpoint` gives `address:port` with a port from the peer's `ports`:
 
    ```python
    if "logs" in comp.peers:
-       out["opennms_loki_url"] = f"http://{_endpoint(spec, alloc, comp.peers['logs'], 'http')}"
+       out["opennms_loki_url"] = f"http://{peer_endpoint(spec, alloc, comp.peers['logs'], 'http')}"
    ```
 
    Register a new function under the kind's name in `_VARS`.

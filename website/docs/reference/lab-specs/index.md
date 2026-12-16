@@ -14,12 +14,12 @@ This is `core-single` from the catalog, a whole spec:
 ```yaml
 olab: 2
 name: core-single
-description: PostgreSQL 18, Horizon Core 36.0.6 and nl6.
+description: PostgreSQL 18, Horizon Core 37.0.0 and nl6.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 2, memory: 4Gi}, networks: [db]}
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 4
       memory: 16Gi

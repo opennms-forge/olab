@@ -70,7 +70,8 @@ class ProviderConfig:
     name: str
     # None only on vmware: a vCenter without one runs gateway labs only.
     jump_host: str | None
-    mgmt: MgmtNet
+    # None only on compose: containers have no management network.
+    mgmt: MgmtNet | None
     internal_cidr: IPv4Network = DEFAULT_INTERNAL_CIDR
     outside: OutsideNet | None = None
     # proxmox
@@ -124,8 +125,9 @@ class ProviderConfig:
 
 @dataclass(frozen=True)
 class Config:
-    ssh_public_key: Path
-    ssh_private_key: Path
+    # None only when every configured provider is compose.
+    ssh_public_key: Path | None
+    ssh_private_key: Path | None
     providers: dict[str, ProviderConfig]
     default_provider: str | None = None
 
@@ -312,6 +314,10 @@ def _internal_cidr(raw: dict, base: str) -> IPv4Network:
 
 def _provider(name: str, raw: dict) -> ProviderConfig:
     base = f"providers.{name}"
+    if name == "compose":
+        return ProviderConfig(
+            name=name, jump_host=None, mgmt=None, internal_cidr=_internal_cidr(raw, base)
+        )
     jump_host = raw.get("jump_host")
     if jump_host is not None and str(jump_host).startswith("-"):
         # ssh would read it as an option.
@@ -398,9 +404,16 @@ def load_config(path: Path | None = None) -> Config:
     default = data.get("default_provider")
     if default is not None and default not in providers:
         raise ConfigError(f"{default!r} is not under providers", "default_provider")
+    keys = {}
+    for key in ("ssh_public_key", "ssh_private_key"):
+        if key in data:
+            keys[key] = _key_path(data[key])
+        elif providers.keys() != {"compose"}:
+            raise ConfigError("required when a VM provider is configured", key)
+        else:
+            keys[key] = None
     return Config(
-        ssh_public_key=_key_path(data["ssh_public_key"]),
-        ssh_private_key=_key_path(data["ssh_private_key"]),
+        **keys,
         providers=providers,
         default_provider=default,
     )

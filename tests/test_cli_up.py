@@ -17,9 +17,11 @@ from olab.run import RunError
 from olab.secrets import KEYS
 from olab.spec import load_spec
 from tests.helpers import (
+    COMPOSE_FIXTURE,
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
     FIXTURE,
+    GLIBC_ERROR,
     OUTSIDE_API,
     POOL_XML,
     ROOT,
@@ -28,6 +30,12 @@ from tests.helpers import (
     FakeRunner,
     _gateway_up,
     _spec,
+    compose_beside_proxmox,
+    compose_calls,
+    compose_envs,
+    compose_lab,
+    engine_runner,
+    fake_engine,
     gateway_spec_file,
     is_gate_probe,
     kvm_host,
@@ -427,6 +435,79 @@ def test_up_vmware_gateway_lab_without_jump_host(lab, monkeypatch):
     assert "tofu" in r.argv0s()
     [endpoints] = lab["state"].rglob("endpoints.json")
     assert json.loads(endpoints.read_text())["jump_host"] == "olab@192.0.2.10"
+
+
+def _gateway_apply_fails(gw: str = "tainted", address: str = 'vsphere_virtual_machine.vm["gw"]'):
+    """A runner whose targeted gateway apply fails, with the gateway VM `gw` in tofu's state.
+
+    `gw` is "tainted" (a create that failed after the VM existed), "healthy" (a VM from an
+    earlier `olab up`), "other-tainted" (healthy, beside a lab VM an earlier full apply left
+    tainted), "absent" or "unreadable" (`tofu show` fails).
+    """
+
+    def fails(argv):
+        targeted = "apply" in argv and any(a.startswith("-target=") for a in argv)
+        return targeted or (gw == "unreadable" and "show" in argv)
+
+    def show(argv):
+        if gw == "absent":
+            return json.dumps({"format_version": "1.0"})
+        vm = {"address": address, "type": "vsphere_virtual_machine", "values": {}}
+        if gw == "tainted":
+            vm["tainted"] = True
+        vms = [vm]
+        if gw == "other-tainted":
+            core = 'vsphere_virtual_machine.vm["core"]'
+            vms.append({"address": core, "type": "vsphere_virtual_machine", "tainted": True})
+        return json.dumps({"values": {"root_module": {"resources": vms}}})
+
+    return FakeRunner(fail_on=fails, stdout={"tofu": show})
+
+
+def _state_calls(r):
+    return [a for a, _, _ in r.calls if a[0] == "tofu" and "show" in a]
+
+
+def test_up_vmware_dhcp_gateway_gets_no_lease(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"])
+    r = _gateway_apply_fails()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    last = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "the gateway gw got no DHCP lease on PG-LAB-OUT within 5 minutes" in last
+    assert "components.gw.outside.address" in last
+    assert "is partially created" in last
+    assert [a[-2:] for a in _state_calls(r)] == [["show", "-json"]]
+
+
+@pytest.mark.parametrize("gw", ["absent", "healthy", "other-tainted", "unreadable"])
+def test_up_vmware_dhcp_gateway_other_failure_unchanged(lab, monkeypatch, capsys, gw):
+    """A VM never created, one from an earlier `olab up` the apply did not touch (also when
+    another lab VM is tainted), or a state that cannot be read: tofu's own error stands."""
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"])
+    r = _gateway_apply_fails(gw)
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    err = capsys.readouterr().err
+    assert "tofu exited with code 3; deployment lab is partially created" in err
+    assert "DHCP" not in err
+
+
+def test_up_vmware_static_gateway_apply_fails(lab, monkeypatch, capsys):
+    _vmware_without_jump_host(lab, monkeypatch)
+    spec = gateway_spec_file(lab["tmp"], STATIC_OUT)
+    r = _gateway_apply_fails()
+    assert cli.main(["up", "-f", str(spec), "--provider", "vmware"], runner=r) == 1
+    assert "DHCP" not in capsys.readouterr().err
+    assert _state_calls(r) == []
+
+
+def test_up_proxmox_gateway_apply_fails_unchanged(lab, capsys):
+    spec, _ = _gateway_up(lab)
+    r = _gateway_apply_fails(address='proxmox_virtual_environment_vm.vm["gw"]')
+    assert cli.main(["up", "-f", str(spec)], runner=r) == 1
+    assert "DHCP" not in capsys.readouterr().err
+    assert _state_calls(r) == []
 
 
 def test_up_vmware_without_jump_host_refuses_a_spec_without_gateway(lab, monkeypatch, capsys):
@@ -837,3 +918,116 @@ def test_a_second_up_on_that_lab_is_refused(lab, capsys):
     capsys.readouterr()
     assert cli.main(["up", "-f", str(path)], runner=FakeRunner()) == 2
     assert "is a measurement and has state from an earlier `olab up`" in capsys.readouterr().err
+
+
+def test_up_compose_memory_short_allocates_nothing(lab, capsys):
+    lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
+    r = FakeRunner(stdout={"docker": fake_engine(mem=1024**3)})
+    assert cli.main(["up", "-f", str(FIXTURE), "--provider", "compose"], runner=r) == 2
+    assert "providers.compose.memory" in capsys.readouterr().err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def test_up_compose_without_avx2_allocates_nothing(lab, capsys):
+    compose_lab(lab)
+    r = FakeRunner(stdout={"docker": fake_engine(run_error=GLIBC_ERROR)})
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 2
+    err = capsys.readouterr().err
+    assert "providers.compose.cpu" in err
+    assert "AVX2 (x86-64-v3)" in err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def _compose_dep(lab):
+    return lab["state"] / "deployments" / "compose-core-single"
+
+
+def test_up_compose_runs_compose(lab):
+    compose_lab(lab)
+    r = engine_runner()
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 0
+    project = _compose_dep(lab) / "compose"
+    assert compose_calls(r) == [
+        [
+            "docker", "compose", "--project-directory", str(project),
+            "up", "-d", "--wait", "--remove-orphans",
+        ]
+    ]  # fmt: skip
+    assert {a[0] for a, _, _ in r.calls} == {"docker"}
+    assert (project / "compose.yml").is_file()
+    assert (project / ".env").stat().st_mode & 0o777 == 0o600
+    assert (_compose_dep(lab) / "endpoints.json").is_file()
+
+
+def test_up_compose_keeps_provider_secrets_from_compose(lab):
+    """Compose runs without the token of the proxmox provider in the same config."""
+    compose_beside_proxmox(lab)
+    r = engine_runner()
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 0
+    [env] = compose_envs(r)
+    assert env is not None and "PATH" in env
+    assert "PROXMOX_VE_API_TOKEN" not in env
+
+
+def test_up_compose_twice_reuses_allocation(lab):
+    compose_lab(lab)
+    args = ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"]
+    assert cli.main(args, runner=engine_runner()) == 0
+    first = json.loads((_compose_dep(lab) / "allocation.json").read_text())
+    r = engine_runner()
+    assert cli.main(args, runner=r) == 0
+    second = json.loads((_compose_dep(lab) / "allocation.json").read_text())
+    assert second["port_base"] == first["port_base"]
+    assert second["networks"] == first["networks"]
+    assert any("up" in a for a in compose_calls(r))
+
+
+def test_up_compose_refuses_gateway_spec(lab, capsys):
+    compose_lab(lab)
+    r = engine_runner()
+    spec = ROOT / "catalog" / "core-kafka-gateway.yml"
+    assert cli.main(["up", "-f", str(spec), "--provider", "compose"], runner=r) == 2
+    assert r.calls == []
+    assert "components.gw.kind" in capsys.readouterr().err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def test_up_compose_bad_database_version_allocates_nothing(lab, tmp_path, capsys):
+    compose_lab(lab)
+    r = engine_runner()
+    data = yaml.safe_load(COMPOSE_FIXTURE.read_text())
+    data["components"]["database"]["version"] = "latest"
+    spec = tmp_path / "spec.yml"
+    spec.write_text(yaml.safe_dump(data))
+    assert cli.main(["up", "-f", str(spec), "--provider", "compose"], runner=r) == 2
+    assert "components.database.version" in capsys.readouterr().err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def test_up_compose_route_without_target_allocates_nothing(lab, tmp_path, capsys):
+    """A route via a component that routes no network needs `to`."""
+    compose_lab(lab)
+    data = yaml.safe_load((ROOT / "tests" / "fixtures" / "compose-minion-kafka.yml").read_text())
+    data["components"]["minion"]["routes"] = [{"via": "kafka"}]
+    spec = tmp_path / "spec.yml"
+    spec.write_text(yaml.safe_dump(data))
+    assert cli.main(["up", "-f", str(spec), "--provider", "compose"], runner=engine_runner()) == 2
+    assert "components.minion.routes[0]: kafka has no routed network" in capsys.readouterr().err
+    assert not list(lab["state"].rglob("allocation.json"))
+
+
+def test_up_compose_compose_fails_keeps_deployment(lab, capsys):
+    compose_lab(lab)
+    r = engine_runner(compose_fails="up")
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 1
+    err = capsys.readouterr().err
+    assert "partially created" in err and "olab down compose-core-single" in err
+    assert (_compose_dep(lab) / "allocation.json").is_file()
+
+
+def test_up_compose_avoids_engine_networks(lab):
+    compose_lab(lab)
+    r = engine_runner(networks={"other_db": ["198.18.0.0/24"], "other_sim": ["198.18.1.0/24"]})
+    assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 0
+    alloc = json.loads((_compose_dep(lab) / "allocation.json").read_text())
+    assert {n["cidr"] for n in alloc["networks"].values()} == {"198.18.2.0/24", "198.18.3.0/24"}

@@ -9,6 +9,12 @@ ARG TOFU_VERSION=v1.13.11
 ARG TOFU_SHA256_AMD64=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
 # OpenTofu v1.13.11 linux_arm64
 ARG TOFU_SHA256_ARM64=f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa
+# The Compose plugin runs Compose labs on the engine behind the mounted socket.
+# Renovate moves the Compose version and both checksums from the release's checksums.txt file.
+ARG COMPOSE_VERSION=v5.8.1
+ARG COMPOSE_SHA256_AMD64=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+# Docker Compose v5.8.1 linux_arm64
+ARG COMPOSE_SHA256_ARM64=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
 ARG TARGETARCH
 # Build version from `make image` (git describe); olab itself reports olab/__init__.py.
 ARG VERSION=dev
@@ -39,6 +45,23 @@ RUN set -eu; \
     rm "/tmp/$tgz"; \
     tofu version
 
+# The docker CLI for Compose labs: a static binary, so the musl-based image's copy runs here.
+# Only the client; the engine stays on the host.
+COPY --from=docker.io/library/docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 /usr/local/bin/docker /usr/local/bin/docker
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x86_64; sum="$COMPOSE_SHA256_AMD64" ;; \
+      arm64) arch=aarch64; sum="$COMPOSE_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    plugin=/usr/local/lib/docker/cli-plugins/docker-compose; \
+    mkdir -p "${plugin%/*}"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$plugin" "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-$arch"; \
+    echo "$sum  $plugin" | sha256sum -c -; \
+    chmod 0755 "$plugin"; \
+    docker --version; \
+    docker compose version
+
 ENV OLAB_HOME=/opt/olab \
     OLAB_COLLECTIONS=/opt/olab/collections \
     ANSIBLE_COLLECTIONS_PATH=/opt/olab/collections \
@@ -47,7 +70,7 @@ ENV OLAB_HOME=/opt/olab \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Runtime dependencies come from uv.lock, so the image runs the versions CI tested.
-COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY olab olab

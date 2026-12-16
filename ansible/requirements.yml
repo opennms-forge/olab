@@ -2,19 +2,19 @@
 collections:
   - name: https://github.com/opennms-forge/ansible-opennms.git
     type: git
-    version: 47b8662db6b62024c606296fd8ce6a914d695841  # v0.18.0
+    version: 58be1bc7550e9d4043feeaeb5cd97472ce6f5138  # v0.19.0
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
     version: 41c30e276ddf611672884f0a0c197c135c7863cb  # v0.41.0
 
   - name: community.postgresql
-    version: "5.1.4"
+    version: "5.1.5"
   # `olab prepare --provider vmware`: folder, OVA deploy, template.
   - name: community.vmware
     version: "7.0.0"
   - name: vmware.vmware
-    version: "2.13.0"
+    version: "2.14.0"
   - name: community.general
     version: "14.1.0"
   - name: ansible.posix
@@ -29,4 +29,4 @@ collections:
     version: "1.1.5"
   # ansible-opennms >= 0.16.0 builds the Core web UI keystore with it.
   - name: community.crypto
-    version: "3.6.0"
+    version: "3.6.1"

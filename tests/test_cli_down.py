@@ -6,7 +6,20 @@ import yaml
 
 from olab import cli
 from olab.run import RunError
-from tests.helpers import FIXTURE, TOKEN, FakeRunner, _gateway_up, _spec, kvm_host
+from tests.helpers import (
+    COMPOSE_FIXTURE,
+    FIXTURE,
+    TOKEN,
+    FakeRunner,
+    _gateway_up,
+    _spec,
+    compose_beside_proxmox,
+    compose_calls,
+    compose_envs,
+    compose_lab,
+    engine_runner,
+    kvm_host,
+)
 
 
 def _dep(lab, name="core-single"):
@@ -209,3 +222,92 @@ def test_endpoints_missing_hints_up(lab, capsys):
     assert cli.main(["endpoints", "core-single"]) == 2
     assert "olab up" in capsys.readouterr().err
     assert cli.main(["endpoints", "nope"]) == 2
+
+
+def _compose_up(lab):
+    compose_lab(lab)
+    args = ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"]
+    assert cli.main(args, runner=engine_runner()) == 0
+    return _dep(lab, "compose-core-single")
+
+
+def test_down_compose(lab):
+    d = _compose_up(lab)
+    r = engine_runner()
+    assert cli.main(["down", "compose-core-single"], runner=r) == 0
+    assert compose_calls(r) == [
+        [
+            "docker", "compose", "--project-directory", str(d / "compose"),
+            "down", "-v", "--remove-orphans",
+        ]
+    ]  # fmt: skip
+    assert {a[0] for a, _, _ in r.calls} == {"docker"}
+    assert not d.exists()
+    # The port block is free again, so the next compose lab takes it.
+    assert (
+        cli.main(
+            ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=engine_runner()
+        )
+        == 0
+    )
+    assert json.loads((d / "allocation.json").read_text())["port_base"] == 18000
+
+
+def test_down_compose_keeps_provider_secrets_from_compose(lab):
+    """Compose runs without the token of the proxmox provider in the same config."""
+    compose_beside_proxmox(lab)
+    assert (
+        cli.main(
+            ["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=engine_runner()
+        )
+        == 0
+    )
+    r = engine_runner()
+    assert cli.main(["down", "compose-core-single"], runner=r) == 0
+    [env] = compose_envs(r)
+    assert env is not None and "PATH" in env
+    assert "PROXMOX_VE_API_TOKEN" not in env
+
+
+def test_down_compose_with_known_hosts(lab):
+    """A container has no mgmt address, so there is no host key to forget."""
+    d = _compose_up(lab)
+    (lab["state"] / "known_hosts").write_text("")
+    r = engine_runner()
+    assert cli.main(["down", "compose-core-single"], runner=r) == 0
+    assert {a[0] for a, _, _ in r.calls} == {"docker"}
+    assert not d.exists()
+
+
+def test_down_compose_engine_down_keeps_deployment(lab, capsys):
+    d = _compose_up(lab)
+    assert (
+        cli.main(["down", "compose-core-single"], runner=engine_runner(compose_fails="down")) == 1
+    )
+    assert "olab down compose-core-single" in capsys.readouterr().err
+    assert (d / "allocation.json").is_file()
+
+
+def test_down_compose_after_failed_render(lab):
+    d = _compose_up(lab)
+    (d / "compose" / "compose.yml").unlink()
+    r = engine_runner()
+    assert cli.main(["down", "compose-core-single"], runner=r) == 0
+    assert r.calls == []
+    assert not d.exists()
+
+
+def test_down_compose_without_allocation(lab):
+    """Without allocation.json the provider is unknown, but the project still holds
+    containers, volumes and ports, so `down` must remove it before the directory."""
+    d = _compose_up(lab)
+    (d / "allocation.json").unlink()
+    r = engine_runner()
+    assert cli.main(["down", "compose-core-single"], runner=r) == 0
+    assert compose_calls(r) == [
+        [
+            "docker", "compose", "--project-directory", str(d / "compose"),
+            "down", "-v", "--remove-orphans",
+        ]
+    ]  # fmt: skip
+    assert not d.exists()

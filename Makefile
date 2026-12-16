@@ -68,7 +68,7 @@ export PATH := $(PATH):$(CURDIR)/build/bin
 PLATFORM ?=
 DOCKER_PLATFORM = $(if $(PLATFORM),--platform $(PLATFORM))
 
-.PHONY: tofu collections check-identifiers check-version image-smoke docs docs-serve
+.PHONY: tofu collections check-identifiers check-version image-smoke compose-check docs docs-serve
 
 # The npm download cache and the site lockfile, for `make cache-info`.
 CACHE_PATHS += ~/.npm
@@ -126,14 +126,22 @@ check-version: ## Fail unless TAG (vX.Y.Z) matches olab/__init__.py and bin/olab
 	if [ "$(TAG)" != "v$$w" ]; then echo "check-version: tag is $(TAG) but bin/olab has DEFAULT_VERSION=$$w" >&2; exit 1; fi; \
 	echo "check-version: $(TAG) matches olab/__init__.py and bin/olab"
 
-image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tofu, collections and the catalog inside it
+image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tofu, docker compose, collections and the catalog inside it
 	$(DOCKER) build $(DOCKER_PLATFORM) --build-arg VERSION=$(VERSION) -f $(DOCKERFILE) -t $(IMAGE):$(IMAGE_TAG) .
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) --version | grep -Fx "olab $(OLAB_VERSION)"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint tofu $(IMAGE):$(IMAGE_TAG) version
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint docker $(IMAGE):$(IMAGE_TAG) compose version
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint python $(IMAGE):$(IMAGE_TAG) -c "import pyVmomi, requests"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core-single.yml
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 -e OLAB_HOST_USER=smoke --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) sh -c 'ssh -G localhost >/dev/null && test "$$USER" = smoke && test "$$(id -un)" = smoke'
+
+# Runs in the image from `make image` or `make image-smoke`, so the check uses the olab, the catalog
+# and the Compose that users run. The script comes in on stdin and renders into the container's /tmp:
+# a job container that drives the host's Docker cannot bind-mount its own checkout.
+# HOME gives the docker CLI a writable config directory.
+compose-check: ## Render every compose-*.yml of the image's catalog and validate it with the image's docker compose
+	$(DOCKER) run --rm -i $(DOCKER_PLATFORM) -e HOME=/tmp --entrypoint python $(IMAGE):$(IMAGE_TAG) - /opt/olab/catalog /tmp/compose < scripts/compose-check.py
 
 # `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline
 # runs `make checksums` again after the SBOM steps, so the sums never list it.

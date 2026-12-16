@@ -16,21 +16,21 @@ def test_catalog_specs_validate():
         assert spec.name == name, f"{name}.yml declares name {spec.name}"
 
     kinds = {(c.kind.name, c.version) for c in loaded["core-single"].components.values()}
-    assert kinds == {("postgresql", "18"), ("opennms-core", "36.0.6"), ("nl6", "0.41.0")}
+    assert kinds == {("postgresql", "18"), ("opennms-core", "37.0.0"), ("nl6", "0.41.0")}
     kinds = {(c.kind.name, c.version) for c in loaded["core-minion-kafka"].components.values()}
     assert kinds == {
         ("postgresql", "18"),
         ("kafka", "4.4.0"),
-        ("opennms-core", "36.0.6"),
-        ("opennms-minion", "36.0.6"),
+        ("opennms-core", "37.0.0"),
+        ("opennms-minion", "37.0.0"),
         ("nl6", "0.41.0"),
     }
     kinds = {(c.kind.name, c.version) for c in loaded["core-kafka-monitor"].components.values()}
     assert kinds == {
         ("postgresql", "18"),
         ("kafka", "4.4.0"),
-        ("opennms-core", "36.0.6"),
-        ("opennms-minion", "36.0.6"),
+        ("opennms-core", "37.0.0"),
+        ("opennms-minion", "37.0.0"),
         ("nl6", "0.41.0"),
         ("monitoring", "1"),
     }
@@ -40,9 +40,9 @@ def test_catalog_specs_validate():
         ("kafka", "4.4.0"),
         ("elasticsearch", "8.18.2"),
         ("victoriametrics", "1.155.0"),
-        ("opennms-core", "36.0.6"),
-        ("opennms-sentinel", "36.0.6"),
-        ("opennms-minion", "36.0.6"),
+        ("opennms-core", "37.0.0"),
+        ("opennms-sentinel", "37.0.0"),
+        ("opennms-minion", "37.0.0"),
         ("nl6", "0.41.0"),
         ("monitoring", "1"),
         ("gateway", "1"),
@@ -69,9 +69,28 @@ def test_catalog_specs_are_listed_in_the_docs():
         assert f"catalog/{spec.name}" in text
 
 
-def test_core_single_nl6_matches_collection_pin():
+def test_catalog_nl6_matches_collection_pin():
+    """Every catalog nl6, on a VM or in a container, runs the release the collection pins."""
     text = (CATALOG.parent / "ansible" / "requirements.yml").read_text()
     pin = re.search(r"labmonkeys-space/nl6\.git.*\n.*\n\s+version: [0-9a-f]{40}  # v(\S+)", text)
     assert pin, "labmonkeys.nl6 is not pinned to a release commit SHA with a # vX.Y.Z comment"
-    nl6 = load_spec(CATALOG / "core-single.yml").components["nl6"]
-    assert nl6.version == pin.group(1)
+    versions = {
+        f"{path.name}: {comp.name}": comp.version
+        for path in sorted(CATALOG.glob("*.yml"))
+        for comp in load_spec(path).components.values()
+        if comp.kind.name == "nl6"
+    }
+    assert any(name.startswith("compose-") for name in versions)
+    assert versions == dict.fromkeys(versions, pin.group(1))
+
+
+def test_vm_catalog_horizon_meets_the_collection_floor():
+    """ansible-opennms v0.19.0 refuses Horizon below 37.0.0 before it installs anything.
+    Compose specs run the OpenNMS images and do not use the collection."""
+    for path in sorted(CATALOG.glob("*.yml")):
+        if path.stem.startswith("compose-"):
+            continue
+        for name, comp in load_spec(path).components.items():
+            if comp.kind.name.startswith("opennms-"):
+                major = int(comp.version.split(".")[0])
+                assert major >= 37, f"{path.name}: {name} runs Horizon {comp.version}"

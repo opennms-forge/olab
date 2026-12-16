@@ -42,6 +42,17 @@
       "datasourceTemplate": "docker"
     },
     {
+      "description": "Container images that olab's Compose renderer pins in Python source: tag and digest",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)olab/compose\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>[^:\"\\s]+):(?<currentValue>[^@\"\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "OpenTofu in the Dockerfile: the release tag and the per-architecture SHA-256 of the release tarball, read from the release's SHA256SUMS file. Each checksum is one dependency, grouped below",
       "customType": "regex",
       "managerFilePatterns": [
@@ -52,6 +63,20 @@
         "# OpenTofu (?<currentValue>v\\S+) linux_arm64\\nARG TOFU_SHA256_ARM64=(?<currentDigest>[0-9a-f]{64})"
       ],
       "depNameTemplate": "opentofu/opentofu",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Docker Compose in the Dockerfile: the release tag and the per-architecture SHA-256 of the plugin binary, read from the release's checksums.txt file. Each checksum is one dependency, grouped below",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG COMPOSE_VERSION=(?<currentValue>\\S+)\\nARG COMPOSE_SHA256_AMD64=(?<currentDigest>[0-9a-f]{64})",
+        "# Docker Compose (?<currentValue>v\\S+) linux_arm64\\nARG COMPOSE_SHA256_ARM64=(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "docker/compose",
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver"
     }
@@ -158,6 +183,13 @@
         "opentofu/opentofu"
       ],
       "groupName": "OpenTofu"
+    },
+    {
+      "description": "Docker Compose moves as one PR: the version and both checksums",
+      "matchDepNames": [
+        "docker/compose"
+      ],
+      "groupName": "Docker Compose"
     }
   ]
 }

@@ -11,6 +11,8 @@ CVE-2026-56865 exp:2026-12-31
 CVE-2026-84445 exp:2026-12-31
 # github.com/go-jose/go-jose/v4 4.1.4, fixed in 4.1.6.
 CVE-2026-116587 exp:2026-12-31
+# github.com/klauspost/compress 1.19.2, fixed in 1.20.2; OpenTofu main has 1.20.2, re-checked 2026-12-15.
+CVE-2026-116591 exp:2026-12-31
 # OpenTofu (x/net 0.57.0) and dmacvicar/libvirt 0.9.9 (newest, 2026-08-30, x/net 0.58.0): golang.org/x/net.
 CVE-2026-78669 exp:2026-12-31
 CVE-2026-78661 exp:2026-12-31

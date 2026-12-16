@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 import olab
-from olab import checks, config, vsphere_host
+from olab import checks, compose, config, vsphere_host
 from olab.cli import _parser
 from olab.kinds import KINDS, Kind
 
@@ -137,7 +137,10 @@ def test_quickstart_shape(name):
         assert word not in text, f"{name}.md names {word}"
 
 
-INSTALL_PAGES = [ROOT / "README.md", *(DOCS / "quickstart" / f"{n}.md" for n in sorted(FOREIGN))]
+INSTALL_PAGES = [
+    ROOT / "README.md",
+    *(DOCS / "quickstart" / f"{n}.md" for n in [*sorted(FOREIGN), "compose"]),
+]
 
 
 def release_base() -> str:
@@ -221,7 +224,7 @@ def test_readme_anchors_resolve():
 
 def test_readme_links_to_the_quickstarts():
     readme = (ROOT / "README.md").read_text()
-    for name in ("kvm", "proxmox", "vsphere"):
+    for name in ("compose", "kvm", "proxmox", "vsphere"):
         assert f"website/docs/quickstart/{name}.md" in readme
 
 
@@ -259,6 +262,57 @@ def test_quickstart_says_how_to_open_opennms(name):
     text = (DOCS / "quickstart" / f"{name}.md").read_text()
     step = text[text.index("## 4.") : text.index("## 5.")]
     assert "`admin`/`admin`" in step
+
+
+COMPOSE_QUICKSTART = DOCS / "quickstart" / "compose.md"
+COMPOSE_HEADINGS = [
+    "## Before you start",
+    "## 1. Install olab",
+    "## 2. Write the config",
+    "## 3. Bring up the first lab",
+    "## 4. Tear it down",
+    "## Restart a routed service",
+    "## Keep the lab as a Compose project",
+    "## The Docker socket",
+    "## What a Compose lab refuses",
+    "## Next",
+]
+
+
+def test_compose_quickstart_shape():
+    text = COMPOSE_QUICKSTART.read_text()
+    lines = text.splitlines()
+    assert [ln for ln in lines if ln.startswith("## ")] == COMPOSE_HEADINGS
+    for word in ("Proxmox", "KVM", "libvirt", "vSphere", "VMware", "olab prepare", "olab web"):
+        assert word not in text, f"compose.md names {word}"
+
+
+def test_compose_quickstart_config_needs_no_ssh_keys():
+    block = fenced_blocks(COMPOSE_QUICKSTART, "yaml")[0]
+    assert yaml.safe_load(block) == {"providers": {"compose": {}}, "default_provider": "compose"}
+    assert "{" not in block.replace("compose: {}", ""), "write the config in block style"
+
+
+def test_compose_quickstart_commands_name_the_provider():
+    lines = [ln for b in fenced_blocks(COMPOSE_QUICKSTART, "sh") for ln in b.splitlines()]
+    ups = [ln for ln in lines if ln.startswith("olab up")]
+    assert ups == ["olab up -f /opt/olab/catalog/compose-core-single.yml --provider compose"]
+
+
+def test_compose_quickstart_says_what_the_socket_gives():
+    text = section(COMPOSE_QUICKSTART.read_text(), "## The Docker socket")
+    assert "root" in text and "DOCKER_HOST" in text
+
+
+def test_compose_quickstart_lists_what_a_compose_lab_refuses():
+    text = section(COMPOSE_QUICKSTART.read_text(), "## What a Compose lab refuses")
+    refused = {"gateway", "measurement: true", "external", "post_deploy", "networks"}
+    refused |= set(KINDS) - set(compose._RECIPES)
+    for recipe in compose._RECIPES.values():
+        for var, keys in recipe.vars.items():
+            refused |= {var, *keys}
+    missing = {word for word in refused if f"`{word}`" not in text}
+    assert not missing, sorted(missing)
 
 
 def test_vsphere_quickstart_states_what_the_template_fallback_needs():
@@ -343,7 +397,12 @@ def test_no_reference_page_outside_the_three_groups():
 
 
 NIC_KEYS = ("bridge", "network", "vlan", "portgroup")
-CONFIG_HEADINGS = {"proxmox": "## Proxmox VE", "kvm": "## KVM", "vmware": "## vSphere"}
+CONFIG_HEADINGS = {
+    "proxmox": "## Proxmox VE",
+    "kvm": "## KVM",
+    "vmware": "## vSphere",
+    "compose": "## Compose",
+}
 CONFIG_PAGE = REFERENCE / "configuration" / "config-file.md"
 CONFIG_SCHEMA = ROOT / "olab" / "schema" / "config-v1.json"
 
@@ -388,7 +447,8 @@ def schema_keys(node: dict, defs: dict, provider: str, prefix: str = "") -> set[
 def test_config_reference_lists_every_key(provider):
     defs = json.loads(CONFIG_SCHEMA.read_text())["$defs"]
     wanted = schema_keys(defs[provider], defs, provider)
-    assert len(wanted) >= 10
+    # compose has one optional key; the VM floor guards the walker against finding few.
+    assert len(wanted) >= (1 if provider == "compose" else 10)
     listed = first_cells(section(CONFIG_PAGE.read_text(), CONFIG_HEADINGS[provider]))
     assert set(listed) == wanted
     assert len(listed) == len(set(listed)), "a key has two rows"
@@ -497,7 +557,13 @@ def test_guide_links_to_the_fields_and_repeats_no_field_table(guide, fields):
 
 
 def test_guides_exist():
-    for name in ("write-a-spec.md", "gateway.md", "monitoring-vm.md", "numa-placement.md"):
+    for name in (
+        "write-a-spec.md",
+        "gateway.md",
+        "monitoring-vm.md",
+        "numa-placement.md",
+        "compose-labs.md",
+    ):
         assert (GUIDES / name).is_file(), name
     numa = (GUIDES / "numa-placement.md").read_text()
     assert "../reference/configuration/config-file.md" in numa

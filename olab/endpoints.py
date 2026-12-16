@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Any
@@ -16,10 +14,10 @@ import yaml
 import olab
 from olab.allocate import Allocation
 from olab.config import ProviderConfig
+from olab.files import write_atomic
 from olab.inventory import lab_jump_host
 from olab.monitoring import optional_apps
-from olab.spec import Spec, gateway_component, monitoring_component
-from olab.wiring import _routed_cidr
+from olab.spec import Spec, gateway_component, monitoring_component, routed_cidr
 
 # Paths the lab's proxy serves, and the kind each needs.
 # "monitoring" paths need the monitoring VM, which serves them.
@@ -43,6 +41,35 @@ def _urls(spec: Spec, apps: list[str], address: str | IPv4Address) -> dict[str, 
     kinds = {c.kind.name for c in spec.components.values()}
     paths = [p for p, k in _URLS.items() if k in kinds] + apps
     return {p: f"https://{address}/{p}/" for p in paths}
+
+
+def envelope(
+    spec: Spec,
+    alloc: Allocation,
+    components: dict[str, Any],
+    *,
+    jump_host: str | None = None,
+    external: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The endpoints file of any lab around its `components` entries.
+
+    Every provider's endpoints go through here, so `olab show`, the summary and
+    `olab web` find the same top-level keys in each. `jump_host` is the SSH jump host
+    of the lab's hosts, None when they are reached directly; `external` holds the
+    spec's external hosts.
+    """
+    return {
+        "olab": olab.__version__,
+        "deployment": spec.name,
+        "provider": alloc.provider,
+        # What the lab asked for. olab refuses to bring up a measurement lab it cannot
+        # hold still, so the mark also says what was applied; nothing is read back from
+        # the hypervisor after the fact.
+        "measurement": alloc.measurement,
+        "jump_host": jump_host,
+        "components": components,
+        "external": external or {},
+    }
 
 
 def build_endpoints(
@@ -82,7 +109,7 @@ def build_endpoints(
             "hosts": hosts,
             "ports": dict(comp.kind.ports),
         }
-        cidr = _routed_cidr(comp)
+        cidr = routed_cidr(comp)
         if cidr is not None:
             entry["sim_network"] = cidr
         if is_gateway:
@@ -107,18 +134,13 @@ def build_endpoints(
         external[n] = {"address": e.address, "user": e.user, "groups": list(e.groups)}
         if outside:
             external[n]["jump_host"] = provider_cfg.jump_host
-    out = {
-        "olab": olab.__version__,
-        "deployment": spec.name,
-        "provider": alloc.provider,
-        # What the lab asked for. olab refuses to bring up a measurement lab it cannot
-        # hold still, so the mark also says what was applied; nothing is read back from
-        # the hypervisor after the fact.
-        "measurement": alloc.measurement,
-        "jump_host": lab_jump_host(provider_cfg, outside),
-        "components": components,
-        "external": external,
-    }
+    out = envelope(
+        spec,
+        alloc,
+        components,
+        jump_host=lab_jump_host(provider_cfg, outside),
+        external=external,
+    )
     # The host a measurement lab is pinned to. `host` is set on the vSphere provider
     # alone: it is the one provider that would otherwise move the VMs.
     if alloc.measurement and provider_cfg.host:
@@ -126,19 +148,8 @@ def build_endpoints(
     return out
 
 
-def _atomic(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def write_endpoints(data: dict[str, Any], dir: Path) -> None:
     dir = Path(dir)
     dir.mkdir(parents=True, exist_ok=True)
-    _atomic(dir / "endpoints.json", json.dumps(data, indent=2) + "\n")
-    _atomic(dir / "endpoints.yml", yaml.safe_dump(data, sort_keys=False))
+    write_atomic(dir / "endpoints.json", json.dumps(data, indent=2) + "\n")
+    write_atomic(dir / "endpoints.yml", yaml.safe_dump(data, sort_keys=False))

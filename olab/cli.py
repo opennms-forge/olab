@@ -20,22 +20,39 @@ from pathlib import Path
 import yaml
 
 from olab import __doc__ as olab_doc
-from olab import __version__
-from olab.allocate import Allocation, AllocationError, allocate, release
-from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, failed, gate
+from olab import __version__, compose
+from olab.allocate import Allocation, AllocationError, allocate, allocate_compose, release
+from olab.checks import VSPHERE_PASSWORD_ENV, VSPHERE_USER, check_step, gate
 from olab.config import DEFAULT_CONFIG, Config, ConfigError, ProviderConfig, load_config
-from olab.endpoints import _atomic, build_endpoints, write_endpoints
+from olab.endpoints import build_endpoints, write_endpoints
+from olab.engine import engine_subnets
+from olab.files import write_atomic
 from olab.image import BASE_IMAGE
 from olab.inventory import build_inventory, lab_jump_host
 from olab.libvirt_host import kvm_pool_path
 from olab.outside import OutsideAddressError, outside_address
+from olab.results import failed
 from olab.run import RunError, Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS_FILE
 from olab.secrets import KEYS, MONITORING_KEYS, SecretsError, ensure_secrets
-from olab.spec import Spec, SpecError, gateway_component, load_spec, monitoring_component
+from olab.spec import (
+    Component,
+    Spec,
+    SpecError,
+    gateway_component,
+    load_spec,
+    monitoring_component,
+)
 from olab.sshargs import SSH_ATTEMPTS, SSH_DELAY, split_port, ssh_common_args, ssh_direct_args
 from olab.state import deployment_dir, known_hosts, olab_home, state_root
-from olab.tofu import ADMIN_USER, TFVARS, render_vars, sync_tofu_root, tofu_root
+from olab.tofu import (
+    ADMIN_USER,
+    DHCP_WAIT_MINUTES,
+    TFVARS,
+    render_vars,
+    sync_tofu_root,
+    tofu_root,
+)
 from olab.web import DEFAULT_PORT, WebServer, list_deployments
 
 # The VM resource of each provider root, for a targeted apply of the gateway.
@@ -128,7 +145,7 @@ def _forget_host_keys(
     known = known_hosts()
     if not known.exists():
         return
-    addrs = [str(node.mgmt) for node in alloc.nodes]
+    addrs = [str(node.mgmt) for node in alloc.nodes if node.mgmt is not None]
     if outside:
         addrs.append(str(outside))
     for addr in addrs:
@@ -198,22 +215,22 @@ def _write_inventory(
     # The known_hosts file is shared with the SSH wait, so accepted keys are reused.
     inv = build_inventory(spec, alloc, pcfg, cfg.ssh_private_key, known_hosts(), outside)
     path = d / "inventory.yml"
-    _atomic(path, yaml.safe_dump(inv, sort_keys=False))
+    write_atomic(path, yaml.safe_dump(inv, sort_keys=False))
     return path
 
 
 def _summary(data: dict, alloc: Allocation | None = None) -> str:
-    lines = [
-        f"{data['deployment']} is up on {data['provider']} (jump host {data['jump_host']})",
-    ]
+    head = f"{data['deployment']} is up on {data['provider']}"
+    lines = [head + (f" (jump host {data['jump_host']})" if data["jump_host"] else "")]
     if data.get("measurement"):
         host = data.get("measurement_host")
         lines.append("  measurement: held still" + (f" on {host}" if host else ""))
     for name, comp in data["components"].items():
         ports = ", ".join(f"{k} {v}" for k, v in comp["ports"].items())
         for h in comp["hosts"]:
-            # The gateway is reached on its outside address, not on mgmt.
-            addr = h.get("outside", h["mgmt"])
+            # The gateway is reached on its outside address, not on mgmt. A container
+            # has neither: its URLs say where it answers.
+            addr = h.get("outside") or h.get("mgmt") or ""
             lines.append(f"  {name:<12} {h['name']:<28} {addr:<16} {ports}")
         for url in comp.get("urls", {}).values():
             lines.append(f"    {url}")
@@ -268,7 +285,16 @@ def cmd_down(args, runner: Runner) -> int:
     except ConfigError:
         if has_state:
             raise
-    if has_state:
+    # The project file, not the allocation, marks a compose lab: an unreadable allocation
+    # must not leave its containers, volumes and ports running.
+    if compose.has_project(d):
+        try:
+            compose.destroy(runner, d, cfg.base_env() if cfg else None)
+        except RunError as e:
+            raise PartialError(
+                f"{e}; deployment {name} is kept, fix the cause and re-run `olab down {name}`"
+            ) from None
+    elif has_state:
         pcfg = _provider(cfg, alloc.provider if alloc else None)
         tofu_env = _tofu_env(cfg, pcfg)
         chdir = f"-chdir={tofu_dir}"
@@ -301,7 +327,8 @@ def cmd_show(args, runner: Runner) -> int:
         if alloc is None:
             print(f"{d.name} (unreadable)")
             continue
-        addrs = ", ".join(str(n.mgmt) for n in alloc.nodes)
+        # A container has no mgmt address, so show where it sits on its first network.
+        addrs = ", ".join(str(n.mgmt or next(iter(n.internal.values()))) for n in alloc.nodes)
         print(f"{d.name:<20} {alloc.provider:<10} {len(alloc.nodes)} nodes  {addrs}")
     return 0
 
@@ -323,6 +350,22 @@ def cmd_endpoints(args, runner: Runner) -> int:
     return 0
 
 
+def _gate_or_raise(spec: Spec, cfg: Config, pcfg: ProviderConfig, runner: Runner) -> None:
+    """Run the provider gate for the lab and raise the first fail as a ConfigError."""
+    gated = gate(
+        cfg,
+        pcfg,
+        runner,
+        known_hosts(),
+        cfg.base_env(),
+        measurement=spec.measurement,
+        lab_memory_mib=spec.memory_mib(),
+        cpu_probe_image=compose.cpu_probe_image(spec),
+    )
+    if bad := failed(gated):
+        raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
+
+
 def cmd_up(args, runner: Runner) -> int:
     spec = load_spec(Path(args.file))
     for i, pb in enumerate(spec.post_deploy):
@@ -330,6 +373,8 @@ def cmd_up(args, runner: Runner) -> int:
             raise SpecError(f"post_deploy[{i}]", f"playbook {pb} not found")
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
+    if pcfg.name == "compose":
+        return _up_compose(runner, spec, cfg, pcfg)
     tofu_env = _tofu_env(cfg, pcfg)
     if gateway_component(spec) and pcfg.outside is None:
         raise ConfigError(
@@ -348,17 +393,7 @@ def cmd_up(args, runner: Runner) -> int:
             "template is not set, run `olab prepare` and set it in the config",
             "providers.vmware.template",
         )
-    gated = gate(
-        cfg,
-        pcfg,
-        runner,
-        known_hosts(),
-        cfg.base_env(),
-        measurement=spec.measurement,
-        lab_memory_mib=spec.memory_mib(),
-    )
-    if bad := failed(gated):
-        raise ConfigError(f"check failed: {bad[0].message}", bad[0].key)
+    _gate_or_raise(spec, cfg, pcfg, runner)
     try:
         public_key = cfg.ssh_public_key.read_text()
     except OSError as e:
@@ -385,6 +420,26 @@ def cmd_up(args, runner: Runner) -> int:
     return 0
 
 
+def _up_compose(runner: Runner, spec: Spec, cfg: Config, pcfg: ProviderConfig) -> int:
+    """Bring the lab up as a Compose project. No tofu, SSH, inventory or Ansible."""
+    compose.check_spec(spec)
+    # A lab that cannot run or fit must allocate nothing.
+    _gate_or_raise(spec, cfg, pcfg, runner)
+    env = cfg.base_env()
+    alloc = allocate_compose(spec, pcfg, state_root(), engine_subnets(runner, env))
+    d = deployment_dir(spec.name)
+    try:
+        endpoints = compose.deploy(runner, spec, alloc, d, env)
+    except RunError as e:
+        raise PartialError(
+            f"{e}; deployment {spec.name} is partially created; "
+            f"re-run `olab up` or run `olab down {spec.name}`"
+        ) from None
+    write_endpoints(endpoints, d)
+    print(_summary(endpoints, alloc))
+    return 0
+
+
 _STATUS = {"pass": "ok", "warn": "warn", "fail": "FAIL"}
 
 
@@ -401,6 +456,10 @@ def cmd_check(args, runner: Runner) -> int:
     env = cfg.base_env()
     # Without a spec there is no lab to ask about, which is what `olab check` always did.
     spec = load_spec(Path(args.file)) if args.file else None
+    if spec and pcfg.name == "compose":
+        # As `olab up` does: a spec the compose provider cannot run is refused
+        # before the engine is asked.
+        compose.check_spec(spec)
     results = gate(
         cfg,
         pcfg,
@@ -409,6 +468,7 @@ def cmd_check(args, runner: Runner) -> int:
         env,
         measurement=spec.measurement if spec else False,
         lab_memory_mib=spec.memory_mib() if spec else 0,
+        cpu_probe_image=compose.cpu_probe_image(spec) if spec else "",
     )
     raw = yaml.safe_load(
         Path(os.environ.get("OLAB_CONFIG") or DEFAULT_CONFIG).expanduser().read_text()
@@ -488,13 +548,60 @@ def _kvm_pool_path(runner: Runner, pcfg: ProviderConfig, cfg: Config) -> str:
     return kvm_pool_path(runner, pcfg, cfg, known_hosts(), cfg.base_env())
 
 
+def _apply_gateway(
+    runner: Runner,
+    apply: list[str],
+    pcfg: ProviderConfig,
+    gw: Component,
+    node_key: str,
+    tofu_dir: Path,
+    tofu_env: dict[str, str],
+) -> None:
+    """Apply the gateway VM `node_key` alone, with the `apply` command.
+
+    Raises OutsideAddressError, naming the cure, when a vSphere gateway got no DHCP lease
+    on its outside port group, and RunError for any other failure.
+    """
+    address = _vm_resource(pcfg.name, node_key)
+    try:
+        runner.run([*apply, f"-target={address}"], env=tofu_env)
+    except RunError as e:
+        if pcfg.name != "vmware" or gw.outside is None or not gw.outside.dhcp:
+            raise
+        # The vSphere provider records the VM in state before it waits for the guest
+        # network, and the root sets no tags, custom attributes or customization. So a
+        # gateway VM that this apply left tainted failed in the wait for its lease. A VM
+        # from an earlier `olab up` that this apply never reached is not tainted.
+        try:
+            shown = json.loads(
+                runner.run(
+                    ["tofu", f"-chdir={tofu_dir}", "show", "-json"],
+                    env=tofu_env,
+                    quiet=True,
+                    capture=True,
+                )
+                or "{}"
+            )
+        except (RunError, ValueError):
+            raise e from None
+        resources = shown.get("values", {}).get("root_module", {}).get("resources", [])
+        if not any(r.get("address") == address and r.get("tainted") for r in resources):
+            raise
+        # cmd_up refuses a gateway spec on a provider without an outside network.
+        raise OutsideAddressError(
+            f"the gateway {gw.name} got no DHCP lease on {pcfg.outside.portgroup} within "
+            f"{DHCP_WAIT_MINUTES} minutes; set a fixed components.{gw.name}.outside.address "
+            "with gateway and dns"
+        ) from None
+
+
 def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_dir=None) -> None:
     tofu_dir = d / "tofu"
     sync_tofu_root(pcfg.name, tofu_dir)
     tfvars = render_vars(
         spec, alloc, pcfg, public_key, ssh_private_key=cfg.ssh_private_key, pool_dir=pool_dir
     )
-    _atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
+    write_atomic(tofu_dir / TFVARS, json.dumps(tfvars, indent=2) + "\n")
 
     chdir = f"-chdir={tofu_dir}"
     apply = ["tofu", chdir, "apply", "-auto-approve", "-input=false"]
@@ -507,12 +614,12 @@ def _deploy(runner, spec, cfg, pcfg, alloc, d, public_key, tofu_env, site, pool_
     else:
         # The lab VMs boot with the gateway as their router and resolver, so it goes first.
         node = next(n for n in alloc.nodes if n.component == gw.name)
-        runner.run([*apply, f"-target={_vm_resource(pcfg.name, node.key)}"], env=tofu_env)
+        _apply_gateway(runner, apply, pcfg, gw, node.key, tofu_dir, tofu_env)
         outside_ip = outside_address(runner, cfg, pcfg, spec, alloc, tofu_dir, tofu_env)
         # Recorded before the first ssh adds its key, so `olab down` can forget it even
         # when this `up` fails before it writes the endpoints (#187).
         if outside_ip is not None:
-            _atomic(d / OUTSIDE_FILE, f"{outside_ip}\n")
+            write_atomic(d / OUTSIDE_FILE, f"{outside_ip}\n")
         _forget_host_keys(runner, alloc, plain_env, outside_ip)
         _wait_for_gateway(runner, node.hostname, outside_ip, cfg.ssh_private_key, plain_env)
     runner.run(apply, env=tofu_env)
@@ -616,6 +723,9 @@ def _prepare_vars(pcfg: ProviderConfig) -> dict:
 def cmd_prepare(args, runner: Runner) -> int:
     cfg = load_config()
     pcfg = _provider(cfg, args.provider)
+    if pcfg.name == "compose":
+        print("The compose provider needs no preparation")
+        return 0
     playbook = olab_home() / "ansible" / f"prepare-{pcfg.name}.yml"
     if not playbook.is_file():
         raise ConfigError(f"no playbook at {playbook}, check OLAB_HOME")

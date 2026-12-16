@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from ipaddress import IPv4Interface
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from olab import libvirt_host, proxmox, vsphere_host
 from olab.allocate import AllocationError, _addresses, used
@@ -29,9 +28,11 @@ from olab.config import (
     _mgmt,
     _outside,
 )
+from olab.engine import engine_gate
 from olab.image import BASE_IMAGE
 from olab.libvirt_host import command, jump_argv, remote, virsh
 from olab.proxmox import ApiError
+from olab.results import CheckResult, failed, key
 from olab.run import RunError, Runner
 from olab.sshargs import split_port, ssh_direct_args
 from olab.state import state_root
@@ -50,11 +51,6 @@ STEPS_VMWARE: tuple[str, ...] = (
     "save",
 )
 _STEPS_BY_PROVIDER = {"proxmox": STEPS_PROXMOX, "kvm": STEPS_KVM, "vmware": STEPS_VMWARE}
-
-
-def key(provider: str, suffix: str) -> str:
-    """Return the config path of `suffix` under the provider's section."""
-    return f"providers.{provider}.{suffix}"
 
 
 def steps_for(provider: str) -> tuple[str, ...]:
@@ -155,17 +151,6 @@ SWEEP_CAP = 256
 
 # What an API call or an answer of an unexpected shape raises while a check reads it.
 _ODD_ANSWER = (ApiError, TypeError, AttributeError, KeyError, ValueError)
-
-
-@dataclass(frozen=True)
-class CheckResult:
-    key: str
-    status: Literal["pass", "warn", "fail"]
-    message: str
-
-
-def failed(results: list[CheckResult]) -> list[CheckResult]:
-    return [r for r in results if r.status == "fail"]
 
 
 def check_step(
@@ -333,6 +318,7 @@ def gate(
     *,
     measurement: bool = False,
     lab_memory_mib: int = 0,
+    cpu_probe_image: str = "",
 ) -> list[CheckResult]:
     """Run the deterministic checks `olab up` needs to pass on a Proxmox, KVM or vSphere host.
 
@@ -340,7 +326,11 @@ def gate(
     environment of each ssh run; pass one without the token variable.
     `measurement` is the lab's own `measurement:`; it adds the checks that lab needs.
     `lab_memory_mib` is what its VMs add up to, which a measurement lab reserves.
+    `cpu_probe_image` is the image a compose engine must be able to start; the other
+    providers ignore it.
     """
+    if pcfg.name == "compose":
+        return engine_gate(runner, env, lab_memory_mib, cpu_probe_image)
     if pcfg.name == "kvm":
         return _kvm_gate(cfg, pcfg, runner, known_hosts, env, measurement)
     if pcfg.name == "vmware":
@@ -637,16 +627,16 @@ def _bridge_checks(
     try:
         bridges = _bridges(api, node)
     except _ODD_ANSWER as exc:
-        return [_unexpected(key, exc) for key, _, _ in wanted]
+        return [_unexpected(where, exc) for where, _, _ in wanted]
     results = []
-    for key, name, vlans in wanted:
+    for where, name, vlans in wanted:
         if name not in bridges:
-            results.append(CheckResult(key, "fail", f"bridge {name} not found on {node}"))
+            results.append(CheckResult(where, "fail", f"bridge {name} not found on {node}"))
         elif vlans and not _carries_vlans(bridges[name]):
             hint = f"bridge {name} must be VLAN-aware or have a physical port"
-            results.append(CheckResult(key, "fail", hint))
+            results.append(CheckResult(where, "fail", hint))
         else:
-            results.append(CheckResult(key, "pass", f"bridge {name} found"))
+            results.append(CheckResult(where, "pass", f"bridge {name} found"))
     return results
 
 
