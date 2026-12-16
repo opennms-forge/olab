@@ -165,7 +165,7 @@ def test_landing_page_replaces_the_intro():
 
 def test_landing_page_says_what_was_approved():
     text = PAGE.read_text()
-    assert "Lab infrastructure for virtual machines" in text
+    assert "Lab infrastructure for virtual machines and containers" in text
     assert "The kinds shipped today build OpenNMS stacks." in text
     assert "containerlab" not in text.lower()
 
@@ -176,6 +176,11 @@ def test_landing_links_name_existing_pages():
     for target in targets:
         path = target.strip("/")
         assert (DOCS / f"{path}.md").is_file() or (DOCS / path / "index.md").is_file(), target
+
+
+def test_landing_page_has_a_card_for_every_quickstart():
+    pages = {f"/quickstart/{p.stem}" for p in (DOCS / "quickstart").glob("*.md")}
+    assert pages == set(re.findall(r"to: '(/quickstart/[^']+)'", PAGE.read_text()))
 
 
 def test_landing_commands_parse():

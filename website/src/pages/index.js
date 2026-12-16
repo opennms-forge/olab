@@ -35,6 +35,7 @@ function Line({text}) {
 }
 
 const QUICKSTARTS = [
+  {title: 'Compose', text: 'A first lab in containers on localhost.', to: '/quickstart/compose'},
   {title: 'KVM', text: 'A first lab on a libvirt host.', to: '/quickstart/kvm'},
   {title: 'Proxmox VE', text: 'A first lab on a Proxmox VE node.', to: '/quickstart/proxmox'},
   {title: 'vSphere', text: 'A first lab through vCenter.', to: '/quickstart/vsphere'},
@@ -69,15 +70,15 @@ function Cards({items}) {
 
 export default function Home() {
   return (
-    <Layout title="Lab infrastructure for virtual machines" description="OpenLab builds labs of virtual machines on Proxmox VE, KVM or vSphere from one YAML file.">
+    <Layout title="Lab infrastructure for virtual machines and containers" description="OpenLab builds labs from one YAML file, as virtual machines on Proxmox VE, KVM or vSphere, or as containers on your own machine.">
       <main className={styles.page}>
         <section className={styles.hero}>
           <div>
             <FlaskLogo animated size={84} />
-            <h1>Lab infrastructure for virtual machines</h1>
+            <h1>Lab infrastructure for virtual machines and containers</h1>
             <p>
-              Describe a lab in one YAML file. olab builds it on Proxmox VE, KVM or vSphere, tells you where
-              everything is, and tears it down again.
+              Describe a lab in one YAML file. olab builds it on Proxmox VE, KVM or vSphere, or as containers
+              on your own machine. It tells you where everything is, and tears it down again.
             </p>
             <a className={styles.primary} href="#quickstart">
               Get started
@@ -109,7 +110,7 @@ export default function Home() {
         </p>
 
         <h2 id="quickstart" className={styles.label}>
-          Quickstart on your hypervisor
+          Quickstart
         </h2>
         <Cards items={QUICKSTARTS} />
 
