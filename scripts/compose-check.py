@@ -60,6 +60,8 @@ def main(catalog: Path, out: Path) -> int:
             projects.append(project)
     for name, choices in BUNDLES.items():
         stack = io.BytesIO(archive({"provider": "compose", "name": name, **choices}))
+        # olab built this archive a moment ago, and the data filter refuses paths outside out.
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
         with tarfile.open(fileobj=stack, mode="r:gz") as tar:
             tar.extractall(out, filter="data")
         projects.append(out / name)
