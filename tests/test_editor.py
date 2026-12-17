@@ -150,16 +150,20 @@ def test_form():
     assert data["providers"] == ["compose"]
     assert data["name"] == "opennms"
     rows = {c["id"]: c for c in data["components"]}
-    assert {i: (c["version"], c["cpu"], c["memory"]) for i, c in rows.items()} == {
-        "core": ("37.0.0", 2, 4),
-        "postgresql": ("18.7", 1, 1),
-        "victoriametrics": ("1.158.0", 1, 1),
-        "mimir": ("3.2.7", 1, 1),
-        "minion": ("37.0.0", 1, 1),
-        "elasticsearch": ("9.5.8", 1, 2),
-        "sentinel": ("37.0.0", 1, 1),
-        "kafka": ("4.4.0", 1, 1),
+    assert {i: (c["cpu"], c["memory"]) for i, c in rows.items()} == {
+        "core": (2, 4),
+        "postgresql": (1, 1),
+        "victoriametrics": (1, 1),
+        "mimir": (1, 1),
+        "minion": (1, 1),
+        "elasticsearch": (1, 2),
+        "sentinel": (1, 1),
+        "kafka": (1, 1),
     }
+    # Exact, so a release always builds the same stack. Renovate moves the numbers.
+    for row in rows.values():
+        assert re.fullmatch(r"\d+\.\d+(\.\d+)?", row["version"]), row["id"]
+    assert rows["postgresql"]["version"].startswith("18.")
     assert list(rows) == [
         "core",
         "postgresql",
