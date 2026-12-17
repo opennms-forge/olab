@@ -1,0 +1,585 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: olab-compose-flows
+services:
+  database:
+    image: postgres:18
+    networks:
+      db:
+        ipv4_address: 198.18.0.10
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test:
+      - CMD
+      - pg_isready
+      - -U
+      - postgres
+      - -h
+      - 127.0.0.1
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+    - type: volume
+      source: database-data
+      target: /var/lib/postgresql
+  kafka:
+    image: apache/kafka:4.4.0
+    networks:
+      msgbus:
+        ipv4_address: 198.18.1.11
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server
+        localhost:9092 > /dev/null
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    volumes:
+    - type: volume
+      source: kafka-data
+      target: /var/lib/kafka/data
+    configs:
+    - source: kafka_mnt_shared_config_server.properties
+      target: /mnt/shared/config/server.properties
+      mode: '0644'
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.18.2
+    networks:
+      es:
+        ipv4_address: 198.18.2.12
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2048M
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: 'false'
+      ES_JAVA_OPTS: -Xms1024m -Xmx1024m
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    volumes:
+    - type: volume
+      source: elasticsearch-data
+      target: /usr/share/elasticsearch/data
+    ports:
+    - 127.0.0.1:18000:9200
+  metrics:
+    image: victoriametrics/victoria-metrics:v1.155.0
+    networks:
+      metrics:
+        ipv4_address: 198.18.3.13
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    command:
+    - -storageDataPath=/storage
+    - -retentionPeriod=1d
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - http://127.0.0.1:8428/health
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+    - type: volume
+      source: metrics-data
+      target: /storage
+    ports:
+    - 127.0.0.1:18001:8428
+  core-init:
+    image: opennms/horizon:36.0.6
+    network_mode: bridge
+    entrypoint:
+    - /bin/bash
+    - -c
+    command:
+    - "set -e\ncd /opt/opennms/bin\n./runjava -s\nprintf %s \"$$POSTGRES_PASSWORD\"\
+      \ | ./scvcli set --from-stdin postgres-admin postgres\nprintf %s \"$$OPENNMS_DATASOURCE_DB_PASSWORD\"\
+      \ | ./scvcli set --from-stdin postgres opennms\n\nsed -i -E '/<queue name=\"\
+      (Netflow-5|Netflow-9|IPFIX|SFlow)\"/,/<\\/queue>/ {\n  s/(<adapter [^>]*enabled=\"\
+      )true\"/\\1false\"/\n}' /opt/opennms/etc/telemetryd-configuration.xml\ndeploy=/opt/opennms/deploy\n\
+      kar=\"$$deploy/opennms-prometheus-remotewrite-plugin-2.2.0.kar\"\nfor old in\
+      \ \"$$deploy\"/opennms-prometheus-remotewrite-plugin-*.kar; do\n  [ \"$$old\"\
+      \ = \"$$kar\" ] || rm -f \"$$old\"\ndone\nif [ ! -f \"$$kar\" ]; then\n  curl\
+      \ -fsSL --retry 3 -o \"$$kar.part\" https://github.com/OpenNMS-Plugins/opennms-prometheus-remotewrite-plugin/releases/download/v2.2.0/opennms-prometheus-remotewrite-plugin.kar\n\
+      \  if ! echo \"258e674214d5e13962c899c835b69a710b3b4cc93487544622241b96515cc97e\
+      \  $$kar.part\" | sha256sum -c - >/dev/null; then\n    rm -f \"$$kar.part\"\n\
+      \    echo \"the remote write plugin download does not match its sha256\" >&2\n\
+      \    exit 1\n  fi\n  mv \"$$kar.part\" \"$$kar\"\nfi\n"
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      OPENNMS_DATASOURCE_DB_PASSWORD: ${OPENNMS_DATASOURCE_DB_PASSWORD}
+    volumes: &id001
+    - type: volume
+      source: core-etc
+      target: /opt/opennms/etc
+    - type: volume
+      source: core-data
+      target: /opennms-data
+    - type: volume
+      source: core-deploy
+      target: /opt/opennms/deploy
+  core:
+    image: opennms/horizon:36.0.6
+    networks:
+      db:
+        ipv4_address: 198.18.0.14
+      msgbus:
+        ipv4_address: 198.18.1.14
+      es:
+        ipv4_address: 198.18.2.14
+      metrics:
+        ipv4_address: 198.18.3.14
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4096M
+    command:
+    - -s
+    environment:
+      POSTGRES_HOST: 198.18.0.10
+      POSTGRES_PORT: '5432'
+      JAVA_OPTS: -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:-UseBASE64Intrinsics
+      JAVA_TOOL_OPTIONS: -Dopennms.postgresql.maxVersion=19.0
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - http://localhost:8980/opennms/login.jsp
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+      start_interval: 5s
+    volumes: *id001
+    configs:
+    - source: core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot
+      target: /opt/opennms-etc-overlay/featuresBoot.d/disable-datachoices.boot
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/usage-data-collection.properties
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_kafka.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/kafka.properties
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_org.opennms.features.flows.persistence.elastic.cfg
+      target: /opt/opennms-etc-overlay/org.opennms.features.flows.persistence.elastic.cfg
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_timeseries.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/timeseries.properties
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_featuresBoot.d_tss-prometheus.boot
+      target: /opt/opennms-etc-overlay/featuresBoot.d/tss-prometheus.boot
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_org.opennms.plugins.tss.prometheus.cfg
+      target: /opt/opennms-etc-overlay/org.opennms.plugins.tss.prometheus.cfg
+      mode: '0644'
+    depends_on:
+      database:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      metrics:
+        condition: service_healthy
+      core-init:
+        condition: service_completed_successfully
+    ports:
+    - 127.0.0.1:18002:8980
+  sentinel:
+    image: opennms/sentinel:36.0.6
+    networks:
+      db:
+        ipv4_address: 198.18.0.15
+      msgbus:
+        ipv4_address: 198.18.1.15
+      es:
+        ipv4_address: 198.18.2.15
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      POSTGRES_HOST: 198.18.0.10
+      POSTGRES_PORT: '5432'
+      POSTGRES_USER: opennms
+      POSTGRES_PASSWORD: ${OPENNMS_DATASOURCE_DB_PASSWORD}
+      POSTGRES_DB: opennms
+      SENTINEL_IPC: kafka
+      SENTINEL_FLOWS_ENABLED: 'true'
+      JAVA_MIN_MEM: 512m
+      JAVA_MAX_MEM: 512m
+      JAVA_OPTS: -XX:-UseBASE64Intrinsics
+    healthcheck:
+      test:
+      - CMD
+      - /health.sh
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+      start_interval: 5s
+    configs:
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.core.ipc.sink.kafka.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.core.ipc.sink.kafka.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.core.ipc.sink.kafka.consumer.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.core.ipc.sink.kafka.consumer.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.features.flows.persistence.elastic.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.features.flows.persistence.elastic.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.sentinel.controller.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.sentinel.controller.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_featuresBoot.d_health.boot
+      target: /opt/sentinel-etc-overlay/featuresBoot.d/health.boot
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-netflow5.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.features.telemetry.adapters-netflow5.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-netflow9.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.features.telemetry.adapters-netflow9.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-ipfix.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.features.telemetry.adapters-ipfix.cfg
+      mode: '0644'
+    - source: sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-sflow.cfg
+      target: /opt/sentinel-etc-overlay/org.opennms.features.telemetry.adapters-sflow.cfg
+      mode: '0644'
+    depends_on:
+      database:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+  minion:
+    image: opennms/minion:36.0.6
+    networks:
+      msgbus:
+        ipv4_address: 198.18.1.16
+      sim:
+        ipv4_address: 198.18.4.16
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      JAVA_MIN_MEM: 512m
+      JAVA_MAX_MEM: 512m
+      JAVA_OPTS: -XX:-UseBASE64Intrinsics
+      FLOWS_LISTENER_ENABLED: 'true'
+      FLOWS_PORT: '9999'
+    healthcheck:
+      test:
+      - CMD
+      - /health.sh
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+      start_interval: 5s
+    configs:
+    - source: minion_opt_minion-etc-overlay_featuresBoot.d_disable-activemq.boot
+      target: /opt/minion-etc-overlay/featuresBoot.d/disable-activemq.boot
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_featuresBoot.d_kafka.boot
+      target: /opt/minion-etc-overlay/featuresBoot.d/kafka.boot
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_org.opennms.core.ipc.kafka.cfg
+      target: /opt/minion-etc-overlay/org.opennms.core.ipc.kafka.cfg
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_org.opennms.minion.controller.cfg
+      target: /opt/minion-etc-overlay/org.opennms.minion.controller.cfg
+      mode: '0644'
+    depends_on:
+      kafka:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+  minion-route:
+    image: busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+    network_mode: service:minion
+    cap_add:
+    - NET_ADMIN
+    depends_on:
+      minion:
+        condition: service_started
+        restart: true
+    command:
+    - sh
+    - -c
+    - ip route replace 10.42.0.0/16 via 198.18.4.17 && exec sleep infinity
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - ip route show 10.42.0.0/16 | grep -q 'via 198.18.4.17 '
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+    stop_signal: SIGKILL
+    restart: 'no'
+  nl6:
+    image: ghcr.io/labmonkeys-space/nl6:v0.41.0
+    networks:
+      sim:
+        ipv4_address: 198.18.4.17
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    cap_add:
+    - NET_ADMIN
+    - SYS_ADMIN
+    security_opt:
+    - apparmor=unconfined
+    devices:
+    - /dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: 1
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - '-'
+      - http://localhost:8080/api/v1/status
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+    - 127.0.0.1:18003:8080
+networks:
+  db:
+    ipam:
+      config:
+      - subnet: 198.18.0.0/24
+  msgbus:
+    ipam:
+      config:
+      - subnet: 198.18.1.0/24
+  es:
+    ipam:
+      config:
+      - subnet: 198.18.2.0/24
+  metrics:
+    ipam:
+      config:
+      - subnet: 198.18.3.0/24
+  sim:
+    ipam:
+      config:
+      - subnet: 198.18.4.0/24
+volumes:
+  database-data: {}
+  kafka-data: {}
+  elasticsearch-data: {}
+  metrics-data: {}
+  core-etc: {}
+  core-data: {}
+  core-deploy: {}
+configs:
+  kafka_mnt_shared_config_server.properties:
+    content: 'process.roles=broker,controller
+
+      node.id=1
+
+      controller.quorum.voters=1@localhost:9093
+
+      listeners=PLAINTEXT://:9092,CONTROLLER://:9093
+
+      inter.broker.listener.name=PLAINTEXT
+
+      advertised.listeners=PLAINTEXT://198.18.1.11:9092
+
+      controller.listener.names=CONTROLLER
+
+      listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
+
+      num.network.threads=3
+
+      num.io.threads=8
+
+      socket.send.buffer.bytes=102400
+
+      socket.receive.buffer.bytes=102400
+
+      socket.request.max.bytes=104857600
+
+      num.partitions=1
+
+      num.recovery.threads.per.data.dir=1
+
+      offsets.topic.replication.factor=1
+
+      transaction.state.log.replication.factor=1
+
+      transaction.state.log.min.isr=1
+
+      log.retention.hours=168
+
+      log.retention.check.interval.ms=300000
+
+      log.dirs=/var/lib/kafka/data
+
+      '
+  core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot:
+    content: '!datachoices
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties:
+    content: 'opennms.userDataCollection.show=false
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_kafka.properties:
+    content: 'org.opennms.activemq.broker.disable=True
+
+      org.opennms.core.ipc.strategy=kafka
+
+      org.opennms.core.ipc.sink.initialSleepTime=60000
+
+      org.opennms.core.ipc.kafka.bootstrap.servers=198.18.1.11:9092
+
+      '
+  core_opt_opennms-etc-overlay_org.opennms.features.flows.persistence.elastic.cfg:
+    content: 'elasticUrl=http://198.18.2.12:9200
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_timeseries.properties:
+    content: 'org.opennms.timeseries.strategy=integration
+
+      '
+  core_opt_opennms-etc-overlay_featuresBoot.d_tss-prometheus.boot:
+    content: 'opennms-plugins-prometheus-remotewrite
+
+      '
+  core_opt_opennms-etc-overlay_org.opennms.plugins.tss.prometheus.cfg:
+    content: 'writeUrl=http://198.18.3.13:8428/api/v1/write
+
+      readUrl=http://198.18.3.13:8428/prometheus/api/v1
+
+      organizationId=
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.core.ipc.sink.kafka.cfg:
+    content: 'bootstrap.servers=198.18.1.11:9092
+
+      group.id=OpenNMS
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.core.ipc.sink.kafka.consumer.cfg:
+    content: 'bootstrap.servers=198.18.1.11:9092
+
+      group.id=OpenNMS
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.features.flows.persistence.elastic.cfg:
+    content: 'elasticUrl=http://198.18.2.12:9200
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.sentinel.controller.cfg:
+    content: 'id=compose-flows-sentinel
+
+      location=sentinel
+
+      '
+  sentinel_opt_sentinel-etc-overlay_featuresBoot.d_health.boot:
+    content: 'opennms-health-rest-service
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-netflow5.cfg:
+    content: 'name=Netflow-5
+
+      adapters.0.name=Netflow-5-Adapter
+
+      adapters.0.class-name=org.opennms.netmgt.telemetry.protocols.netflow.adapter.netflow5.Netflow5Adapter
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-netflow9.cfg:
+    content: 'name=Netflow-9
+
+      adapters.0.name=Netflow-9-Adapter
+
+      adapters.0.class-name=org.opennms.netmgt.telemetry.protocols.netflow.adapter.netflow9.Netflow9Adapter
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-ipfix.cfg:
+    content: 'name=IPFIX
+
+      adapters.0.name=IPFIX-Adapter
+
+      adapters.0.class-name=org.opennms.netmgt.telemetry.protocols.netflow.adapter.ipfix.IpfixAdapter
+
+      '
+  sentinel_opt_sentinel-etc-overlay_org.opennms.features.telemetry.adapters-sflow.cfg:
+    content: 'name=SFlow
+
+      adapters.0.name=SFlow-Adapter
+
+      adapters.0.class-name=org.opennms.netmgt.telemetry.protocols.sflow.adapter.SFlowAdapter
+
+      '
+  minion_opt_minion-etc-overlay_featuresBoot.d_disable-activemq.boot:
+    content: '!minion-jms
+
+      !opennms-core-ipc-jms
+
+      '
+  minion_opt_minion-etc-overlay_featuresBoot.d_kafka.boot:
+    content: 'opennms-core-ipc-kafka
+
+      '
+  minion_opt_minion-etc-overlay_org.opennms.core.ipc.kafka.cfg:
+    content: 'bootstrap.servers=198.18.1.11:9092
+
+      '
+  minion_opt_minion-etc-overlay_org.opennms.minion.controller.cfg:
+    content: 'id=compose-flows-minion
+
+      location=minion
+
+      '

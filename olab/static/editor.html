@@ -1,0 +1,391 @@
+<!doctype html>
+<!-- Copyright 2026 Ronny Trommer <ronny@no42.org> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>olab stack editor</title>
+<style>
+:root {
+  --ground: #f6f8f9;
+  --surface: #ffffff;
+  --ink: #1e2a36;
+  --muted: #5b6875;
+  --line: #9aa5b1;
+  --focus: #0072b2;
+  --on-focus: #ffffff;
+  --notice: #fff4d6;
+  --notice-ink: #6b4a00;
+  --fail: #b84a00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141b22;
+    --surface: #1d2731;
+    --ink: #e4eaf0;
+    --muted: #9aa7b4;
+    --line: #5e6b78;
+    --focus: #56b4e9;
+    --on-focus: #10202c;
+    --notice: #3a2f12;
+    --notice-ink: #f3d68a;
+    --fail: #ff8f4d;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  padding: 24px clamp(16px, 4vw, 40px);
+  background: var(--ground);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 20px; }
+h1 { margin: 0 auto 0 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+a.open {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.open:hover { border-color: var(--focus); }
+.notice {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--notice);
+  color: var(--notice-ink);
+}
+.notice:empty { display: none; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.pane {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+#result { position: sticky; top: 24px; }
+@media (max-width: 1000px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #result { position: static; }
+}
+h2 { margin: 24px 0 4px; font-size: 16px; }
+.top { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.field { display: grid; gap: 4px; align-content: start; }
+.field b { font-weight: 600; }
+small { color: var(--muted); font-size: 12px; }
+input[type=text], input[type=number], select {
+  width: 100%;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+input[aria-invalid=true] { border-color: var(--fail); box-shadow: 0 0 0 1px var(--fail); }
+.error { color: var(--fail); font-size: 12px; }
+.error:empty { display: none; }
+
+/* One component: pick, name, CPU, memory. */
+.part, .columns { display: grid; grid-template-columns: 20px minmax(0, 1fr) 64px 92px; gap: 2px 12px; }
+.columns { margin: 20px 0 -24px; color: var(--muted); font-size: 12px; }
+.part {
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+.part input[type=checkbox], .part input[type=radio] { width: 16px; height: 16px; margin: 0; accent-color: var(--focus); }
+.part label b { margin-right: 4px; }
+.part .version { color: var(--muted); font-variant-numeric: tabular-nums; }
+.part .about { display: block; color: var(--muted); font-size: 12px; }
+.part.out .size { visibility: hidden; }
+.part .error { grid-column: 2 / -1; }
+.size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+
+.total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 12px; }
+.total b { font-size: 20px; font-variant-numeric: tabular-nums; }
+button {
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--focus);
+  border-radius: 6px;
+  background: var(--focus);
+  color: var(--on-focus);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--ground); font-size: 12px; overflow: auto; }
+#preview { height: min(52vh, 520px); }
+table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+td { padding: 3px 0; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+td:last-child { text-align: right; font-family: ui-monospace, monospace; font-size: 12px; }
+.start { margin: 12px 0; padding: 12px 14px; border-left: 3px solid var(--focus); border-radius: 6px; background: var(--ground); }
+.start h3 { margin: 0 0 4px; font-size: 14px; }
+.start p { margin: 8px 0 0; }
+.start pre { background: var(--surface); }
+code { font-size: 12px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stack editor</h1>
+  <a class="open" href="/">Deployments</a>
+  <a class="open" href="/setup">Host config</a>
+</header>
+<p class="notice" id="notice" role="alert"></p>
+<main hidden>
+  <form class="pane" id="form">
+    <div class="top">
+      <label class="field"><b>Provider</b><select id="provider"></select></label>
+      <div class="field">
+        <label for="name"><b>Name</b></label>
+        <input type="text" id="name" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="name-error">
+        <span class="error" id="name-error" role="alert"></span>
+      </div>
+    </div>
+    <div class="columns" aria-hidden="true"><span></span><span></span><span>CPU</span><span>Memory</span></div>
+    <h2>Always included</h2>
+    <div data-group="base"></div>
+    <h2>Time series store</h2>
+    <div data-group="store"></div>
+    <h2>Optional</h2>
+    <div data-group="option"></div>
+    <div data-group="added"></div>
+  </form>
+
+  <section class="pane" id="result" aria-label="Your stack">
+    <div class="total" aria-live="polite">
+      <span><b id="memory"></b> memory</span>
+      <span><b id="cpu"></b> CPU</span>
+      <small>Your container engine needs at least this much memory.</small>
+    </div>
+    <button type="button" id="download"></button><br>
+    <small>The download has <code>compose.yml</code>, the config files and a <code>.env</code> with generated passwords.</small>
+    <div class="start" id="start" hidden>
+      <h3>Start the stack</h3>
+      <pre id="commands"></pre>
+      <p>Then open <code id="url"></code> and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
+      <p>To change a setting, edit a file in <code>core/etc</code> and run <code>docker compose restart core</code>.</p>
+      <p>To give a component more CPU or memory later, change it and the Java heap in <code>compose.yml</code> and run <code>docker compose up -d --wait</code>. The data stays.</p>
+      <p>To change the components later, run <code>docker compose down -v</code> in the old directory first. This deletes the data.</p>
+    </div>
+    <table aria-label="Published ports"><tbody id="ports"></tbody></table>
+    <pre id="preview" tabindex="0" aria-label="compose.yml"></pre>
+  </section>
+</main>
+
+<script>
+"use strict";
+const API = "/api/editor";
+const $ = id => document.getElementById(id);
+const FIELDS = ["cpu", "memory"];
+
+// The form as the server describes it, its parts by id.
+let parts = {};
+// What the user picked. `sizes` keeps the text of every field, also of a part that is out.
+const state = { store: null, options: new Set(), sizes: {} };
+// The number of the newest preview request. An answer to an older one is dropped.
+let latest = 0;
+let timer = null;
+
+function element(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+}
+
+function picked() {
+  const ids = new Set([state.store, ...state.options]);
+  for (const part of Object.values(parts)) if (part.group === "base") ids.add(part.id);
+  for (const id of [...ids]) for (const need of parts[id].needs) ids.add(need);
+  return Object.keys(parts).filter(id => ids.has(id));
+}
+
+// The picked parts that bring `id` in.
+function neededBy(id) {
+  return picked().filter(other => parts[other].needs.includes(id)).map(other => parts[other].label);
+}
+
+function choices() {
+  const sizes = {};
+  for (const id of picked()) {
+    sizes[id] = {};
+    // Anything but digits goes out as text, which the server refuses with a message.
+    for (const f of FIELDS) {
+      const text = state.sizes[id][f];
+      sizes[id][f] = /^\d+$/.test(text) ? Number(text) : text;
+    }
+  }
+  return {
+    provider: $("provider").value,
+    name: $("name").value,
+    store: state.store,
+    components: [...state.options],
+    sizes,
+  };
+}
+
+function addPart(part) {
+  const type = part.group === "store" ? "radio" : "checkbox";
+  const pick = element("input", { type, id: `pick-${part.id}`, name: type === "radio" ? "store" : "" });
+  pick.disabled = part.group === "base" || part.group === "added";
+  const label = element("label", { htmlFor: pick.id },
+    element("b", { textContent: part.label }), " ",
+    element("span", { className: "version", textContent: part.version }),
+    element("span", { className: "about" }));
+  const sizes = FIELDS.map(f => {
+    const input = element("input", {
+      type: "number", id: `${part.id}-${f}`, min: part[f], step: 1, value: part[f],
+      ariaLabel: `${part.label} ${f === "cpu" ? "CPUs" : "memory in GiB"}`,
+    });
+    input.setAttribute("aria-describedby", `${part.id}-error`);
+    input.addEventListener("input", () => {
+      // A number field has an empty value when its text is not a number.
+      state.sizes[part.id][f] = input.value;
+      changed();
+    });
+    return element("span", { className: "size" }, input, f === "memory" ? "GiB" : "");
+  });
+  pick.addEventListener("change", () => {
+    if (part.group === "store") state.store = part.id;
+    else if (pick.checked) state.options.add(part.id);
+    else state.options.delete(part.id);
+    changed();
+  });
+  const error = element("span", { className: "error", id: `${part.id}-error` });
+  error.setAttribute("role", "alert");
+  const row = element("div", { className: "part", id: `part-${part.id}` }, pick, label, ...sizes, error);
+  document.querySelector(`[data-group=${part.group}]`).append(row);
+}
+
+function draw() {
+  const ids = picked();
+  for (const part of Object.values(parts)) {
+    const row = $(`part-${part.id}`), pick = $(`pick-${part.id}`), by = neededBy(part.id);
+    const isIn = ids.includes(part.id);
+    row.classList.toggle("out", !isIn);
+    pick.checked = isIn;
+    if (part.group === "option") pick.disabled = by.length > 0;
+    if (part.group === "added") row.hidden = !isIn;
+    const why = by.length ? ` ${part.group === "added" ? "Added for" : "Needed by"} ${by.join(" and ")}.` : "";
+    row.querySelector(".about").textContent = part.about.replace(/\.?$/, why ? "." : "$&") + why;
+  }
+  $("ports").replaceChildren(...ids.flatMap(id => parts[id].ports).map(p =>
+    element("tr", {}, element("td", { textContent: p.label }), element("td", { textContent: `127.0.0.1:${p.port}` }))));
+}
+
+// Show the refusal the server sent, or none. `path` names the choice, such as sizes.core.cpu.
+function showError(error) {
+  const [what, id, field] = (error?.path ?? "").split(".");
+  const at = what === "name" ? "name" : what === "sizes" && parts[id] && FIELDS.includes(field) ? `${id}-${field}` : null;
+  for (const input of document.querySelectorAll("[aria-invalid]")) input.removeAttribute("aria-invalid");
+  for (const el of document.querySelectorAll(".error")) el.textContent = "";
+  $("notice").textContent = error && !at ? error.message : "";
+  if (at) {
+    $(at).setAttribute("aria-invalid", "true");
+    const label = { cpu: "CPU ", memory: "Memory " }[field] ?? "";
+    const text = `${label}${error.message}.`;
+    $(`${what === "name" ? "name" : id}-error`).textContent = text[0].toUpperCase() + text.slice(1);
+  }
+  $("download").disabled = Boolean(error);
+  const sum = f => picked().reduce((n, id) => n + Number(state.sizes[id][f]), 0);
+  $("memory").textContent = error ? "–" : `${sum("memory")} GiB`;
+  $("cpu").textContent = error ? "–" : sum("cpu");
+  if (error) $("preview").textContent = "";
+}
+
+// POST the choices. Returns {res} with a good response, or {error} with a message to show.
+async function post(what, body) {
+  let res;
+  try {
+    res = await fetch(`${API}/${what}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    return { error: { message: "olab web does not answer. Check that it still runs, then change something here." } };
+  }
+  if (res.ok) return { res };
+  const { error } = await res.json().catch(() => ({ error: `olab web answered ${res.status}` }));
+  return { error: typeof error === "string" ? { message: error } : error };
+}
+
+async function refresh() {
+  const request = ++latest;
+  const { res, error } = await post("preview", choices());
+  const compose = res ? (await res.json()).compose : null;
+  if (request !== latest) return;
+  showError(error);
+  if (compose !== null) {
+    const { scrollTop } = $("preview");
+    $("preview").textContent = compose;
+    $("preview").scrollTop = scrollTop;
+  }
+}
+
+function changed() {
+  $("start").hidden = true;
+  $("download").textContent = `Download ${$("name").value || "stack"}.tar.gz`;
+  draw();
+  // From here on an answer to an older request no longer fits the form.
+  latest++;
+  clearTimeout(timer);
+  timer = setTimeout(refresh, 150);
+}
+
+async function download() {
+  const body = choices();
+  const { res, error } = await post("archive", body);
+  if (error) return showError(error);
+  const url = URL.createObjectURL(await res.blob());
+  element("a", { href: url, download: `${body.name}.tar.gz` }).click();
+  // Safari reads the URL after the click has returned.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  $("commands").textContent = `tar xpzf ${body.name}.tar.gz\ncd ${body.name}\ndocker compose up -d --wait`;
+  $("start").hidden = false;
+}
+
+async function load() {
+  let form;
+  try {
+    const res = await fetch(API);
+    if (!res.ok) throw new Error(res.status);
+    form = await res.json();
+  } catch {
+    $("notice").textContent = "olab web does not answer. Check that it still runs, then reload this page.";
+    return;
+  }
+  parts = Object.fromEntries(form.components.map(p => [p.id, p]));
+  $("provider").append(...form.providers.map(p => element("option", { value: p, textContent: p[0].toUpperCase() + p.slice(1) })));
+  $("name").value = form.name;
+  state.store = form.components.find(p => p.group === "store").id;
+  for (const part of form.components) {
+    state.sizes[part.id] = Object.fromEntries(FIELDS.map(f => [f, String(part[f])]));
+    addPart(part);
+  }
+  $("url").textContent = `http://127.0.0.1:${parts.core.ports[0].port}/opennms/`;
+  $("name").addEventListener("input", changed);
+  $("provider").addEventListener("change", changed);
+  $("form").addEventListener("submit", e => e.preventDefault());
+  $("download").addEventListener("click", download);
+  document.querySelector("main").hidden = false;
+  changed();
+}
+
+load();
+</script>
+</body>
+</html>

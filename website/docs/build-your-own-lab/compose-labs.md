@@ -8,6 +8,7 @@ A Compose lab runs a lab spec as containers in one Compose project on your conta
 Any engine that serves the Docker Engine API runs it.
 This page explains why it is built that way.
 The [Compose quickstart](../quickstart/compose.md) shows how to bring one up.
+To get a stack that runs without olab, use the [stack editor](stack-editor.md).
 
 ## A Compose project, not an OpenTofu root
 

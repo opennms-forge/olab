@@ -72,6 +72,15 @@ def _java_opts(doc) -> list[str]:
     return doc["services"]["core"]["environment"]["JAVA_OPTS"].split()
 
 
+@pytest.mark.parametrize("fixture", [FIXTURE, KAFKA_FIXTURE, FLOWS_FIXTURE], ids=lambda p: p.stem)
+def test_lab_output_is_unchanged(tmp_path, fixture):
+    """A change here changes every lab on its next `olab up`, so it must be meant."""
+    _, _, doc, _ = _render(tmp_path, fixture=fixture)
+    golden = (fixture.parent / "rendered" / f"{fixture.stem}.golden").read_text()
+    body = "".join(golden.splitlines(keepends=True)[2:])
+    assert yaml.safe_dump(doc, sort_keys=False) == body
+
+
 def test_refuses_gateway():
     assert _refused(load_spec(CATALOG / "core-kafka-gateway.yml")) == "components.gw.kind"
 

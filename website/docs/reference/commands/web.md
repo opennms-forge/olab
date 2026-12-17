@@ -4,7 +4,7 @@ sidebar_position: 9
 
 # olab web
 
-`olab web` serves a local page: the setup wizard that writes the config, or a diagram of a deployment.
+`olab web` serves local pages: the setup wizard that writes the config, a diagram of a deployment, and an editor that builds a Compose stack.
 
 ## Synopsis
 
@@ -30,7 +30,8 @@ Which page the URL names depends on what exists:
 - Without a name and with no usable config, or with no deployment yet, it is the setup wizard at `/setup`, `http://127.0.0.1:8480/setup` by default.
 - With a deployment, it is the lab view at `/`, opened on the first deployment or on the one you name.
 
-Both pages are always served, so each is one link away from the other.
+The [stack editor](#the-stack-editor) is at `/editor`.
+Every page is always served and links to the others.
 
 ### Who can reach the page
 
@@ -73,6 +74,12 @@ Open starts the app in a new tab.
 The page draws what olab recorded at `olab up`, from the files in the deployment's state directory.
 It does not ask the hypervisor, so a VM that was stopped or deleted by hand still shows.
 Reload the page after an `up` or `down`.
+
+## The stack editor
+
+The page builds an OpenNMS stack from components you pick, and downloads it as a tar.gz that runs with plain Docker Compose.
+It needs no config and no container engine, and it leaves nothing in olab's state directory.
+[Build a stack with the editor](../../build-your-own-lab/stack-editor.md) walks through it.
 
 ## The setup wizard
 

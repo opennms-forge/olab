@@ -397,7 +397,6 @@ def _check_count(planned) -> None:
 def _build(
     spec: Spec,
     pname: str,
-    path: Path,
     planned,
     networks: dict[str, Network],
     mgmt: list[IPv4Address | None],
@@ -405,7 +404,7 @@ def _build(
     placements: list[Placement | None],
     port_base: int | None = None,
 ) -> Allocation:
-    """Write and return the allocation of the planned nodes; the lists run in plan order."""
+    """The allocation of the planned nodes; the lists run in plan order."""
     nodes = []
     for i, (key, comp_name, index) in enumerate(planned):
         comp = spec.components[comp_name]
@@ -426,9 +425,7 @@ def _build(
                 numa=placements[i],
             )
         )
-    alloc = Allocation(pname, spec.name, nodes, networks, spec.measurement, port_base)
-    _write(path, alloc)
-    return alloc
+    return Allocation(pname, spec.name, nodes, networks, spec.measurement, port_base)
 
 
 def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allocation:
@@ -491,7 +488,9 @@ def allocate(spec: Spec, provider_cfg: ProviderConfig, state_root: Path) -> Allo
             node_mgmt.append(_gateway_mgmt(networks["mgmt"].cidr))
         else:
             node_mgmt.append(networks["mgmt"].cidr.network_address + FIRST_HOST + i)
-    return _build(spec, pname, path, planned, networks, node_mgmt, vm_ids, placements)
+    alloc = _build(spec, pname, planned, networks, node_mgmt, vm_ids, placements)
+    _write(path, alloc)
+    return alloc
 
 
 def allocate_compose(
@@ -530,9 +529,22 @@ def allocate_compose(
         )
     networks = {name: Network(name, subnets[k], None) for k, name in enumerate(net_names)}
     nothing: list = [None] * len(planned)
-    return _build(
-        spec, provider_cfg.name, path, planned, networks, nothing, nothing, nothing, port_base
-    )
+    alloc = _build(spec, provider_cfg.name, planned, networks, nothing, nothing, nothing, port_base)
+    _write(path, alloc)
+    return alloc
+
+
+def allocate_bundle(spec: Spec, block: IPv4Network) -> Allocation:
+    """Addresses for a Compose project that leaves olab: the first /24s of `block`.
+
+    Reads and writes no state, so the same spec always gets the same addresses, and
+    nothing keeps two projects from the same block apart. It has no `port_base`.
+    """
+    planned = _expand(spec)
+    subnets = block.subnets(new_prefix=24)
+    networks = {name: Network(name, next(subnets), None) for name in spec.networks}
+    nothing: list = [None] * len(planned)
+    return _build(spec, "compose", planned, networks, nothing, nothing, nothing)
 
 
 def _write(path: Path, alloc: Allocation) -> None:

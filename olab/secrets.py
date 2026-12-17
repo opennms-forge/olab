@@ -44,15 +44,19 @@ def _password() -> str:
             return value
 
 
+def new_secrets(keys: tuple[str, ...] = KEYS) -> dict[str, str]:
+    """A fresh random password for each key, kept nowhere."""
+    return {k: _password() for k in keys}
+
+
 def ensure_secrets(dir: Path, keys: tuple[str, ...] = KEYS) -> dict[str, str]:
     """Return the deployment's secrets, generating any that are missing."""
     path = Path(dir) / FILE
     data = _read(path)
-    missing = [k for k in keys if k not in data]
+    missing = tuple(k for k in keys if k not in data)
     if not missing:
         return data
-    for k in missing:
-        data[k] = _password()
+    data |= new_secrets(missing)
     path.parent.mkdir(parents=True, exist_ok=True)
     # mkstemp creates the file with mode 0600.
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".secrets-", suffix=".tmp")

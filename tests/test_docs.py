@@ -562,6 +562,7 @@ def test_guides_exist():
         "monitoring-vm.md",
         "numa-placement.md",
         "compose-labs.md",
+        "stack-editor.md",
     ):
         assert (GUIDES / name).is_file(), name
     numa = (GUIDES / "numa-placement.md").read_text()

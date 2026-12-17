@@ -418,6 +418,7 @@ def _parse_outside(base: str, kind: Kind, raw: dict) -> Outside | None:
 
 
 def load_spec(path: Path) -> Spec:
+    """Read and check the spec file at `path`. Raises SpecError for the first problem."""
     path = Path(path)
     try:
         data = yaml.safe_load(path.read_text())
@@ -428,6 +429,14 @@ def load_spec(path: Path) -> Spec:
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         problem = getattr(e, "problem", None) or "syntax error"
         raise SpecError("", f"not valid YAML{where}: {problem}") from None
+    return parse_spec(data, path.resolve().parent)
+
+
+def parse_spec(data: Any, base_dir: Path) -> Spec:
+    """Check a spec given as the data of its YAML document. Raises SpecError.
+
+    The `post_deploy` playbooks are relative to `base_dir`.
+    """
     _reject_size_strings(data)
     _check_shape(data)
 
@@ -514,7 +523,6 @@ def load_spec(path: Path) -> Spec:
         n: External(n, e["address"], e["user"], list(e.get("groups", [])), dict(e.get("vars", {})))
         for n, e in data.get("external", {}).items()
     }
-    base_dir = path.resolve().parent
     return Spec(
         name=data["name"],
         description=data.get("description", ""),

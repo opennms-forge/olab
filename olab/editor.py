@@ -1,0 +1,292 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+"""The stack editor: what someone can pick, and the bundle their choices become.
+
+This module knows which components a stack may have, what each one brings in, how small it
+may be and which version it runs. `form` tells the page. The other functions take the
+page's choices:
+
+    {"provider": "compose", "name": "opennms", "store": "victoriametrics",
+     "components": ["minion"], "sizes": {"core": {"cpu": 2, "memory": 6}}}
+
+`components` holds the picked options, `sizes` the CPUs and GiB that differ from the
+minimum. Both may be missing. A bad choice raises SpecError, whose path names the choice,
+such as `sizes.core.memory`.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import tarfile
+import time
+from dataclasses import dataclass
+from ipaddress import IPv4Network
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from olab.allocate import allocate_bundle
+from olab.compose import bundle_ports, check_spec, render_bundle
+from olab.secrets import new_secrets
+from olab.sizes import CORES, MEMORY_GIB
+from olab.spec import Spec, SpecError, parse_spec
+
+# The newest release of each image. Every olab release ships the ones it was tested with.
+_HORIZON = "37.0.0"  # renovate: docker=opennms/horizon
+_POSTGRESQL = "18.7"  # renovate: docker=postgres
+_VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metrics
+_MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
+_KAFKA = "4.4.0"  # renovate: docker=apache/kafka
+_ELASTICSEARCH = "9.5.8"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
+
+_PROVIDER = "compose"
+# Next to the 198.18.0.0/16 that `olab up` takes by default, so a stack and a lab can run
+# side by side. Two stacks cannot: they also publish the same ports.
+_SUBNETS = IPv4Network("198.19.0.0/16")
+# `olab up` names its Compose projects olab-<lab>.
+_LAB_PREFIX = "olab-"
+
+
+@dataclass(frozen=True)
+class _Part:
+    """One row of the form. Its id is the component's name in the spec and the stack.
+
+    `group` is base (always in), store (exactly one), option (picked) or added (comes with
+    a part that needs it). `cpu` and `memory`, in GiB, are the minimum and the default.
+    `networks` is None for a part on every network of the stack.
+    """
+
+    kind: str
+    label: str
+    about: str
+    group: str
+    version: str
+    cpu: int
+    memory: int
+    networks: tuple[str, ...] | None
+    needs: tuple[str, ...] = ()
+
+
+# In the order of the page. The first store is the default.
+_PARTS: dict[str, _Part] = {
+    "core": _Part(
+        kind="opennms-core",
+        label="Core",
+        about="OpenNMS Horizon with the web UI",
+        group="base",
+        version=_HORIZON,
+        cpu=2,
+        memory=4,
+        networks=None,
+    ),
+    "postgresql": _Part(
+        kind="postgresql",
+        label="PostgreSQL",
+        about="Stores inventory, events and alarms",
+        group="base",
+        version=_POSTGRESQL,
+        cpu=1,
+        memory=1,
+        networks=("db",),
+    ),
+    "victoriametrics": _Part(
+        kind="victoriametrics",
+        label="VictoriaMetrics",
+        about="Keeps metrics for 30 days",
+        group="store",
+        version=_VICTORIAMETRICS,
+        cpu=1,
+        memory=1,
+        networks=("metrics",),
+    ),
+    "mimir": _Part(
+        kind="mimir",
+        label="Mimir",
+        about="Keeps metrics without a limit",
+        group="store",
+        version=_MIMIR,
+        cpu=1,
+        memory=1,
+        networks=("metrics",),
+    ),
+    "minion": _Part(
+        kind="opennms-minion",
+        label="Minion",
+        about="Monitors from a remote location. Adds Kafka.",
+        group="option",
+        version=_HORIZON,
+        cpu=1,
+        memory=1,
+        networks=("msgbus",),
+        needs=("kafka",),
+    ),
+    "elasticsearch": _Part(
+        kind="elasticsearch",
+        label="Elasticsearch",
+        about="Stores flows",
+        group="option",
+        version=_ELASTICSEARCH,
+        cpu=1,
+        memory=2,
+        networks=("es",),
+    ),
+    "sentinel": _Part(
+        kind="opennms-sentinel",
+        label="Sentinel",
+        about="Processes flows outside the Core. Adds Kafka and Elasticsearch.",
+        group="option",
+        version=_HORIZON,
+        cpu=1,
+        memory=1,
+        networks=("db", "msgbus", "es"),
+        needs=("kafka", "elasticsearch"),
+    ),
+    "kafka": _Part(
+        kind="kafka",
+        label="Kafka",
+        about="Carries messages to and from the Core",
+        group="added",
+        version=_KAFKA,
+        cpu=1,
+        memory=1,
+        networks=("msgbus",),
+    ),
+}
+
+
+def form() -> dict[str, Any]:
+    """What the page offers, as JSON data: the providers, a stack name and the parts."""
+    return {
+        "providers": [_PROVIDER],
+        "name": "opennms",
+        "components": [
+            {
+                "id": key,
+                "label": part.label,
+                "about": part.about,
+                "group": part.group,
+                "version": part.version,
+                "cpu": part.cpu,
+                "memory": part.memory,
+                "needs": list(part.needs),
+                "ports": [
+                    {"label": f"{part.label} {what}", "port": port}
+                    for what, port in bundle_ports(part.kind).items()
+                ],
+            }
+            for key, part in _PARTS.items()
+        ],
+    }
+
+
+def _group(name: str) -> list[str]:
+    return [key for key, part in _PARTS.items() if part.group == name]
+
+
+def _picked(choices: dict[str, Any]) -> list[str]:
+    """The ids of every part in the stack, in page order, with what the options need."""
+    store, options = choices.get("store"), choices.get("components", [])
+    if store not in _group("store"):
+        raise SpecError("store", f"pick one of {_group('store')}")
+    if not isinstance(options, list) or not all(o in _group("option") for o in options):
+        raise SpecError("components", f"must be a list of {_group('option')}")
+    picked = {*_group("base"), store, *options}
+    picked |= {need for key in picked for need in _PARTS[key].needs}
+    return [key for key in _PARTS if key in picked]
+
+
+def _size(sizes: dict[str, Any], key: str) -> dict[str, Any]:
+    """The spec's `resources` of the part `key`."""
+    part, size = _PARTS[key], sizes.get(key, {})
+    if not isinstance(size, dict):
+        raise SpecError(f"sizes.{key}", "must be a mapping")
+    out = {}
+    for name, low, high in (("cpu", part.cpu, CORES[1]), ("memory", part.memory, MEMORY_GIB[1])):
+        value = size.get(name, low)
+        # type(), because True is an int too.
+        if type(value) is not int or not low <= value <= high:
+            unit = "CPUs" if name == "cpu" else "GiB"
+            raise SpecError(
+                f"sizes.{key}.{name}", f"must be a whole number from {low} to {high} {unit}"
+            )
+        out[name] = value
+    return {"cpu": out["cpu"], "memory": f"{out['memory']}Gi"}
+
+
+def stack_spec(choices: dict[str, Any]) -> Spec:
+    """The choices as a spec that the compose provider accepts."""
+    if choices.get("provider") != _PROVIDER:
+        raise SpecError("provider", f"must be {_PROVIDER}")
+    name = choices.get("name")
+    # The spec's own rule for a name, in words: its refusal quotes the pattern.
+    # fullmatch, because the name becomes a file name and part of an HTTP header, and $
+    # would also match before a final newline.
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,19}", name):
+        raise SpecError(
+            "name", "use 1 to 20 lowercase letters, digits and dashes, starting with a letter"
+        )
+    if name.startswith(_LAB_PREFIX):
+        raise SpecError(
+            "name", f"names that start with {_LAB_PREFIX} belong to the labs of olab up"
+        )
+    sizes = choices.get("sizes", {})
+    if not isinstance(sizes, dict):
+        raise SpecError("sizes", "must be a mapping")
+    picked = _picked(choices)
+    in_use = dict.fromkeys(net for key in picked for net in _PARTS[key].networks or ())
+    spec = parse_spec(
+        {
+            "olab": 2,
+            "name": name,
+            "components": {
+                key: {
+                    "kind": _PARTS[key].kind,
+                    "version": _PARTS[key].version,
+                    "resources": _size(sizes, key),
+                    "networks": list(_PARTS[key].networks or in_use),
+                }
+                for key in picked
+            },
+        },
+        Path(),
+    )
+    check_spec(spec)
+    return spec
+
+
+def preview(choices: dict[str, Any]) -> str:
+    """The stack's `compose.yml`, the same text that `archive` packs."""
+    spec = stack_spec(choices)
+    return render_bundle(spec, allocate_bundle(spec, _SUBNETS), {})["compose.yml"]
+
+
+def archive(choices: dict[str, Any]) -> bytes:
+    """The stack as a tar.gz of one directory, named like the stack, with new passwords.
+
+    Only `.env` is private to its owner. The containers read the other files as users of
+    their own, so everyone may.
+    """
+    spec = stack_spec(choices)
+    files = render_bundle(spec, allocate_bundle(spec, _SUBNETS), new_secrets())
+    root = PurePosixPath(spec.name)
+    now = int(time.time())
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+
+        def add(path: PurePosixPath, mode: int, content: bytes | None) -> None:
+            info = tarfile.TarInfo(str(path))
+            info.mode, info.mtime = mode, now
+            if content is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            else:
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+
+        paths = [root / path for path in files]
+        # Parents first. The last parent of a relative path is ".".
+        for directory in sorted({p for path in paths for p in list(path.parents)[:-1]}):
+            add(directory, 0o755, None)
+        for path, content in zip(paths, files.values(), strict=True):
+            add(path, 0o600 if path.name == ".env" else 0o644, content.encode())
+    return out.getvalue()

@@ -1,0 +1,235 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+"""The stack editor's choices, and the bundle they become."""
+
+import io
+import itertools
+import json
+import re
+import tarfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+from olab.compose import check_spec
+from olab.editor import archive, form, preview, stack_spec
+from olab.spec import SpecError
+
+ROOT = Path(__file__).parent.parent
+BASE = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
+OPTIONS = ("minion", "elasticsearch", "sentinel")
+COMBOS = [
+    (store, picked)
+    for store in ("victoriametrics", "mimir")
+    for n in range(len(OPTIONS) + 1)
+    for picked in itertools.combinations(OPTIONS, n)
+]
+
+
+@pytest.mark.parametrize(("store", "picked"), COMBOS)
+def test_every_combination_builds(store, picked):
+    spec = stack_spec({**BASE, "store": store, "components": list(picked)})
+    check_spec(spec)
+    want = {"core", "postgresql", store, *picked}
+    if "minion" in picked or "sentinel" in picked:
+        want.add("kafka")
+    if "sentinel" in picked:
+        want.add("elasticsearch")
+    assert set(spec.components) == want
+    assert spec.components["core"].peers["timeseries"][0] == store
+
+
+@pytest.mark.parametrize(("store", "picked"), COMBOS)
+def test_every_download_is_complete(store, picked):
+    """Every path compose.yml mounts is in the archive, and only .env holds a password."""
+    with _open(archive({**BASE, "store": store, "components": list(picked)})) as tar:
+        files = {m.name: tar.extractfile(m).read().decode() for m in tar if m.isfile()}
+        names = set(tar.getnames())
+    services = yaml.safe_load(files["opennms/compose.yml"])["services"].values()
+    mounts = {v.split(":")[0] for s in services for v in s.get("volumes", []) if v[:2] == "./"}
+    assert "./core/etc" in mounts
+    assert {f"opennms/{m[2:]}" for m in mounts} <= names
+    passwords = re.findall(r"='(.+)'", files["opennms/.env"])
+    assert len(passwords) == 2
+    for password in passwords:
+        assert [n for n, text in files.items() if password in text] == ["opennms/.env"]
+
+
+def test_sizes_start_at_the_minimum_and_can_grow():
+    spec = stack_spec({**BASE, "sizes": {"core": {"memory": 6}}})
+    core, database = spec.components["core"].size, spec.components["postgresql"].size
+    assert (core.vcpu, core.memory_mib) == (2, 6144)
+    assert (database.vcpu, database.memory_mib) == (1, 1024)
+
+
+def test_size_of_an_unpicked_component_is_ignored():
+    """The page keeps the size of a component after it is unticked."""
+    spec = stack_spec({**BASE, "sizes": {"minion": {"cpu": 0}}})
+    assert "minion" not in spec.components
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        ({"name": "../x"}, "name"),
+        ({"name": "Core"}, "name"),
+        ({"name": "a" * 21}, "name"),
+        ({"name": ""}, "name"),
+        ({"name": "opennms\n"}, "name"),
+        ({"name": "olab-lab"}, "name"),
+        ({"name": 7}, "name"),
+        ({"provider": "kvm"}, "provider"),
+        ({"store": "prometheus"}, "store"),
+        ({"store": ["mimir", "victoriametrics"]}, "store"),
+        ({"components": ["nl6"]}, "components"),
+        ({"components": ["kafka"]}, "components"),
+        ({"components": [["minion"]]}, "components"),
+        ({"components": "minion"}, "components"),
+        ({"sizes": []}, "sizes"),
+        ({"sizes": {"core": 4}}, "sizes.core"),
+        ({"sizes": {"core": {"memory": 3}}}, "sizes.core.memory"),
+        ({"sizes": {"core": {"memory": 4.5}}}, "sizes.core.memory"),
+        ({"sizes": {"core": {"memory": ""}}}, "sizes.core.memory"),
+        ({"sizes": {"core": {"memory": "6"}}}, "sizes.core.memory"),
+        ({"sizes": {"core": {"memory": 100000}}}, "sizes.core.memory"),
+        ({"sizes": {"core": {"cpu": True}}}, "sizes.core.cpu"),
+    ],
+)
+def test_refuses(change, path):
+    with pytest.raises(SpecError) as e:
+        stack_spec({**BASE, **change})
+    assert e.value.path == path
+
+
+@pytest.mark.parametrize("missing", ["provider", "name", "store"])
+def test_refuses_a_missing_choice(missing):
+    with pytest.raises(SpecError) as e:
+        stack_spec({k: v for k, v in BASE.items() if k != missing})
+    assert e.value.path == missing
+
+
+def _open(data: bytes) -> tarfile.TarFile:
+    return tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+
+
+def _dotenv(data: bytes) -> str:
+    with _open(data) as tar:
+        return tar.extractfile("opennms/.env").read().decode()
+
+
+def test_archive():
+    with _open(archive(BASE)) as tar:
+        members = {m.name: m for m in tar}
+        compose = tar.extractfile("opennms/compose.yml").read().decode()
+    assert all(n == "opennms" or n.startswith("opennms/") for n in members)
+    assert "opennms/core/etc/opennms.properties.d/timeseries.properties" in members
+    assert members["opennms/.env"].mode == 0o600
+    assert {m.mode for n, m in members.items() if m.isfile() and n != "opennms/.env"} == {0o644}
+    assert {m.mode for m in members.values() if m.isdir()} == {0o755}
+    assert compose == preview(BASE)
+
+
+def test_archive_lists_each_directory_before_its_files():
+    """An extractor creates a missing parent with the umask, which may shut the containers out."""
+    with _open(archive({**BASE, "components": ["sentinel"]})) as tar:
+        seen = set()
+        for member in tar:
+            parent = member.name.rpartition("/")[0]
+            assert not parent or parent in seen, member.name
+            seen.add(member.name)
+
+
+def test_each_archive_has_its_own_passwords():
+    assert _dotenv(archive(BASE)) != _dotenv(archive(BASE))
+
+
+def test_form():
+    data = form()
+    assert json.loads(json.dumps(data)) == data
+    assert data["providers"] == ["compose"]
+    assert data["name"] == "opennms"
+    rows = {c["id"]: c for c in data["components"]}
+    assert {i: (c["version"], c["cpu"], c["memory"]) for i, c in rows.items()} == {
+        "core": ("37.0.0", 2, 4),
+        "postgresql": ("18.7", 1, 1),
+        "victoriametrics": ("1.158.0", 1, 1),
+        "mimir": ("3.2.7", 1, 1),
+        "minion": ("37.0.0", 1, 1),
+        "elasticsearch": ("9.5.8", 1, 2),
+        "sentinel": ("37.0.0", 1, 1),
+        "kafka": ("4.4.0", 1, 1),
+    }
+    assert list(rows) == [
+        "core",
+        "postgresql",
+        "victoriametrics",
+        "mimir",
+        "minion",
+        "elasticsearch",
+        "sentinel",
+        "kafka",
+    ]
+    assert {i: c["group"] for i, c in rows.items()} == {
+        "core": "base",
+        "postgresql": "base",
+        "victoriametrics": "store",
+        "mimir": "store",
+        "minion": "option",
+        "elasticsearch": "option",
+        "sentinel": "option",
+        "kafka": "added",
+    }
+    assert {i: c["needs"] for i, c in rows.items() if c["needs"]} == {
+        "minion": ["kafka"],
+        "sentinel": ["kafka", "elasticsearch"],
+    }
+    assert [(p["label"], p["port"]) for c in rows.values() for p in c["ports"]] == [
+        ("Core web UI", 8980),
+        ("Core Karaf shell", 8101),
+        ("Minion Karaf shell", 8201),
+        ("Elasticsearch API", 9200),
+        ("Sentinel Karaf shell", 8301),
+    ]
+
+
+def test_no_image_is_latest():
+    doc = yaml.safe_load(preview({**BASE, "components": list(OPTIONS)}))
+    images = [s["image"] for s in doc["services"].values()]
+    assert len(images) == 8
+    assert not [i for i in images if i.endswith(":latest")]
+
+
+def test_renovate_reads_every_version():
+    renovate = json.loads((ROOT / "renovate.json").read_text())
+    [manager] = [m for m in renovate["customManagers"] if "editor" in m["managerFilePatterns"][0]]
+    assert re.search(manager["managerFilePatterns"][0].strip("/"), "olab/editor.py")
+    [match] = manager["matchStrings"]
+    source = (ROOT / "olab" / "editor.py").read_text()
+    # Renovate's named groups use the (?<name>...) syntax; Python spells it (?P<name>...).
+    found = {
+        m["depName"]: m["currentValue"] for m in re.finditer(match.replace("(?<", "(?P<"), source)
+    }
+    rows = {c["id"]: c["version"] for c in form()["components"]}
+    assert found == {
+        "opennms/horizon": rows["core"],
+        "postgres": rows["postgresql"],
+        "victoriametrics/victoria-metrics": rows["victoriametrics"],
+        "grafana/mimir": rows["mimir"],
+        "apache/kafka": rows["kafka"],
+        "docker.elastic.co/elasticsearch/elasticsearch": rows["elasticsearch"],
+    }
+    version = manager["extractVersionTemplate"].replace("(?<", "(?P<")
+    assert re.search(version, "v1.158.0")["version"] == "1.158.0"
+    assert re.search(version, "18.7")["version"] == "18.7"
+    for tag in ("latest", "38.0.0-SNAPSHOT", "r425-862a4e17", "4.4.0-rc4", "18.7-alpine", "18"):
+        assert not re.search(version, tag), tag
+
+
+@pytest.mark.parametrize("name", ["Core", "", "a" * 21, "opennms\n", 7, None])
+def test_a_bad_name_says_what_a_name_is(name):
+    with pytest.raises(SpecError) as e:
+        stack_spec({**BASE, "name": name})
+    assert e.value.message == (
+        "use 1 to 20 lowercase letters, digits and dashes, starting with a letter"
+    )

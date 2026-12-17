@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Serve a page that draws a deployment from olab's state files."""
+"""Serve olab's local pages: the lab view, the setup wizard and the stack editor."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from olab import compose, setup
+from olab import compose, editor, setup
 from olab.checks import (
     DEFAULT_PASSWORD_ENV,
     check_step,
@@ -36,6 +36,7 @@ from olab.monitoring import OPENNMS_PASSWORD, OPENNMS_USER
 from olab.proxmox import ApiError
 from olab.run import Runner, SubprocessRunner
 from olab.secrets import FILE as SECRETS
+from olab.spec import SpecError
 from olab.state import known_hosts
 from olab.tofu import ADMIN_USER, TFVARS
 
@@ -45,6 +46,7 @@ DEPLOYMENT_TFVARS = f"tofu/{TFVARS}"
 DEFAULT_PORT = 8480
 API = "/api/deployments"
 SETUP_API = "/api/setup"
+EDITOR_API = "/api/editor"
 DEFAULT_TOKEN_ENV = setup.DEFAULT_TOKEN_ENV
 # The providers whose API olab web sends a secret to: the config key naming the server
 # the secret is bound to, the key naming its variable, and that variable's default.
@@ -358,11 +360,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         pass
 
-    def _send(self, status: int, body: bytes, ctype: str) -> None:
+    def _send(self, status: int, body: bytes, ctype: str, filename: str | None = None) -> None:
+        """Answer with `body`, as a download when it has a `filename`."""
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(body)
 
@@ -387,6 +392,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, _page(), "text/html; charset=utf-8")
         elif path == "/setup":
             self._send(HTTPStatus.OK, _page("setup.html"), "text/html; charset=utf-8")
+        elif path == "/editor":
+            self._send(HTTPStatus.OK, _page("editor.html"), "text/html; charset=utf-8")
+        elif path == EDITOR_API:
+            self._json(editor.form())
         elif path == SETUP_API:
             srv = self.server
             state = setup.current(srv.config)
@@ -459,12 +468,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.FORBIDDEN, "unexpected Host header")
         path = urlsplit(self.path).path
         try:
+            if path.startswith(EDITOR_API + "/"):
+                return self._editor_post(path[len(EDITOR_API) + 1 :])
             return self._setup_post(path)
         except Exception as exc:
             # The type and route only: a message or body could carry the secret.
             print(f"olab web: {type(exc).__name__} in POST {path}", file=sys.stderr, flush=True)
             return self._error(
                 HTTPStatus.INTERNAL_SERVER_ERROR, "internal error, see the olab web terminal"
+            )
+
+    def _editor_post(self, what: str) -> None:
+        if what not in ("preview", "archive"):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        choices = self._body()
+        if choices is None:
+            return None
+        try:
+            if what == "preview":
+                return self._json({"compose": editor.preview(choices)})
+            # The name is safe in a header once `archive` has accepted it.
+            stack = editor.archive(choices)
+            return self._send(HTTPStatus.OK, stack, "application/gzip", f"{choices['name']}.tar.gz")
+        except SpecError as exc:
+            return self._error(
+                HTTPStatus.UNPROCESSABLE_ENTITY, {"path": exc.path, "message": exc.message}
             )
 
     def _secret_for(self, provider: str, server: Any) -> str | None:

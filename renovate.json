@@ -53,6 +53,18 @@
       "datasourceTemplate": "docker"
     },
     {
+      "description": "Image versions of the stack editor. The version is extracted from the tag, so VictoriaMetrics loses its v, and release candidates, variants and build tags do not count",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)olab/editor\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<currentValue>[^\"]+)\"  # renovate: docker=(?<depName>\\S+)"
+      ],
+      "datasourceTemplate": "docker",
+      "extractVersionTemplate": "^v?(?<version>\\d+\\.\\d+(\\.\\d+)?)$"
+    },
+    {
       "description": "OpenTofu in the Dockerfile: the release tag and the per-architecture SHA-256 of the release tarball, read from the release's SHA256SUMS file. Each checksum is one dependency, grouped below",
       "customType": "regex",
       "managerFilePatterns": [
@@ -82,6 +94,16 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Horizon 37 supports PostgreSQL up to 18. Raise the cap when the Horizon of the stack editor supports more",
+      "matchFileNames": [
+        "olab/editor.py"
+      ],
+      "matchDepNames": [
+        "postgres"
+      ],
+      "allowedVersions": "<19"
+    },
     {
       "matchUpdateTypes": [
         "major"

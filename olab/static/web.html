@@ -131,6 +131,7 @@ a.open {
   text-decoration: none;
   white-space: nowrap;
 }
+a.open + a.open { margin-left: 0; }
 a.open:hover { border-color: var(--focus); }
 a.open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .empty code { color: var(--ink); }
@@ -167,6 +168,7 @@ rect.group { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharra
   <span class="meta" id="meta"></span>
   <label class="picker">Deployment <select id="picker"></select></label>
   <a class="open" href="/setup">Host config</a>
+  <a class="open" href="/editor">Stack editor</a>
 </header>
 <p class="notice" id="notice"></p>
 <main>

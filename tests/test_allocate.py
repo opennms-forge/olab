@@ -13,6 +13,7 @@ from olab.allocate import (
     AllocationError,
     Placement,
     allocate,
+    allocate_bundle,
     allocate_compose,
     node_load,
     release,
@@ -603,3 +604,17 @@ def test_vm_allocation_takes_no_engine_subnets():
 
     assert "avoid_subnets" not in inspect.signature(allocate).parameters
     assert "avoid_subnets" in inspect.signature(allocate_compose).parameters
+
+
+def test_bundle_allocation_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    spec = load_spec(FIXTURE.parent / "compose-flows.yml")
+    alloc = allocate_bundle(spec, IPv4Network("198.19.0.0/16"))
+    assert alloc == allocate_bundle(spec, IPv4Network("198.19.0.0/16"))
+    assert [str(n.cidr) for n in alloc.networks.values()] == [
+        f"198.19.{i}.0/24" for i in range(len(spec.networks))
+    ]
+    assert alloc.provider == "compose"
+    assert alloc.port_base is None
+    assert list(tmp_path.iterdir()) == []

@@ -11,6 +11,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "compose-check.py"
 SPECS = sorted(p.stem for p in (ROOT / "catalog").glob("compose-*.yml"))
+# The smallest and the largest stack of the editor, checked after the catalog.
+BUNDLES = ["bundle-small", "bundle-full"]
 
 
 def run(tmp_path, exit_code=0, catalog=ROOT / "catalog"):
@@ -42,19 +44,27 @@ def test_renders_and_validates_every_compose_catalog_spec(tmp_path):
     assert len(SPECS) >= 3
     r, out, calls = run(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert sorted(p.name for p in out.iterdir()) == SPECS
+    assert sorted(p.name for p in out.iterdir()) == sorted(SPECS + BUNDLES)
     for name in SPECS:
         doc = yaml.safe_load((out / name / "compose.yml").read_text())
         assert doc["name"] == f"olab-{name}"
         assert "POSTGRES_PASSWORD=" in (out / name / ".env").read_text()
-    assert calls == [f"compose --project-directory {out / n} config -q" for n in SPECS]
+    assert calls == [f"compose --project-directory {out / n} config -q" for n in SPECS + BUNDLES]
+
+
+def test_bundles_are_what_the_editor_downloads(tmp_path):
+    _, out, _ = run(tmp_path)
+    small, full = (yaml.safe_load((out / n / "compose.yml").read_text()) for n in BUNDLES)
+    assert set(small["services"]) == {"core-init", "core", "postgresql", "victoriametrics"}
+    assert {"mimir", "minion", "sentinel", "kafka", "elasticsearch"} <= set(full["services"])
+    assert (out / "bundle-full" / "core" / "init.sh").is_file()
 
 
 def test_fails_when_compose_rejects_a_project(tmp_path):
     r, _, calls = run(tmp_path, exit_code=1)
     assert r.returncode == 1
-    assert len(calls) == len(SPECS), "every spec is checked, not only the first"
-    assert all(n in r.stderr for n in SPECS)
+    assert len(calls) == len(SPECS + BUNDLES), "every project is checked, not only the first"
+    assert all(n in r.stderr for n in SPECS + BUNDLES)
 
 
 def test_fails_on_a_spec_olab_up_refuses(tmp_path):
@@ -68,7 +78,7 @@ def test_fails_on_a_spec_olab_up_refuses(tmp_path):
     r, _, calls = run(tmp_path, catalog=catalog)
     assert r.returncode == 1
     assert "compose-core-single: post_deploy[0]:" in r.stderr
-    assert len(calls) == len(SPECS) - 1, "the other specs are still checked"
+    assert len(calls) == len(SPECS + BUNDLES) - 1, "the other projects are still checked"
 
 
 def test_ci_image_job_runs_the_target():

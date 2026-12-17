@@ -140,7 +140,7 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 # and the Compose that users run. The script comes in on stdin and renders into the container's /tmp:
 # a job container that drives the host's Docker cannot bind-mount its own checkout.
 # HOME gives the docker CLI a writable config directory.
-compose-check: ## Render every compose-*.yml of the image's catalog and validate it with the image's docker compose
+compose-check: ## Validate every compose-*.yml of the image's catalog and the stack editor's bundles with the image's docker compose
 	$(DOCKER) run --rm -i $(DOCKER_PLATFORM) -e HOME=/tmp --entrypoint python $(IMAGE):$(IMAGE_TAG) - /opt/olab/catalog /tmp/compose < scripts/compose-check.py
 
 # `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline
