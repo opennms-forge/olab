@@ -64,6 +64,9 @@ TOFU_SHA256_AMD64 := $(shell sed -n 's/^ARG TOFU_SHA256_AMD64=//p' Dockerfile)
 TOFU_SHA256_ARM64 := $(shell sed -n 's/^ARG TOFU_SHA256_ARM64=//p' Dockerfile)
 # A tofu already on PATH wins over the one `make tofu` installs.
 export PATH := $(PATH):$(CURDIR)/build/bin
+# Where trivy gets its vulnerability database. Its default is the first and the last. The first one can list a
+# file it does not have yet, and trivy stops at a registry that answers DENIED, as ghcr.io did, so that one is last.
+export TRIVY_DB_REPOSITORY ?= mirror.gcr.io/aquasec/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
 # Empty builds and runs image-smoke for the host platform; set it to check another, e.g. linux/arm64.
 PLATFORM ?=
 DOCKER_PLATFORM = $(if $(PLATFORM),--platform $(PLATFORM))
