@@ -27,3 +27,5 @@ CVE-2026-97047 exp:2026-12-31
 CVE-2026-97048 exp:2026-12-31
 CVE-2026-97049 exp:2026-12-31
 CVE-2026-97053 exp:2026-12-31
+# Go standard library 1.27.4, fixed in 1.27.5, built into OpenTofu v1.13.11 and docker compose v5.8.1, each the newest release. Re-checked 2026-12-17.
+CVE-2026-97050 exp:2026-12-31
