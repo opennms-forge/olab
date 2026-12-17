@@ -37,7 +37,7 @@ _POSTGRESQL = "18.7"  # renovate: docker=postgres
 _VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metrics
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
-_ELASTICSEARCH = "9.5.8"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
+_ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
 
 _PROVIDER = "compose"
 # Next to the 198.18.0.0/16 that `olab up` takes by default, so a stack and a lab can run
