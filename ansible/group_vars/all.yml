@@ -3,4 +3,4 @@
 ---
 # The one Traefik pin, for the gateway and the monitor, so a lab never runs two versions.
 # Renovate updates tag and digest together (renovate.json).
-olab_traefik_image: docker.io/library/traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
+olab_traefik_image: docker.io/library/traefik:v3.8.3@sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4
