@@ -20,12 +20,13 @@ ROOT = Path(__file__).parent.parent
 BASE = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
 STORES = ("rrd", "victoriametrics", "mimir")
 OPTIONS = ("minion", "elasticsearch", "sentinel", "nl6")
+APPS = ("grafana", "prometheus", "pyroscope", "kafbat", "pgadmin")
 COMBOS = [
     (store, picked)
     for store in STORES
     for n in range(len(OPTIONS) + 1)
     for picked in itertools.combinations(OPTIONS, n)
-]
+] + [(store, OPTIONS + APPS) for store in STORES]
 
 
 @pytest.mark.parametrize(("store", "picked"), COMBOS)
@@ -35,7 +36,7 @@ def test_every_combination_builds(store, picked):
     want = {"core", "postgresql", *picked}
     if store != "rrd":
         want.add(store)
-    if "minion" in picked or "sentinel" in picked:
+    if {"minion", "sentinel", "kafbat"} & set(picked):
         want.add("kafka")
     if "sentinel" in picked:
         want.add("elasticsearch")
@@ -65,7 +66,8 @@ def test_every_download_is_complete(store, picked):
     assert "./core/etc" in mounts
     assert {f"opennms/{m[2:]}" for m in mounts} <= names
     passwords = re.findall(r"='(.+)'", files["opennms/.env"])
-    assert len(passwords) == 2
+    # The database's two, and the admin password of Grafana and of pgAdmin.
+    assert len(passwords) == 2 + len({"grafana", "pgadmin"} & set(picked))
     for password in passwords:
         assert [n for n, text in files.items() if password in text] == ["opennms/.env"]
 
@@ -200,6 +202,11 @@ def test_form():
         "elasticsearch": (1, 2),
         "sentinel": (1, 1),
         "nl6": (1, 1),
+        "grafana": (1, 1),
+        "prometheus": (1, 1),
+        "pyroscope": (1, 1),
+        "kafbat": (1, 1),
+        "pgadmin": (1, 1),
         "kafka": (1, 1),
     }
     # Exact, so a release always builds the same stack. Renovate moves the numbers.
@@ -218,6 +225,11 @@ def test_form():
         "elasticsearch",
         "sentinel",
         "nl6",
+        "grafana",
+        "prometheus",
+        "pyroscope",
+        "kafbat",
+        "pgadmin",
         "kafka",
     ]
     assert {i: c["group"] for i, c in rows.items()} == {
@@ -230,11 +242,17 @@ def test_form():
         "elasticsearch": "option",
         "sentinel": "option",
         "nl6": "tooling",
+        "grafana": "tooling",
+        "prometheus": "tooling",
+        "pyroscope": "tooling",
+        "kafbat": "tooling",
+        "pgadmin": "tooling",
         "kafka": "added",
     }
     assert {i: c["needs"] for i, c in rows.items() if c["needs"]} == {
         "minion": ["kafka"],
         "sentinel": ["kafka", "elasticsearch"],
+        "kafbat": ["kafka"],
     }
     assert [(p["label"], p["port"]) for c in rows.values() for p in c["ports"]] == [
         ("Core web UI", 8980),
@@ -243,6 +261,11 @@ def test_form():
         ("Elasticsearch API", 9200),
         ("Sentinel Karaf shell", 8301),
         ("nl6 API", 8080),
+        ("Grafana web UI", 3000),
+        ("Prometheus web UI", 9090),
+        ("Pyroscope web UI", 4040),
+        ("Kafbat web UI", 8081),
+        ("pgAdmin web UI", 5050),
     ]
 
 
@@ -288,6 +311,11 @@ def test_renovate_reads_every_version():
         "grafana/mimir": rows["mimir"],
         "apache/kafka": rows["kafka"],
         "docker.elastic.co/elasticsearch/elasticsearch": rows["elasticsearch"],
+        "grafana/grafana": rows["grafana"],
+        "quay.io/prometheus/prometheus": rows["prometheus"],
+        "grafana/pyroscope": rows["pyroscope"],
+        "ghcr.io/kafbat/kafka-ui": rows["kafbat"],
+        "dpage/pgadmin4": rows["pgadmin"],
     }
     version = manager["extractVersionTemplate"].replace("(?<", "(?P<")
     assert re.search(version, "v1.158.0")["version"] == "1.158.0"
@@ -303,3 +331,14 @@ def test_a_bad_name_says_what_a_name_is(name):
     assert e.value.message == (
         "use 1 to 20 lowercase letters, digits and dashes, starting with a letter"
     )
+
+
+def test_each_part_names_the_providers_that_run_it():
+    """The page shows a part only for those. RRDtool runs where the Core does."""
+    rows = {c["id"]: c for c in form()["components"]}
+    every = ["compose", "kvm", "proxmox", "vmware"]
+    apps = {"grafana", "prometheus", "pyroscope", "kafbat", "pgadmin"}
+    assert {i: c["providers"] for i, c in rows.items()} == {
+        i: ["compose"] if i in apps else every for i in rows
+    }
+    assert all(form()["providers"][0] in c["providers"] for c in rows.values())

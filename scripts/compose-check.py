@@ -30,7 +30,19 @@ from olab.spec import SpecError, load_spec
 
 BUNDLES = {
     "bundle-small": {"store": "rrd"},
-    "bundle-full": {"store": "mimir", "components": ["minion", "sentinel"]},
+    "bundle-full": {
+        "store": "mimir",
+        "components": [
+            "minion",
+            "sentinel",
+            "nl6",
+            "grafana",
+            "prometheus",
+            "pyroscope",
+            "kafbat",
+            "pgadmin",
+        ],
+    },
 }
 
 

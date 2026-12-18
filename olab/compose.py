@@ -10,6 +10,7 @@ no Ansible role reads it.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -19,11 +20,25 @@ from typing import Any
 import yaml
 
 from olab.allocate import PORT_BLOCK_SIZE, Allocation, Node
-from olab.endpoints import envelope
+from olab.endpoints import GRAFANA_USER, PGADMIN_EMAIL, envelope
 from olab.files import write_atomic
+from olab.monitoring import (
+    JMX_PORT,
+    opennms_datasources,
+    prometheus_datasource,
+    pyroscope_datasource,
+    store_datasource,
+)
 from olab.run import Runner
-from olab.secrets import ensure_secrets
-from olab.spec import Component, Spec, SpecError, gateway_component, routed_cidr
+from olab.secrets import KEYS, ensure_secrets
+from olab.spec import (
+    Component,
+    Spec,
+    SpecError,
+    check_provider,
+    gateway_component,
+    routed_cidr,
+)
 from olab.wiring import derived_vars, peer_address, routes
 
 
@@ -216,6 +231,14 @@ def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) ->
     # opennms_core role's default workaround for CVE-2026-114938. Options from the spec
     # come last, so HotSpot lets them win.
     opts += ["-XX:MaxMetaspaceSize=512m", "-XX:-UseBASE64Intrinsics"]
+    env = {}
+    if "profiles" in comp.peers:
+        # The entrypoint starts the JVM itself, so bin/opennms's PYROSCOPE_AGENT_ENABLED
+        # does nothing here. The agent reads the rest from the environment.
+        opts.append("-javaagent:/opt/opennms/agent/pyroscope-agent.jar")
+        server = peer_address(alloc, comp.peers["profiles"])
+        env["PYROSCOPE_APPLICATION_NAME"] = comp.kind.name
+        env["PYROSCOPE_SERVER_ADDRESS"] = f"http://{server}:{_PYROSCOPE_PORT}"
     if "ADDITIONAL_MANAGER_OPTIONS" in jvm:
         opts.append(jvm["ADDITIONAL_MANAGER_OPTIONS"])
     return _Container(
@@ -230,6 +253,8 @@ def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) ->
                 "JAVA_TOOL_OPTIONS": (
                     f"-Dopennms.postgresql.maxVersion={_major(db.version) + 1}.0"
                 ),
+                **_jmx_exporter(spec, alloc, node),
+                **env,
             },
             "healthcheck": {
                 "test": [
@@ -283,6 +308,7 @@ def _opennms_minion(spec: Spec, alloc: Allocation, comp: Component, node: Node) 
                 # The image only does so when asked, and on 50000 by default.
                 "FLOWS_LISTENER_ENABLED": "true",
                 "FLOWS_PORT": "9999",
+                **_jmx_exporter(spec, alloc, node),
             },
             "healthcheck": {
                 "test": ["CMD", "/health.sh"],
@@ -401,6 +427,7 @@ def _opennms_sentinel(spec: Spec, alloc: Allocation, comp: Component, node: Node
                 "JAVA_MAX_MEM": heap,
                 # The opennms_sentinel role's default workaround for CVE-2026-114938.
                 "JAVA_OPTS": "-XX:-UseBASE64Intrinsics",
+                **_jmx_exporter(spec, alloc, node),
             },
             "healthcheck": {
                 "test": ["CMD", "/health.sh"],
@@ -559,6 +586,189 @@ def _keep_30_days(part: _Container) -> _Container:
     return replace(part, fields={**part.fields, "command": command})
 
 
+def _reach(viewer: Node, target: Node) -> str | None:
+    """The address `viewer` reaches `target` at, on the first network they share, or None."""
+    net = next((n for n in viewer.internal if n in target.internal), None)
+    return None if net is None else str(target.internal[net])
+
+
+def _kind_nodes(spec: Spec, alloc: Allocation, *kinds: str) -> list[Node]:
+    return [n for n in alloc.nodes if spec.components[n.component].kind.name in kinds]
+
+
+# The `app` label Prometheus gives the JMX metrics of each OpenNMS kind, as on a VM.
+_JMX_APPS = {"opennms-core": "core", "opennms-minion": "minion", "opennms-sentinel": "sentinel"}
+_PYROSCOPE_PORT = 4040
+
+
+def _jmx_exporter(spec: Spec, alloc: Allocation, node: Node) -> dict[str, str]:
+    """The environment that has an OpenNMS image's entrypoint start the JMX exporter.
+
+    It answers on JMX_PORT, and only when a prometheus reaches the node.
+    """
+    if not any(_reach(p, node) for p in _kind_nodes(spec, alloc, "prometheus")):
+        return {}
+    return {"PROM_JMX_EXPORTER_ENABLED": "true", "PROM_JMX_EXPORTER_PORT": str(JMX_PORT)}
+
+
+def _wget(url: str) -> dict[str, Any]:
+    """A healthcheck that asks `url` inside the container, for images that carry wget."""
+    return {
+        "test": ["CMD", "wget", "-q", "-O", "/dev/null", url],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "2m",
+        "start_interval": "2s",
+    }
+
+
+def _peer_url(spec: Spec, alloc: Allocation, comp: Component, role: str, port: str) -> str:
+    """http://address:port of the component's peer for `role`, its first node.
+
+    The recipe's ports win, as in the endpoints: the Core serves plain HTTP on 8980 here.
+    """
+    kind = spec.components[comp.peers[role][0]].kind
+    number = {**kind.ports, **_RECIPES[kind.name].ports}[port]
+    return f"http://{peer_address(alloc, comp.peers[role])}:{number}"
+
+
+def _grafana(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    peers = comp.peers
+    sources: list[dict[str, Any]] = []
+    env = {"GF_SECURITY_ADMIN_PASSWORD": _secret("grafana_admin_password")}
+    files = {}
+    if "core" in peers:
+        sources += opennms_datasources(f"{_peer_url(spec, alloc, comp, 'core', 'web')}/opennms")
+        # The OpenNMS app ships the OpenNMS datasources. Grafana downloads it on the first
+        # start, and the app must be switched on.
+        env["GF_INSTALL_PLUGINS"] = "opennms-opennms-app"
+        files["/etc/grafana/provisioning/plugins/opennms.yml"] = yaml.safe_dump(
+            {
+                "apiVersion": 1,
+                "apps": [{"type": "opennms-opennms-app", "org_id": 1, "disabled": False}],
+            }
+        )
+    if "prometheus" in peers:
+        sources.append(prometheus_datasource(_peer_url(spec, alloc, comp, "prometheus", "web")))
+    if "profiles" in peers:
+        sources.append(pyroscope_datasource(_peer_url(spec, alloc, comp, "profiles", "web")))
+    if "timeseries" in peers:
+        store = spec.components[peers["timeseries"][0]]
+        url = f"{_peer_url(spec, alloc, comp, 'timeseries', 'http')}/prometheus"
+        sources.append(store_datasource(store.kind.name, url))
+    files["/etc/grafana/provisioning/datasources/olab.yml"] = yaml.safe_dump(
+        {"apiVersion": 1, "datasources": sources}, sort_keys=False
+    )
+    return _Container(
+        fields={"environment": env, "healthcheck": _wget("http://localhost:3000/api/health")},
+        files=files,
+        volumes={"data": "/var/lib/grafana"},
+    )
+
+
+def _prometheus(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    def job(name: str, kinds: tuple[str, ...], port: int, **labels: str) -> dict[str, Any]:
+        static = [
+            {"targets": [f"{addr}:{port}"], "labels": {"instance": n.hostname, **labels}}
+            for n in _kind_nodes(spec, alloc, *kinds)
+            if (addr := _reach(node, n))
+        ]
+        return {"job_name": name, "static_configs": static}
+
+    jobs = [
+        {
+            "job_name": "prometheus",
+            "static_configs": [
+                {"targets": ["localhost:9090"], "labels": {"instance": node.hostname}}
+            ],
+        },
+        *(job("jmx", (kind,), JMX_PORT, app=app) for kind, app in _JMX_APPS.items()),
+        job("victoriametrics", ("victoriametrics",), 8428),
+        job("mimir", ("mimir",), 8080),
+        job("pyroscope", ("pyroscope",), _PYROSCOPE_PORT),
+        job("grafana", ("grafana",), 3000),
+    ]
+    # One jmx job holds the targets of every OpenNMS kind, as on a VM.
+    jmx = [c for j in jobs if j["job_name"] == "jmx" for c in j["static_configs"]]
+    jobs = [j for j in jobs if j["job_name"] != "jmx" and j["static_configs"]]
+    if jmx:
+        jobs.insert(1, {"job_name": "jmx", "static_configs": jmx})
+    config = {"global": {"scrape_interval": "15s"}, "scrape_configs": jobs}
+    return _Container(
+        fields={"healthcheck": _wget("http://localhost:9090/-/ready")},
+        files={"/etc/prometheus/prometheus.yml": yaml.safe_dump(config, sort_keys=False)},
+        volumes={"data": "/prometheus"},
+    )
+
+
+def _pyroscope(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    # The image has no shell and no wget, so the service has no healthcheck.
+    return _Container(
+        fields={
+            # Arguments replace the image's CMD, so the bundled config file is named again.
+            "command": ["-config.file=/etc/pyroscope/config.yaml", "-usage-stats.enabled=false"],
+        },
+        volumes={
+            "data": "/data",
+            "compactor": "/data-compactor",
+            "metastore": "/data-metastore",
+        },
+    )
+
+
+def _kafbat(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    broker = spec.components[comp.peers["broker"][0]]
+    address = peer_address(alloc, comp.peers["broker"])
+    port = comp.kind.ports["web"]
+    return _Container(
+        fields={
+            "environment": {
+                "KAFKA_CLUSTERS_0_NAME": spec.name,
+                "KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS": f"{address}:{broker.kind.ports['broker']}",
+                # Not the image's 8080, which nl6 takes in a bundle.
+                "SERVER_PORT": str(port),
+            },
+            "healthcheck": _wget(f"http://localhost:{port}/actuator/health"),
+        }
+    )
+
+
+_PGADMIN_DIR = "/etc/olab-pgadmin"
+
+
+def _pgadmin(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    db = spec.components[comp.peers["database"][0]]
+    port = comp.kind.ports["web"]
+    # pgAdmin reads the file on its first start, as on the monitoring VM.
+    servers = {
+        "Servers": {
+            "1": {
+                "Name": spec.name,
+                "Group": "Servers",
+                "Host": peer_address(alloc, comp.peers["database"]),
+                "Port": db.kind.ports["postgresql"],
+                "MaintenanceDB": "postgres",
+                "Username": "postgres",
+                "SSLMode": "prefer",
+            }
+        }
+    }
+    return _Container(
+        fields={
+            "environment": {
+                "PGADMIN_DEFAULT_EMAIL": PGADMIN_EMAIL,
+                "PGADMIN_DEFAULT_PASSWORD": _secret("pgadmin_admin_password"),
+                "PGADMIN_LISTEN_PORT": str(port),
+                "PGADMIN_SERVER_JSON_FILE": f"{_PGADMIN_DIR}/servers.json",
+            },
+            "healthcheck": _wget(f"http://localhost:{port}/misc/ping"),
+        },
+        files={f"{_PGADMIN_DIR}/servers.json": json.dumps(servers, indent=2) + "\n"},
+        volumes={"data": "/var/lib/pgadmin"},
+    )
+
+
 _RECIPES: dict[str, _Recipe] = {
     "postgresql": _Recipe(image="postgres:{version}", container=_postgresql),
     "opennms-core": _Recipe(
@@ -628,6 +838,43 @@ _RECIPES: dict[str, _Recipe] = {
         ports={"api": 8080},
         bundle_ports={"API": 8080},
     ),
+    # The apps of the monitoring VM, with the images its role pins.
+    "grafana": _Recipe(
+        image="docker.io/grafana/grafana:{version}",
+        container=_grafana,
+        ports={"web": 3000},
+        bundle_ports={"web UI": 3000},
+        config_dir=("/etc/grafana/provisioning", "provisioning"),
+    ),
+    # The release tags carry a v, the spec's version does not.
+    "prometheus": _Recipe(
+        image="quay.io/prometheus/prometheus:v{version}",
+        container=_prometheus,
+        ports={"web": 9090},
+        bundle_ports={"web UI": 9090},
+        config_dir=("/etc/prometheus", ""),
+    ),
+    "pyroscope": _Recipe(
+        image="docker.io/grafana/pyroscope:{version}",
+        container=_pyroscope,
+        ports={"web": _PYROSCOPE_PORT},
+        bundle_ports={"web UI": _PYROSCOPE_PORT},
+    ),
+    "kafbat": _Recipe(
+        image="ghcr.io/kafbat/kafka-ui:v{version}",
+        container=_kafbat,
+        ports={"web": 8081},
+        waits_for=("broker",),
+        bundle_ports={"web UI": 8081},
+    ),
+    "pgadmin": _Recipe(
+        image="docker.io/dpage/pgadmin4:{version}",
+        container=_pgadmin,
+        ports={"web": 5050},
+        waits_for=("database",),
+        bundle_ports={"web UI": 5050},
+        config_dir=(_PGADMIN_DIR, ""),
+    ),
 }
 
 
@@ -677,15 +924,10 @@ def check_spec(spec: Spec) -> None:
         raise SpecError(
             "post_deploy[0]", "the compose provider runs no Ansible, so it cannot run playbooks"
         )
+    check_provider(spec, "compose")
     for comp in spec.components.values():
         base = f"components.{comp.name}"
-        recipe = _RECIPES.get(comp.kind.name)
-        if recipe is None:
-            raise SpecError(
-                f"{base}.kind",
-                f"{comp.kind.name!r} is not available on the compose provider, "
-                f"use one of {sorted(_RECIPES)}",
-            )
+        recipe = _RECIPES[comp.kind.name]
         # The helper services of node k are k-init and k-route, k-route-2, ... Node keys
         # are the component name or name-NN, so this keeps every service name unique.
         if _HELPER_SUFFIX.search(comp.name):
@@ -1028,15 +1270,22 @@ _URLS = {
     "elasticsearch": ("elasticsearch", "http", "/"),
     "victoriametrics": ("victoriametrics", "http", "/vmui/"),
     "mimir": ("mimir", "http", "/"),
+    "grafana": ("grafana", "web", "/"),
+    "prometheus": ("prometheus", "web", "/"),
+    "pyroscope": ("pyroscope", "web", "/"),
+    "kafbat": ("kafka", "web", "/"),
+    "pgadmin": ("pgadmin", "web", "/"),
 }
+# The login name of the apps that have one. The passwords are in the secrets file.
+_LOGINS = {"grafana": GRAFANA_USER, "pgadmin": PGADMIN_EMAIL}
 
 
 def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     """The endpoints file of a compose lab, in the shape `build_endpoints` gives VM labs.
 
     Hosts have their container addresses and no mgmt address. A component's `ports` are
-    the container ports on its networks. The Core, nl6 and the stores have URLs on
-    127.0.0.1, at the host ports `published` gives.
+    the container ports on its networks. Each kind in _URLS has a URL on 127.0.0.1, at
+    the host port `published` gives, and an app with a login names it in `logins`.
     """
     ports = published(spec, alloc)
     components: dict[str, Any] = {}
@@ -1058,10 +1307,19 @@ def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
         if comp.kind.name in _URLS:
             app, port, path = _URLS[comp.kind.name]
             entry["urls"] = {app: f"http://127.0.0.1:{ports[nodes[0].key][port]}{path}"}
+        if comp.kind.name in _LOGINS:
+            entry["logins"] = {_URLS[comp.kind.name][0]: _LOGINS[comp.kind.name]}
         components[name] = entry
     # check_spec refuses measurement labs, external hosts and gateways, so the lab has
     # no measurement mark, no external hosts and no jump host.
     return envelope(spec, alloc, components)
+
+
+def secret_keys(spec: Spec) -> tuple[str, ...]:
+    """The keys of the passwords the lab's services read: the database's, and the admin
+    password of each app that has a login."""
+    kinds = {c.kind.name for c in spec.components.values()}
+    return KEYS + tuple(f"{kind}_admin_password" for kind in _LOGINS if kind in kinds)
 
 
 def _compose(project: Path, *args: str) -> list[str]:
@@ -1117,7 +1375,7 @@ def deploy(
     docker CLI runs in.
     """
     project = _project(d)
-    write_project(spec, alloc, ensure_secrets(d), project)
+    write_project(spec, alloc, ensure_secrets(d, secret_keys(spec)), project)
     runner.run(_compose(project, "up", "-d", "--wait", "--remove-orphans"), env=env)
     return endpoints(spec, alloc)
 

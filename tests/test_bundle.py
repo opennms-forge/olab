@@ -108,7 +108,18 @@ def test_bundle_ports_names_them():
         "opennms-sentinel": {"Karaf shell": 8301},
         "elasticsearch": {"API": 9200},
         "nl6": {"API": 8080},
+        "grafana": {"web UI": 3000},
+        "prometheus": {"web UI": 9090},
+        "pyroscope": {"web UI": 4040},
+        "kafbat": {"web UI": 8081},
+        "pgadmin": {"web UI": 5050},
     }
+
+
+def test_no_two_kinds_publish_one_port():
+    """A bundle publishes each port on the same host port, so a stack can hold every kind."""
+    ports = [p for k in KINDS for p in bundle_ports(k).values()]
+    assert len(ports) == len(set(ports))
 
 
 def test_sentinel_shell_listens_outside_its_container():

@@ -1,14 +1,17 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 import copy
+from dataclasses import replace
 
 import yaml
 
 from olab import cli
+from olab.kinds import KINDS
 from olab.run import RunError
 from tests.helpers import (
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
+    FIXTURE,
     GLIBC_ERROR,
     ROOT,
     TOKEN,
@@ -237,4 +240,12 @@ def test_prepare_compose(lab, capsys):
     r = FakeRunner()
     assert cli.main(["prepare", "--provider", "compose"], runner=r) == 0
     assert "The compose provider needs no preparation" in capsys.readouterr().out
+    assert r.calls == []
+
+
+def test_check_refuses_a_kind_the_provider_does_not_run(lab, monkeypatch, capsys):
+    monkeypatch.setitem(KINDS, "nl6", replace(KINDS["nl6"], providers=frozenset({"compose"})))
+    r = FakeRunner()
+    assert cli.main(["check", "-f", str(FIXTURE)], runner=r) == 2
+    assert "components.nl6.kind" in capsys.readouterr().err
     assert r.calls == []

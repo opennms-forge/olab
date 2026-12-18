@@ -34,6 +34,8 @@ Open `http://127.0.0.1:8480/editor`, or click Editor in the navbar on any page o
 | Elasticsearch | optional | |
 | Sentinel | optional | Kafka and Elasticsearch |
 | nl6 | optional, under Tooling | |
+| Grafana, Prometheus, Pyroscope, pgAdmin | optional, under Tooling | |
+| Kafbat | optional, under Tooling | Kafka |
 
 The time series store and Tooling start closed.
 Their heading names what you picked in them, so click it to change the choice.
@@ -76,6 +78,7 @@ The directory has the name you gave the stack:
 | `core/etc/`, `minion/etc/`, `sentinel/etc/` | The config that goes on top of the defaults of the image |
 | `core/init.sh` | The script that prepares the Core before it starts |
 | `kafka/`, `mimir/` | The config file of Kafka and of Mimir |
+| `grafana/provisioning/`, `prometheus/`, `pgadmin/` | The datasources of Grafana, the scrape config of Prometheus and the server pgAdmin knows |
 
 ## 3. Reach the services
 
@@ -89,6 +92,15 @@ All ports are on `127.0.0.1`.
 | 8301 | Sentinel Karaf shell |
 | 9200 | Elasticsearch API |
 | 8080 | nl6 API |
+| 3000 | Grafana |
+| 9090 | Prometheus |
+| 4040 | Pyroscope |
+| 8081 | Kafbat |
+| 5050 | pgAdmin |
+
+Log in to Grafana as `admin`, and to pgAdmin as `admin@olab.lab`.
+Their passwords are `GRAFANA_ADMIN_PASSWORD` and `PGADMIN_ADMIN_PASSWORD` in `.env`.
+The kinds reference says [what each tool reads](../reference/lab-specs/components.md#on-compose).
 
 Open a Karaf shell with the password `admin`:
 

@@ -257,8 +257,13 @@ function element(tag, props = {}, ...children) {
   return el;
 }
 
+// Whether the picked provider runs the part.
+function fits(part) {
+  return part.providers.includes($("provider").value);
+}
+
 function picked() {
-  const ids = new Set([state.store, ...state.options]);
+  const ids = new Set([state.store, ...[...state.options].filter(id => fits(parts[id]))]);
   for (const part of Object.values(parts)) if (part.group === "base") ids.add(part.id);
   for (const id of [...ids]) for (const need of parts[id].needs) ids.add(need);
   return Object.keys(parts).filter(id => ids.has(id));
@@ -283,7 +288,7 @@ function choices() {
     provider: $("provider").value,
     name: $("name").value,
     store: state.store,
-    components: [...state.options],
+    components: [...state.options].filter(id => fits(parts[id])),
     sizes,
   };
 }
@@ -345,9 +350,13 @@ function draw() {
     row.classList.toggle("sizeless", !isIn || !part.memory);
     pick.checked = isIn;
     if (part.group === "option") pick.disabled = by.length > 0;
-    if (part.group === "added") row.hidden = !isIn;
+    row.hidden = !fits(part) || (part.group === "added" && !isIn);
     const why = by.length ? ` ${part.group === "added" ? "Added for" : "Needed by"} ${by.join(" and ")}.` : "";
     row.querySelector(".about").textContent = part.about.replace(/\.?$/, why ? "." : "$&") + why;
+  }
+  // A section with no part for the provider goes with its parts.
+  for (const el of document.querySelectorAll(".section")) {
+    el.hidden = ![...el.querySelectorAll(".part")].some(row => !row.hidden);
   }
   for (const el of document.querySelectorAll("[data-picks]")) {
     const names = ids.filter(id => parts[id].group === el.dataset.picks).map(id => parts[id].label);

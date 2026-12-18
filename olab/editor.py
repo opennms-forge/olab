@@ -28,7 +28,8 @@ from typing import Any
 import yaml
 
 from olab.allocate import allocate_bundle
-from olab.compose import bundle_ports, check_spec, render_bundle
+from olab.compose import bundle_ports, check_spec, render_bundle, secret_keys
+from olab.kinds import KINDS
 from olab.secrets import new_secrets
 from olab.sizes import CORES, MEMORY_GIB
 from olab.spec import Spec, SpecError, parse_spec
@@ -40,6 +41,11 @@ _VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metric
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
 _ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
+_GRAFANA = "13.4.0"  # renovate: docker=grafana/grafana
+_PROMETHEUS = "3.17.0"  # renovate: docker=quay.io/prometheus/prometheus
+_PYROSCOPE = "2.5.1"  # renovate: docker=grafana/pyroscope
+_KAFBAT = "1.5.1"  # renovate: docker=ghcr.io/kafbat/kafka-ui
+_PGADMIN = "9.20"  # renovate: docker=dpage/pgadmin4
 # The release that the labmonkeys.nl6 collection in ansible/requirements.yml pins, as in the
 # catalog. Renovate moves the pin.
 _NL6 = "0.41.0"
@@ -166,6 +172,58 @@ _PARTS: dict[str, _Part] = {
         memory=1,
         networks=("sim",),
     ),
+    # The Core is on every network, so each app reaches it and what it reads.
+    "grafana": _Part(
+        kind="grafana",
+        label="Grafana",
+        about="Dashboards for the metrics, the profiles and OpenNMS",
+        group="tooling",
+        version=_GRAFANA,
+        cpu=1,
+        memory=1,
+        networks=("metrics",),
+    ),
+    "prometheus": _Part(
+        kind="prometheus",
+        label="Prometheus",
+        about="Scrapes the JVMs of Core, Minion and Sentinel",
+        group="tooling",
+        version=_PROMETHEUS,
+        cpu=1,
+        memory=1,
+        networks=("metrics", "msgbus"),
+    ),
+    "pyroscope": _Part(
+        kind="pyroscope",
+        label="Pyroscope",
+        about="Profiles the Core",
+        group="tooling",
+        version=_PYROSCOPE,
+        cpu=1,
+        memory=1,
+        networks=("metrics",),
+    ),
+    "kafbat": _Part(
+        kind="kafbat",
+        label="Kafbat",
+        about="A web UI for Kafka. Adds Kafka.",
+        group="tooling",
+        version=_KAFBAT,
+        cpu=1,
+        memory=1,
+        networks=("msgbus",),
+        needs=("kafka",),
+    ),
+    "pgadmin": _Part(
+        kind="pgadmin",
+        label="pgAdmin",
+        about="A web UI for PostgreSQL",
+        group="tooling",
+        version=_PGADMIN,
+        cpu=1,
+        memory=1,
+        networks=("db",),
+    ),
     "kafka": _Part(
         kind="kafka",
         label="Kafka",
@@ -180,7 +238,11 @@ _PARTS: dict[str, _Part] = {
 
 
 def form() -> dict[str, Any]:
-    """What the page offers, as JSON data: the providers, a stack name and the parts."""
+    """What the page offers, as JSON data: the providers, a stack name and the parts.
+
+    Each part names the providers that run it. A part the Core brings along runs where the
+    Core does.
+    """
     return {
         "providers": [_PROVIDER],
         "name": "my-stack",
@@ -194,6 +256,7 @@ def form() -> dict[str, Any]:
                 "cpu": part.cpu,
                 "memory": part.memory,
                 "needs": list(part.needs),
+                "providers": sorted(KINDS[part.kind or _PARTS["core"].kind].providers),
                 "ports": [
                     {"label": f"{part.label} {what}", "port": port}
                     for what, port in (bundle_ports(part.kind) if part.kind else {}).items()
@@ -306,7 +369,7 @@ def archive(choices: dict[str, Any]) -> bytes:
     their own, so everyone may.
     """
     spec = stack_spec(choices)
-    files = render_bundle(spec, allocate_bundle(spec, _SUBNETS), new_secrets())
+    files = render_bundle(spec, allocate_bundle(spec, _SUBNETS), new_secrets(secret_keys(spec)))
     root = PurePosixPath(spec.name)
     now = int(time.time())
     out = io.BytesIO()

@@ -20,6 +20,7 @@ from olab.compose import (
     render_project,
 )
 from olab.config import ProviderConfig
+from olab.kinds import KINDS
 from olab.spec import SpecError, load_spec
 from tests.helpers import FakeRunner
 
@@ -1026,3 +1027,7 @@ def test_overlay_files_with_one_basename_get_their_own_configs(tmp_path, monkeyp
     assert doc["configs"][sources["/etc/b/x.cfg"]]["content"] == "b\n"
     for name in doc["configs"]:
         assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
+
+
+def test_every_kind_compose_runs_has_a_recipe():
+    assert set(compose_module._RECIPES) == {n for n, k in KINDS.items() if "compose" in k.providers}

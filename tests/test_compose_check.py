@@ -57,6 +57,9 @@ def test_bundles_are_what_the_editor_downloads(tmp_path):
     small, full = (yaml.safe_load((out / n / "compose.yml").read_text()) for n in BUNDLES)
     assert set(small["services"]) == {"core-init", "core", "postgresql"}
     assert {"mimir", "minion", "sentinel", "kafka", "elasticsearch"} <= set(full["services"])
+    assert {"nl6", "grafana", "prometheus", "pyroscope", "kafbat", "pgadmin"} <= set(
+        full["services"]
+    )
     assert (out / "bundle-full" / "core" / "init.sh").is_file()
 
 

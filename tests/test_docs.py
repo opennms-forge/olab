@@ -16,7 +16,8 @@ import yaml
 
 from olab import __version__, checks, compose, config, vsphere_host
 from olab.cli import _parser
-from olab.kinds import KINDS, Kind
+from olab.compose import _RECIPES
+from olab.kinds import KINDS, VM_PROVIDERS, Kind
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "website" / "docs"
@@ -516,11 +517,38 @@ def test_external_hosts_page_lists_its_fields():
     assert lab_spec_cells("external-hosts.md") == wanted
 
 
-def test_kinds_table_states_the_default_disk():
-    text = section((LAB_SPECS / "components.md").read_text(), "## Kinds")
+def kind_rows(heading: str) -> dict[str, list[str]]:
+    """The cells after the first of each row in the kinds table under `heading`."""
+    text = section((LAB_SPECS / "components.md").read_text(), heading)
+    if heading == "## Kinds":
+        text = text.split("\n### ")[0]
+    rows = re.findall(r"^\| `([a-z0-9-]+)` \|(.*)\|$", text, re.M)
+    assert len(rows) == len(dict(rows)), heading
+    return {name: [c.strip() for c in cells.split("|")] for name, cells in rows}
+
+
+def test_kinds_table_names_the_providers_of_each_kind():
+    rows = kind_rows("## Kinds")
+    assert rows.keys() == KINDS.keys()
     for name, kind in KINDS.items():
-        row = [ln for ln in text.splitlines() if ln.startswith(f"| `{name}` |")]
-        assert len(row) == 1 and f"| {kind.default_disk_gb} GiB |" in row[0], name
+        assert rows[name][0] == ", ".join(sorted(kind.providers)), name
+
+
+def test_kinds_table_states_the_default_disk():
+    rows = kind_rows("### On a VM provider")
+    assert set(rows) == {n for n, k in KINDS.items() if k.providers & VM_PROVIDERS}
+    for name, cells in rows.items():
+        assert f"{KINDS[name].default_disk_gb} GiB" in cells, name
+
+
+def test_kinds_table_names_the_image_on_compose():
+    rows = kind_rows("### On compose")
+    assert rows.keys() == _RECIPES.keys()
+    for name, recipe in _RECIPES.items():
+        image = recipe.image.split(":")[0]
+        assert rows[name][0].startswith(f"`{image}`"), name
+        ports = ", ".join(f"`{p}` {n}" for p, n in recipe.ports.items()) or "none"
+        assert rows[name][1] == ports, name
 
 
 def test_config_reference_marks_nullable_keys():

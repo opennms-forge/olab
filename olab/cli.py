@@ -39,6 +39,7 @@ from olab.spec import (
     Component,
     Spec,
     SpecError,
+    check_provider,
     gateway_component,
     load_spec,
     monitoring_component,
@@ -375,6 +376,7 @@ def cmd_up(args, runner: Runner) -> int:
     pcfg = _provider(cfg, args.provider)
     if pcfg.name == "compose":
         return _up_compose(runner, spec, cfg, pcfg)
+    check_provider(spec, pcfg.name)
     tofu_env = _tofu_env(cfg, pcfg)
     if gateway_component(spec) and pcfg.outside is None:
         raise ConfigError(
@@ -456,10 +458,12 @@ def cmd_check(args, runner: Runner) -> int:
     env = cfg.base_env()
     # Without a spec there is no lab to ask about, which is what `olab check` always did.
     spec = load_spec(Path(args.file)) if args.file else None
+    # As `olab up` does: a spec the provider cannot run is refused before the provider
+    # is asked.
     if spec and pcfg.name == "compose":
-        # As `olab up` does: a spec the compose provider cannot run is refused
-        # before the engine is asked.
         compose.check_spec(spec)
+    elif spec:
+        check_provider(spec, pcfg.name)
     results = gate(
         cfg,
         pcfg,

@@ -5,6 +5,7 @@ import json
 import shlex
 import shutil
 import stat
+from dataclasses import replace
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ import yaml
 
 from olab import __version__, cli
 from olab.config import ConfigError
+from olab.kinds import KINDS
 from olab.run import RunError
 from olab.secrets import KEYS
 from olab.spec import load_spec
@@ -1031,3 +1033,15 @@ def test_up_compose_avoids_engine_networks(lab):
     assert cli.main(["up", "-f", str(COMPOSE_FIXTURE), "--provider", "compose"], runner=r) == 0
     alloc = json.loads((_compose_dep(lab) / "allocation.json").read_text())
     assert {n["cidr"] for n in alloc["networks"].values()} == {"198.18.2.0/24", "198.18.3.0/24"}
+
+
+def test_up_refuses_a_kind_the_provider_does_not_run(lab, monkeypatch, capsys):
+    """Before tofu or a check of the hypervisor, with the kind's field and the kinds that run."""
+    nl6 = replace(KINDS["nl6"], providers=frozenset({"compose"}))
+    monkeypatch.setitem(KINDS, "nl6", nl6)
+    r = FakeRunner()
+    assert cli.main(["up", "-f", str(FIXTURE)], runner=r) == 2
+    assert r.calls == []
+    err = capsys.readouterr().err
+    assert "components.nl6.kind" in err
+    assert "'nl6' is not available on the proxmox provider" in err and "'monitoring'" in err

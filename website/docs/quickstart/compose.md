@@ -147,7 +147,8 @@ A Compose lab runs application containers, with no VMs, no SSH and no Ansible.
 - A `gateway` component, because a gateway is a VM that routes the lab networks to the outside.
 - `measurement: true`, because containers share the engine with everything else, so olab cannot hold the lab still.
 - `external` hosts and `post_deploy` playbooks, because Ansible configures both.
-- The `monitoring` kind, which has no container recipe yet.
+- The `monitoring` kind, because it is one VM for several apps.
+  On compose, `grafana`, `prometheus`, `pyroscope`, `kafbat` and `pgadmin` are [kinds of their own](../reference/lab-specs/components.md#on-compose).
 - A component without `networks`, because a container gets its address on a lab network.
 - A component name that ends in `-init`, `-route` or `-route-` and a number, because olab names its helper containers that way.
 - A component `version` that is not an image tag, such as one with a space, a `/` or a `$`.
