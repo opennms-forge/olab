@@ -84,13 +84,22 @@ def test_catalog_nl6_matches_collection_pin():
     assert versions == dict.fromkeys(versions, pin.group(1))
 
 
-def test_vm_catalog_horizon_meets_the_collection_floor():
+def test_catalog_horizon_meets_the_collection_floor():
     """ansible-opennms v0.19.0 refuses Horizon below 37.0.0 before it installs anything.
-    Compose specs run the OpenNMS images and do not use the collection."""
+    Compose specs do not use the collection, but follow the same release."""
     for path in sorted(CATALOG.glob("*.yml")):
-        if path.stem.startswith("compose-"):
-            continue
         for name, comp in load_spec(path).components.items():
             if comp.kind.name.startswith("opennms-"):
                 major = int(comp.version.split(".")[0])
                 assert major >= 37, f"{path.name}: {name} runs Horizon {comp.version}"
+
+
+def test_catalog_opennms_memory_meets_the_heap_floor():
+    """The opennms_jvm_heap role keeps 2 GiB outside the heap and stops a deploy whose heap
+    falls below 2 GiB on a Core or 1 GiB on a Minion or Sentinel. A guest sees less memory
+    than it is assigned, so each needs 1 GiB more than that sum."""
+    floor = {"opennms-core": 5, "opennms-minion": 4, "opennms-sentinel": 4}
+    for path in sorted(CATALOG.glob("*.yml")):
+        for name, comp in load_spec(path).components.items():
+            gib = comp.size.memory_mib / 1024
+            assert gib >= floor.get(comp.kind.name, 0), f"{path.name}: {name} has {gib:g} GiB"

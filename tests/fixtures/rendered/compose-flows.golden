@@ -38,9 +38,9 @@ services:
       resources:
         limits:
           cpus: '1'
-          memory: 1024M
+          memory: 2048M
     environment:
-      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_HEAP_OPTS: -Xms1024m -Xmx1024m
     healthcheck:
       test:
       - CMD-SHELL
@@ -119,7 +119,7 @@ services:
     ports:
     - 127.0.0.1:18001:8428
   core-init:
-    image: opennms/horizon:36.0.6
+    image: opennms/horizon:37.0.0
     network_mode: bridge
     entrypoint:
     - /bin/bash
@@ -152,7 +152,7 @@ services:
       source: core-deploy
       target: /opt/opennms/deploy
   core:
-    image: opennms/horizon:36.0.6
+    image: opennms/horizon:37.0.0
     networks:
       db:
         ipv4_address: 198.18.0.14
@@ -166,13 +166,13 @@ services:
       resources:
         limits:
           cpus: '2'
-          memory: 4096M
+          memory: 5120M
     command:
     - -s
     environment:
       POSTGRES_HOST: 198.18.0.10
       POSTGRES_PORT: '5432'
-      JAVA_OPTS: -Xmx2048m -XX:MaxMetaspaceSize=512m -XX:-UseBASE64Intrinsics
+      JAVA_OPTS: -Xmx2560m -XX:MaxMetaspaceSize=512m -XX:-UseBASE64Intrinsics
       JAVA_TOOL_OPTIONS: -Dopennms.postgresql.maxVersion=19.0
     healthcheck:
       test:
@@ -224,7 +224,7 @@ services:
     ports:
     - 127.0.0.1:18002:8980
   sentinel:
-    image: opennms/sentinel:36.0.6
+    image: opennms/sentinel:37.0.0
     networks:
       db:
         ipv4_address: 198.18.0.15
@@ -236,7 +236,7 @@ services:
       resources:
         limits:
           cpus: '1'
-          memory: 1024M
+          memory: 4096M
     environment:
       POSTGRES_HOST: 198.18.0.10
       POSTGRES_PORT: '5432'
@@ -245,8 +245,8 @@ services:
       POSTGRES_DB: opennms
       SENTINEL_IPC: kafka
       SENTINEL_FLOWS_ENABLED: 'true'
-      JAVA_MIN_MEM: 512m
-      JAVA_MAX_MEM: 512m
+      JAVA_MIN_MEM: 2048m
+      JAVA_MAX_MEM: 2048m
       JAVA_OPTS: -XX:-UseBASE64Intrinsics
     healthcheck:
       test:
@@ -295,7 +295,7 @@ services:
       core:
         condition: service_healthy
   minion:
-    image: opennms/minion:36.0.6
+    image: opennms/minion:37.0.0
     networks:
       msgbus:
         ipv4_address: 198.18.1.16
@@ -305,10 +305,10 @@ services:
       resources:
         limits:
           cpus: '1'
-          memory: 1024M
+          memory: 4096M
     environment:
-      JAVA_MIN_MEM: 512m
-      JAVA_MAX_MEM: 512m
+      JAVA_MIN_MEM: 2048m
+      JAVA_MAX_MEM: 2048m
       JAVA_OPTS: -XX:-UseBASE64Intrinsics
       FLOWS_LISTENER_ENABLED: 'true'
       FLOWS_PORT: '9999'

@@ -17,8 +17,8 @@ A Compose lab needs no hypervisor.
 - The Docker Compose plugin 2.23.1 or newer on your machine, to [restart a routed service](#restart-a-routed-service) and to run a [kept copy](#keep-the-lab-as-a-compose-project) of a lab.
   olab itself uses the Compose in its image.
 - At least as much memory for the engine as the lab's containers add up to.
-  The containers of `compose-core-single` add up to 8 GiB, those of `compose-minion-kafka` and `compose-flows` to 12 GiB.
-  Give the engine 14 GiB for `compose-minion-kafka` and `compose-flows`.
+  The containers of `compose-core-single` add up to 8 GiB, those of `compose-minion-kafka` to 14 GiB and those of `compose-flows` to 20 GiB.
+  Give the engine 16 GiB for `compose-minion-kafka` and 22 GiB for `compose-flows`.
   `olab up` compares the memory the engine reports with the lab's sum, and Docker Desktop reports a little less than its configured limit.
   `docker info --format '{{.MemTotal}}'` prints the reported value in bytes.
   On macOS the engine runs in a VM, so raise that VM's memory limit in the settings of your engine's app.

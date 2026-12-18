@@ -4,6 +4,12 @@ sidebar_position: 2
 
 # Upgrade notes
 
+## 0.14.0: Compose catalog labs run Horizon 37
+
+The Compose catalog specs run Horizon 37.0.0, like the VM specs.
+Bring a running Horizon 36 Compose lab down with `olab down` before you bring up the new spec.
+Its volumes hold the Horizon 36 configuration and database, and an upgrade in place is not tested.
+
 ## 0.13.0: VM labs run Horizon 37
 
 olab 0.13.0 deploys OpenNMS with ansible-opennms v0.19.0, which installs JDK 25.

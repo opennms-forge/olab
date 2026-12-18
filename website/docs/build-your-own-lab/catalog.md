@@ -61,10 +61,10 @@ The [Compose quickstart](../quickstart/compose.md) brings it up.
 ## compose-minion-kafka
 
 `catalog/compose-minion-kafka.yml` runs the `core-minion-kafka` lab as containers on the `compose` provider.
-Kafka and the Minion get 1 CPU and 2 GiB each.
+Kafka gets 1 CPU and 2 GiB, the Minion 1 CPU and 4 GiB.
 The rest is sized as in `compose-core-single`.
-The lab takes 12 GiB of memory.
-Give the engine 14 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
+The lab takes 14 GiB of memory.
+Give the engine 16 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
 The Minion reaches the nl6 devices, the Core does not.
 Create a requisition in the `minion` location to start polling.
 
@@ -74,10 +74,10 @@ Create a requisition in the `minion` location to start polling.
 The Minion receives flows and hands them to Kafka, and the Sentinel alone persists them to Elasticsearch.
 The Core reads flows from Elasticsearch and writes its time series to VictoriaMetrics.
 Elasticsearch runs as a single node without security and without the OpenNMS drift plugin.
-The Core gets 2 CPUs and 4 GiB.
-Elasticsearch gets 1 CPU and 2 GiB.
+The Core gets 2 CPUs and 5 GiB.
+The Minion and the Sentinel get 1 CPU and 4 GiB each, Kafka and Elasticsearch 1 CPU and 2 GiB each.
 Every other container gets 1 CPU and 1 GiB.
-The lab takes 12 GiB of memory.
-Give the engine 14 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
+The lab takes 20 GiB of memory.
+Give the engine 22 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
 The Core downloads the Prometheus remote write plugin from its GitHub release on first start, so the engine needs internet access.
 To send flows, create nl6 devices that export to the Minion's `sim` address on port 9999.

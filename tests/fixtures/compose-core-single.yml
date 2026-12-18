@@ -3,12 +3,12 @@
 ---
 olab: 2
 name: compose-core-single
-description: PostgreSQL 18, Horizon Core 36.0.6 and nl6, sized for a laptop.
+description: PostgreSQL 18, Horizon Core 37.0.0 and nl6, sized for a laptop.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 2
       memory: 6Gi

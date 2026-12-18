@@ -215,7 +215,7 @@ def test_check_compose_spec_without_avx2_fails(lab, capsys):
     assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 1
     out = capsys.readouterr().out
     assert "FAIL  providers.compose.cpu" in out
-    assert "opennms/horizon:36.0.6" in out
+    assert "opennms/horizon:37.0.0" in out
 
 
 def test_check_compose_without_spec_runs_no_probe(lab, capsys):

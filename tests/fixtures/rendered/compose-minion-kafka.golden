@@ -58,7 +58,7 @@ services:
       target: /mnt/shared/config/server.properties
       mode: '0644'
   core-init:
-    image: opennms/horizon:36.0.6
+    image: opennms/horizon:37.0.0
     network_mode: none
     entrypoint:
     - /bin/bash
@@ -87,7 +87,7 @@ services:
       source: core-data
       target: /opennms-data
   core:
-    image: opennms/horizon:36.0.6
+    image: opennms/horizon:37.0.0
     networks:
       db:
         ipv4_address: 198.18.0.12
@@ -139,7 +139,7 @@ services:
     ports:
     - 127.0.0.1:18000:8980
   minion:
-    image: opennms/minion:36.0.6
+    image: opennms/minion:37.0.0
     networks:
       msgbus:
         ipv4_address: 198.18.1.13
@@ -149,10 +149,10 @@ services:
       resources:
         limits:
           cpus: '1'
-          memory: 2048M
+          memory: 4096M
     environment:
-      JAVA_MIN_MEM: 1024m
-      JAVA_MAX_MEM: 1024m
+      JAVA_MIN_MEM: 2048m
+      JAVA_MAX_MEM: 2048m
       JAVA_OPTS: -XX:-UseBASE64Intrinsics
       FLOWS_LISTENER_ENABLED: 'true'
       FLOWS_PORT: '9999'
