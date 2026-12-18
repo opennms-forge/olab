@@ -33,6 +33,10 @@ Open `http://127.0.0.1:8480/editor`, or click Editor in the navbar on any page o
 | Minion | optional | Kafka |
 | Elasticsearch | optional | |
 | Sentinel | optional | Kafka and Elasticsearch |
+| nl6 | optional, under Tooling | |
+
+The time series store and Tooling start closed.
+Their heading names what you picked in them, so click it to change the choice.
 
 Every component starts at its smallest size.
 Raise the CPUs and the memory in its row.
@@ -84,6 +88,7 @@ All ports are on `127.0.0.1`.
 | 8201 | Minion Karaf shell |
 | 8301 | Sentinel Karaf shell |
 | 9200 | Elasticsearch API |
+| 8080 | nl6 API |
 
 Open a Karaf shell with the password `admin`:
 
@@ -92,6 +97,13 @@ ssh -p 8101 admin@127.0.0.1
 ```
 
 When another program holds one of the ports, change the first number of its pair in `compose.yml`.
+
+## Simulate devices with nl6
+
+nl6 starts without devices.
+Create them with `POST /api/v1/devices` on `http://127.0.0.1:8080`, as the [nl6 README](https://github.com/labmonkeys-space/nl6) describes.
+The devices answer on 10.42.0.0/16, and the Core reaches them through a route via nl6.
+nl6 forgets its devices when it restarts.
 
 ## Change a setting
 
@@ -174,7 +186,7 @@ The lab is a [Compose lab](compose-labs.md) like any other, so it differs from t
 | Karaf shells | Published on 8101, 8201 and 8301 | Not published |
 
 The spec is also a start for a lab of your own.
-[Write a spec](write-a-spec.md) explains the fields, for example to add nl6 with simulated devices.
+[Write a spec](write-a-spec.md) explains the fields.
 Remove the lab with `olab down my-stack`.
 
 ## What a stack does not do

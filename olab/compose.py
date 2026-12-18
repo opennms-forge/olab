@@ -623,7 +623,10 @@ _RECIPES: dict[str, _Recipe] = {
     ),
     # The release tags carry a v, the spec's version does not.
     "nl6": _Recipe(
-        image="ghcr.io/labmonkeys-space/nl6:v{version}", container=_nl6, ports={"api": 8080}
+        image="ghcr.io/labmonkeys-space/nl6:v{version}",
+        container=_nl6,
+        ports={"api": 8080},
+        bundle_ports={"API": 8080},
     ),
 }
 

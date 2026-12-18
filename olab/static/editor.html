@@ -135,8 +135,16 @@ td:last-child { text-align: right; font-family: ui-monospace, monospace; font-si
 #result h2 { margin: 20px 0 4px; }
 #result > h2:first-child { margin-top: 0; }
 #result p { margin: 8px 0 0; }
-details { margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
-details + details { margin-top: 12px; }
+/* A group that starts closed. Its summary names what is picked in it. */
+.section summary { display: flex; align-items: baseline; gap: 8px; margin: 24px 0 4px; list-style: none; }
+.section summary::-webkit-details-marker { display: none; }
+.section summary::before { content: "\25B6"; width: 10px; font-size: 10px; color: var(--muted); transition: transform 0.15s; }
+.section[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .section summary::before { transition: none; } }
+.section h2 { margin: 0; }
+.picks { color: var(--muted); font-weight: 400; }
+#result details { margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+#result details + details { margin-top: 12px; }
 summary { font-weight: 600; cursor: pointer; }
 code { font-size: 12px; overflow-wrap: anywhere; }
 </style>
@@ -158,11 +166,17 @@ code { font-size: 12px; overflow-wrap: anywhere; }
     <div class="columns" aria-hidden="true"><span></span><span></span><span>CPU</span><span>Memory</span></div>
     <h2>Always included</h2>
     <div data-group="base"></div>
-    <h2>Time series store</h2>
-    <div data-group="store"></div>
+    <details class="section">
+      <summary><h2>Time series store</h2><span class="picks" data-picks="store"></span></summary>
+      <div data-group="store"></div>
+    </details>
     <h2>Optional</h2>
     <div data-group="option"></div>
     <div data-group="added"></div>
+    <details class="section">
+      <summary><h2>Tooling</h2><span class="picks" data-picks="tooling"></span></summary>
+      <div data-group="tooling"></div>
+    </details>
     <div class="part total" aria-live="polite">
       <span></span>
       <span>Total<span class="about">Your container engine needs at least this much memory.</span></span>
@@ -335,6 +349,10 @@ function draw() {
     const why = by.length ? ` ${part.group === "added" ? "Added for" : "Needed by"} ${by.join(" and ")}.` : "";
     row.querySelector(".about").textContent = part.about.replace(/\.?$/, why ? "." : "$&") + why;
   }
+  for (const el of document.querySelectorAll("[data-picks]")) {
+    const names = ids.filter(id => parts[id].group === el.dataset.picks).map(id => parts[id].label);
+    el.textContent = names.join(", ") || "None";
+  }
   $("ports").replaceChildren(...ids.flatMap(id => parts[id].ports).map(p =>
     element("tr", {}, element("td", { textContent: p.label }), element("td", { textContent: `127.0.0.1:${p.port}` }))));
 }
@@ -348,6 +366,8 @@ function showError(error) {
   $("notice").textContent = error && !at ? error.message : "";
   if (at) {
     $(at).setAttribute("aria-invalid", "true");
+    const section = $(at).closest("details");
+    if (section) section.open = true;
     const label = { cpu: "CPU ", memory: "Memory " }[field] ?? "";
     const text = `${label}${error.message}.`;
     $(`${what === "name" ? "name" : id}-error`).textContent = text[0].toUpperCase() + text.slice(1);

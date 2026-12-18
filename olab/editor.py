@@ -40,6 +40,9 @@ _VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metric
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
 _ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
+# The release that the labmonkeys.nl6 collection in ansible/requirements.yml pins, as in the
+# catalog. Renovate moves the pin.
+_NL6 = "0.41.0"
 
 _PROVIDER = "compose"
 # Next to the 198.18.0.0/16 that `olab up` takes by default, so a stack and a lab can run
@@ -53,8 +56,8 @@ _LAB_PREFIX = "olab-"
 class _Part:
     """One row of the form. Its id is the component's name in the spec and the stack.
 
-    `group` is base (always in), store (exactly one), option (picked) or added (comes with
-    a part that needs it). `cpu` and `memory`, in GiB, are the minimum and the default.
+    `group` is base (always in), store (exactly one), option or tooling (picked) or added
+    (comes with a part that needs it). `cpu` and `memory`, in GiB, are the minimum and the default.
     `networks` is None for a part on every network of the stack.
 
     `kind` is None for a part that the Core brings along. It is a choice on the page and no
@@ -153,6 +156,16 @@ _PARTS: dict[str, _Part] = {
         networks=("db", "msgbus", "es"),
         needs=("kafka", "elasticsearch"),
     ),
+    "nl6": _Part(
+        kind="nl6",
+        label="nl6",
+        about="Simulates network devices for the Core to monitor",
+        group="tooling",
+        version=_NL6,
+        cpu=1,
+        memory=1,
+        networks=("sim",),
+    ),
     "kafka": _Part(
         kind="kafka",
         label="Kafka",
@@ -200,8 +213,9 @@ def _picked(choices: dict[str, Any]) -> list[str]:
     store, options = choices.get("store"), choices.get("components", [])
     if store not in _group("store"):
         raise SpecError("store", f"pick one of {_group('store')}")
-    if not isinstance(options, list) or not all(o in _group("option") for o in options):
-        raise SpecError("components", f"must be a list of {_group('option')}")
+    choosable = _group("option") + _group("tooling")
+    if not isinstance(options, list) or not all(o in choosable for o in options):
+        raise SpecError("components", f"must be a list of {choosable}")
     picked = {*_group("base"), store, *options}
     picked |= {need for key in picked for need in _PARTS[key].needs}
     return [key for key, part in _PARTS.items() if key in picked and part.kind]
@@ -246,19 +260,19 @@ def _spec_data(choices: dict[str, Any]) -> dict[str, Any]:
         raise SpecError("sizes", "must be a mapping")
     picked = _picked(choices)
     in_use = dict.fromkeys(net for key in picked for net in _PARTS[key].networks or ())
-    return {
-        "olab": 2,
-        "name": name,
-        "components": {
-            key: {
-                "kind": _PARTS[key].kind,
-                "version": _PARTS[key].version,
-                "resources": _size(sizes, key),
-                "networks": list(_PARTS[key].networks or in_use),
-            }
-            for key in picked
-        },
-    }
+    components = {}
+    for key in picked:
+        networks = list(_PARTS[key].networks or in_use)
+        components[key] = {
+            "kind": _PARTS[key].kind,
+            "version": _PARTS[key].version,
+            "resources": _size(sizes, key),
+            "networks": networks,
+        }
+        # The simulated devices sit behind nl6, so whoever shares its network routes to them.
+        if key != "nl6" and "nl6" in picked and "sim" in networks:
+            components[key]["routes"] = [{"via": "nl6"}]
+    return {"olab": 2, "name": name, "components": components}
 
 
 def stack_spec(choices: dict[str, Any]) -> Spec:

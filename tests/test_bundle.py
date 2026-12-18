@@ -107,6 +107,7 @@ def test_bundle_ports_names_them():
         "opennms-minion": {"Karaf shell": 8201},
         "opennms-sentinel": {"Karaf shell": 8301},
         "elasticsearch": {"API": 9200},
+        "nl6": {"API": 8080},
     }
 
 

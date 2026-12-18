@@ -19,7 +19,7 @@ from olab.spec import SpecError, load_spec
 ROOT = Path(__file__).parent.parent
 BASE = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
 STORES = ("rrd", "victoriametrics", "mimir")
-OPTIONS = ("minion", "elasticsearch", "sentinel")
+OPTIONS = ("minion", "elasticsearch", "sentinel", "nl6")
 COMBOS = [
     (store, picked)
     for store in STORES
@@ -123,7 +123,6 @@ def test_size_of_an_unpicked_component_is_ignored():
         ({"provider": "kvm"}, "provider"),
         ({"store": "prometheus"}, "store"),
         ({"store": ["mimir", "victoriametrics"]}, "store"),
-        ({"components": ["nl6"]}, "components"),
         ({"components": ["kafka"]}, "components"),
         ({"components": [["minion"]]}, "components"),
         ({"components": "minion"}, "components"),
@@ -200,6 +199,7 @@ def test_form():
         "minion": (1, 1),
         "elasticsearch": (1, 2),
         "sentinel": (1, 1),
+        "nl6": (1, 1),
         "kafka": (1, 1),
     }
     # Exact, so a release always builds the same stack. Renovate moves the numbers.
@@ -217,6 +217,7 @@ def test_form():
         "minion",
         "elasticsearch",
         "sentinel",
+        "nl6",
         "kafka",
     ]
     assert {i: c["group"] for i, c in rows.items()} == {
@@ -228,6 +229,7 @@ def test_form():
         "minion": "option",
         "elasticsearch": "option",
         "sentinel": "option",
+        "nl6": "tooling",
         "kafka": "added",
     }
     assert {i: c["needs"] for i, c in rows.items() if c["needs"]} == {
@@ -240,13 +242,31 @@ def test_form():
         ("Minion Karaf shell", 8201),
         ("Elasticsearch API", 9200),
         ("Sentinel Karaf shell", 8301),
+        ("nl6 API", 8080),
     ]
+
+
+def test_nl6_runs_the_release_of_the_collection_pin():
+    """As in the catalog: the collection pin is the nl6 release olab was tested with."""
+    text = (ROOT / "ansible" / "requirements.yml").read_text()
+    pin = re.search(r"labmonkeys-space/nl6\.git.*\n.*\n\s+version: [0-9a-f]{40}  # v(\S+)", text)
+    rows = {c["id"]: c for c in form()["components"]}
+    assert rows["nl6"]["version"] == pin.group(1)
+
+
+def test_core_reaches_the_devices_nl6_simulates():
+    spec = stack_spec({**BASE, "components": ["nl6", "minion"]})
+    assert [r.via for r in spec.components["core"].routes] == ["nl6"]
+    assert "sim" in spec.components["core"].networks
+    assert not spec.components["minion"].routes
+    assert not stack_spec(BASE).components["core"].routes
 
 
 def test_no_image_is_latest():
     doc = yaml.safe_load(preview({**BASE, "components": list(OPTIONS)}))
     images = [s["image"] for s in doc["services"].values()]
-    assert len(images) == 8
+    # The Core and its init, the route helper and one image each for the rest.
+    assert len(images) == 10
     assert not [i for i in images if i.endswith(":latest")]
 
 
