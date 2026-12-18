@@ -153,8 +153,8 @@ sed -i -E '/<queue name="(Netflow-5|Netflow-9|IPFIX|SFlow)"/,/<\/queue>/ {
 }' /opt/opennms/etc/telemetryd-configuration.xml
 """
 
-# The release the opennms_core role installs: a test holds this to the pinned role's
-# opennms_remotewrite_version.
+# Horizon 37 ships this release of the remote write plugin; Horizon 36 needs the
+# download. The opennms_core role no longer downloads it, so this pin stands alone.
 _REMOTEWRITE_VERSION = "2.2.0"
 # The sha256 of that release's .kar. A version bump changes both.
 _REMOTEWRITE_SHA256 = "258e674214d5e13962c899c835b69a710b3b4cc93487544622241b96515cc97e"
