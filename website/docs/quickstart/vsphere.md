@@ -37,8 +37,8 @@ export VSPHERE_PASSWORD='the password'
 olab web
 ```
 
-Open the URL it prints, click Provider Configuration and pick vSphere in the Host step.
-The steps are Host, Password, SSH access, Placement, Networks, Template and Save.
+Open the URL it prints, click Provider Configuration and pick vSphere in the Provider dropdown at the top.
+The steps are Host, Password, SSH access, Placement, Networks, Template and Summary.
 Each step checks your values against vCenter.
 Warnings about a missing folder and template are expected before step 3.
 Save writes `~/.config/olab/config.yml`.
@@ -55,7 +55,7 @@ olab prepare --provider vmware
 ```
 
 This creates the VM folder, deploys the pinned Ubuntu 26.04 cloud image as a template and prints its name.
-Press Check template on the wizard's Save step to confirm it, then stop `olab web` with Ctrl-C.
+Press Check template on the wizard's Summary step to confirm it, then stop `olab web` with Ctrl-C.
 It uploads the image straight to an ESXi host, so your machine must reach the hosts on TCP 443.
 `olab prepare` has not completed against a real vCenter yet, see [known limitations](../operations/known-limitations.md).
 If it fails, use an existing Ubuntu 26.04 cloud-init template without vApp configuration.

@@ -87,14 +87,16 @@ It needs no config and no container engine, and it leaves nothing in olab's stat
 ## The setup wizard
 
 The wizard writes `~/.config/olab/config.yml` for you.
-Pick the hypervisor in the Host step.
+Pick the provider in the Provider dropdown at the top.
+It lists the providers in the config first, with the default marked, and then the ones you can add.
+Picking another one opens the page for it, after asking when you have unsaved changes.
 Each step checks its values against the host and says what to fix when a check fails.
 Next stays disabled until the step's check passes.
 A warning does not block it.
 
 ### Proxmox VE
 
-The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Save.
+The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Summary.
 
 The page needs the API token once.
 Paste it in the API token step, or export `PROXMOX_VE_API_TOKEN` before `olab web` and the step skips the paste.
@@ -108,7 +110,7 @@ Check template then finds the template VM that `olab prepare` built and saves it
 
 ### KVM
 
-The steps are Host, SSH access, Pool, Networks, Image and Save.
+The steps are Host, SSH access, Pool, Networks, Image and Summary.
 
 The checks run `virsh` and `ip` on the host over SSH.
 The host needs libvirt installed, and iproute2 when the mgmt or outside network is a bridge.
@@ -127,7 +129,7 @@ Check image then looks for the base image in the pool.
 
 ### vSphere
 
-The steps are Host, Password, SSH access, Placement, Networks, Template and Save.
+The steps are Host, Password, SSH access, Placement, Networks, Template and Summary.
 
 The page needs the vCenter password once.
 Paste it in the Password step, or export the variable named in `password_env` before `olab web` and the step skips the paste.
@@ -147,7 +149,13 @@ Until it has run, the Placement step warns that the folder does not exist yet an
 After Save, the page prints the `export` line for the password, `olab prepare --provider vmware` and a first `olab up`.
 Check template then looks for the template and saves its name in the config.
 
-### Save
+### Docker Compose
+
+The only step is Summary, where Save adds `compose: {}` to the config.
+`olab web` runs without the container engine's socket, so it cannot check the engine.
+After Save, the page prints `olab check --provider compose`, which does, and a first `olab up`.
+
+### Summary
 
 Save writes `~/.config/olab/config.yml`.
 When the file exists, Save shows the diff first and keeps the old file next to it as `config.yml.<timestamp>`.

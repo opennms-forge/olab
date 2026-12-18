@@ -37,8 +37,8 @@ export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 olab web
 ```
 
-Open the URL it prints, click Provider Configuration and pick Proxmox VE in the Host step.
-The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Save.
+Open the URL it prints, click Provider Configuration and pick Proxmox VE in the Provider dropdown at the top.
+The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Summary.
 Each step checks your values against the node.
 Save writes `~/.config/olab/config.yml`.
 The config stores the name of the token variable, never the token.
@@ -55,7 +55,7 @@ olab prepare --provider proxmox
 
 This downloads the pinned Ubuntu 26.04 cloud image and builds a VM template from it.
 It prints the template id.
-Press Check template on the wizard's Save step to store the id in the config, then stop `olab web` with Ctrl-C.
+Press Check template on the wizard's Summary step to store the id in the config, then stop `olab web` with Ctrl-C.
 olab never changes the node's networking.
 [Prepare](../reference/commands/prepare.md#proxmox-ve) lists everything it does.
 

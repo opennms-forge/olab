@@ -250,7 +250,8 @@ def test_quickstart_commands_name_the_provider(name):
 
 @pytest.mark.parametrize("name", sorted(PROVIDER))
 def test_quickstart_keeps_the_wizard_running(name):
-    # `olab web` holds its shell, and Check on the Save step needs the server after `olab prepare`.
+    # `olab web` holds its shell, and Check on the Summary step needs the server
+    # after `olab prepare`.
     text = (DOCS / "quickstart" / f"{name}.md").read_text()
     step = text[text.index("## 3. Prepare the host") : text.index("## 4.")]
     assert "second shell" in step

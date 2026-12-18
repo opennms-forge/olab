@@ -22,6 +22,7 @@ import yaml
 
 from olab import cli, editor, setup
 from olab.allocate import AllocationError
+from olab.checks import steps_for
 from olab.config import OutsideNet, load_config
 from olab.setup import SSH_DIR_MESSAGE
 from olab.state import state_root
@@ -621,7 +622,7 @@ def test_setup_page_served(server):
 
 def test_setup_page_lists_the_seven_steps(server):
     _, _, body = _get(server + "/setup")
-    for label in ("Host", "API token", "SSH access", "Node", "Networks", "VM ids", "Save"):
+    for label in ("Host", "API token", "SSH access", "Node", "Networks", "VM ids", "Summary"):
         assert label.encode() in body
     assert b"http://" not in body and b"https://" not in body.replace(b"https://<", b"")
 
@@ -630,25 +631,24 @@ def test_setup_page_has_kvm_blocks(server):
     _, _, body = _get(server + "/setup")
     assert b'data-provider="kvm"' in body
     assert b'data-provider="proxmox"' in body
-    for label in ("Host", "SSH access", "Pool", "Networks", "Image", "Save"):
+    for label in ("Host", "SSH access", "Pool", "Networks", "Image", "Summary"):
         assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
     for label in ("API token", "Node and storage", "VM ids"):
         assert label.encode() in body
     assert b"olab prepare --provider kvm" in body
-    assert b'<option value="kvm"' in body
+    assert b'kvm: ["host", "ssh", "pool", "networks", "image", "save"]' in body
 
 
 def test_setup_page_has_vmware_blocks(server):
     _, _, body = _get(server + "/setup")
     assert b'data-provider="vmware"' in body
-    for label in ("Host", "Password", "SSH access", "Placement", "Networks", "Template", "Save"):
+    for label in ("Host", "Password", "SSH access", "Placement", "Networks", "Template", "Summary"):
         assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
     # The Proxmox and KVM steps stay.
     for label in ("API token", "Node and storage", "VM ids", "Pool", "Image"):
         assert label.encode() in body
     assert b'data-provider="proxmox"' in body
     assert b'data-provider="kvm"' in body
-    assert b'<option value="vmware">' in body
     assert b"vmware: [" in body
     assert b"VSPHERE_PASSWORD" in body
     assert b"olab prepare --provider vmware" in body
@@ -1121,10 +1121,28 @@ def test_setup_rehearse_follows_the_body_provider(kvm_setup_server):
 def test_setup_page_names_the_provider_and_keeps_the_default(server):
     _, _, body = _get(server + "/setup")
     assert b"provider: state.provider" in body
-    # default_provider is written only when the file has none, or when this page wrote it.
-    assert body.count(b"state.raw.default_provider = ") == 2
+    # default_provider is written only when the file has none.
+    assert body.count(b"state.raw.default_provider = ") == 1
     assert b"if (!state.raw.default_provider) {" in body
-    assert b"if (state.ownsDefault) state.raw.default_provider = provider;" in body
+
+
+def test_setup_page_picks_the_provider_in_the_header(server):
+    """The header lists every provider the wizard sets up, and none sits in a step."""
+    body = _get(server + "/setup")[2].decode()
+    assert '<select id="provider-pick">' in body
+    assert 'id="hypervisor"' not in body
+    for provider in ("proxmox", "kvm", "vmware", "compose"):
+        assert f"  {provider}: [" in body
+    assert "olab check --provider compose" in body
+
+
+def test_setup_page_has_the_steps_of_each_provider(server):
+    """The page's own list of steps is the server's, for every provider it offers."""
+    body = _get(server + "/setup")[2].decode()
+    table = re.search(r"const STEPS_BY_PROVIDER = \{(.*?)\};", body, re.S)[1]
+    page = {name: json.loads(steps) for name, steps in re.findall(r"(\w+): (\[.*?\])", table)}
+    assert page == {name: list(steps_for(name)) for name in page}
+    assert set(page) == {"proxmox", "kvm", "vmware", "compose"}
 
 
 SERVER = "vcenter.example.net"

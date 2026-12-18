@@ -629,6 +629,7 @@ def test_key_and_steps_for():
     assert MGMT_BRIDGE == key("proxmox", "mgmt.bridge")
     assert steps_for("kvm") == ("host", "ssh", "pool", "networks", "image", "save")
     assert steps_for("proxmox") == STEPS and steps_for("nope") == ()
+    assert steps_for("compose") == ("save",)
 
 
 def test_steps_for_vmware():

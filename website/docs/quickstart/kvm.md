@@ -38,8 +38,8 @@ olab --version
 olab web
 ```
 
-Open the URL it prints, click Provider Configuration and pick KVM in the Host step.
-The steps are Host, SSH access, Pool, Networks, Image and Save.
+Open the URL it prints, click Provider Configuration and pick KVM in the Provider dropdown at the top.
+The steps are Host, SSH access, Pool, Networks, Image and Summary.
 Each step checks your values against the host.
 Warnings about a missing base image, and about a libvirt network olab is to create, are expected before step 3.
 Save writes `~/.config/olab/config.yml`.
@@ -55,7 +55,7 @@ olab prepare --provider kvm
 
 This downloads the pinned Ubuntu 26.04 cloud image into the storage pool.
 It also creates the mgmt libvirt network as NAT when the config names one that does not exist yet.
-Then press Check image on the wizard's Save step to confirm, and stop `olab web` with Ctrl-C.
+Then press Check image on the wizard's Summary step to confirm, and stop `olab web` with Ctrl-C.
 [Prepare](../reference/commands/prepare.md#kvm) lists everything it does.
 
 ## 4. Bring up the first lab
