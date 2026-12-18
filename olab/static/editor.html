@@ -83,6 +83,7 @@ h2 { margin: 24px 0 4px; font-size: 16px; }
 small { color: var(--muted); font-size: 12px; }
 input[type=text], input[type=number], select {
   width: 100%;
+  height: 32px;  /* Safari ignores the padding of a select */
   font: inherit;
   padding: 5px 8px;
   border: 1px solid var(--line);
@@ -110,11 +111,21 @@ input[aria-invalid=true] { border-color: var(--fail); box-shadow: 0 0 0 1px var(
 .part .error { grid-column: 2 / -1; }
 .size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 
-.total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 12px; }
-.total b { font-size: 20px; font-variant-numeric: tabular-nums; }
+/* The sums, under the columns they add up. */
+.total { padding: 12px 0 0; border-top: 2px solid var(--line); font-weight: 600; font-variant-numeric: tabular-nums; }
+.total .about { font-weight: 400; }
+.total .sum { padding-left: 9px; }
+
+/* How to run the stack. Everything below belongs to the picked one. */
+.run { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 8px 0 12px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
+.run label { position: relative; padding: 6px 12px; border-radius: 6px; text-align: center; color: var(--muted); cursor: pointer; }
+.run input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.run label:has(:checked) { background: var(--surface); box-shadow: 0 0 0 1px var(--focus); color: var(--ink); font-weight: 600; }
+.run label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 button {
-  margin-bottom: 8px;
-  padding: 6px 12px;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 8px 12px;
   border: 1px solid var(--focus);
   border-radius: 6px;
   background: var(--focus);
@@ -124,19 +135,21 @@ button {
   cursor: pointer;
 }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
-button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, pre:focus-visible {
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, pre:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--ground); font-size: 12px; overflow: auto; }
-#preview { height: min(52vh, 520px); }
-table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+#preview { max-height: min(52vh, 520px); }
+table { width: 100%; margin: 8px 0 0; border-collapse: collapse; }
 td { padding: 3px 0; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
 td:last-child { text-align: right; font-family: ui-monospace, monospace; font-size: 12px; }
-.start { margin: 12px 0; padding: 12px 14px; border-left: 3px solid var(--focus); border-radius: 6px; background: var(--ground); }
-.start h3 { margin: 0 0 4px; font-size: 14px; }
-.start p { margin: 8px 0 0; }
-.start pre { background: var(--surface); }
+#result h2 { margin: 20px 0 4px; }
+#result > h2:first-child { margin-top: 0; }
+#result p { margin: 8px 0 0; }
+details { margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+details + details { margin-top: 12px; }
+summary { font-weight: 600; cursor: pointer; }
 code { font-size: 12px; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -165,26 +178,48 @@ code { font-size: 12px; overflow-wrap: anywhere; }
     <h2>Optional</h2>
     <div data-group="option"></div>
     <div data-group="added"></div>
+    <div class="part total" aria-live="polite">
+      <span></span>
+      <span>Total<span class="about">Your container engine needs at least this much memory.</span></span>
+      <span class="sum" id="cpu"></span>
+      <span class="sum" id="memory"></span>
+    </div>
   </form>
 
   <section class="pane" id="result" aria-label="Your stack">
-    <div class="total" aria-live="polite">
-      <span><b id="memory"></b> memory</span>
-      <span><b id="cpu"></b> CPU</span>
-      <small>Your container engine needs at least this much memory.</small>
+    <h2 id="run-with">Run it with</h2>
+    <div class="run" role="radiogroup" aria-labelledby="run-with">
+      <label><input type="radio" name="run" value="archive" checked>Docker Compose</label>
+      <label><input type="radio" name="run" value="spec">olab</label>
     </div>
-    <button type="button" id="download"></button><br>
-    <small>The download has <code>compose.yml</code>, the config files and a <code>.env</code> with generated passwords.</small>
-    <div class="start" id="start" hidden>
-      <h3>Start the stack</h3>
-      <pre id="commands"></pre>
-      <p>Then open <code id="url"></code> and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
-      <p>To change a setting, edit a file in <code>core/etc</code> and run <code>docker compose restart core</code>.</p>
-      <p>To give a component more CPU or memory later, change it and the Java heap in <code>compose.yml</code> and run <code>docker compose up -d --wait</code>. The data stays.</p>
-      <p>To change the components later, run <code>docker compose down -v</code> in the old directory first. This deletes the data.</p>
+    <p data-run="archive">A directory with <code>compose.yml</code>, the config files and generated passwords. It needs Docker Compose and nothing else.</p>
+    <p data-run="spec">A lab spec for <code>olab up</code>. It needs olab, with <code>compose: {}</code> under <code>providers</code> in <code>~/.config/olab/config.yml</code>.</p>
+    <p><button type="button" id="download"></button></p>
+
+    <h2>Start</h2>
+    <pre id="commands"></pre>
+    <p data-run="archive">Then open <code id="url"></code> and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
+    <p data-run="spec">Then open the URL that <code>olab up</code> prints and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
+
+    <div data-run="archive">
+      <h2>Ports</h2>
+      <table aria-label="Ports"><tbody id="ports"></tbody></table>
     </div>
-    <table aria-label="Published ports"><tbody id="ports"></tbody></table>
-    <pre id="preview" tabindex="0" aria-label="compose.yml"></pre>
+    <div data-run="spec">
+      <h2>Ports</h2>
+      <p>olab picks free ports for each lab. <code id="endpoints"></code> lists them.</p>
+    </div>
+
+    <details data-run="archive">
+      <summary>Change the stack later</summary>
+      <p><b>A setting:</b> edit a file in <code>core/etc</code> and run <code>docker compose restart core</code>.</p>
+      <p><b>CPU or memory:</b> change it and the Java heap in <code>compose.yml</code> and run <code>docker compose up -d --wait</code>. The data stays.</p>
+      <p><b>The components:</b> run <code>docker compose down -v</code> in the old directory first. This deletes the data.</p>
+    </details>
+    <details>
+      <summary id="preview-name"></summary>
+      <pre id="preview" tabindex="0" aria-labelledby="preview-name"></pre>
+    </details>
   </section>
 </main>
 
@@ -193,6 +228,18 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 const API = "/api/editor";
 const $ = id => document.getElementById(id);
 const FIELDS = ["cpu", "memory"];
+// The ways to run a stack, by the API path of the download: its suffix, the text of the
+// preview answer it shows and that text's file name, and the commands that start the stack.
+const RUNS = {
+  archive: {
+    suffix: "tar.gz", text: "compose", shows: () => "compose.yml",
+    commands: name => `tar xpzf ${name}.tar.gz\ncd ${name}\ndocker compose up -d --wait`,
+  },
+  spec: {
+    suffix: "yml", text: "spec", shows: name => `${name}.yml`,
+    commands: name => `olab up -f ${name}.yml --provider ${$("provider").value}`,
+  },
+};
 
 // The form as the server describes it, its parts by id.
 let parts = {};
@@ -201,6 +248,8 @@ const state = { store: null, options: new Set(), sizes: {} };
 // The number of the newest preview request. An answer to an older one is dropped.
 let latest = 0;
 let timer = null;
+// The newest preview answer, null while there is an error.
+let texts = null;
 
 function element(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -272,6 +321,21 @@ function addPart(part) {
   document.querySelector(`[data-group=${part.group}]`).append(row);
 }
 
+function run() {
+  return document.querySelector("[name=run]:checked").value;
+}
+
+function drawResult() {
+  const way = RUNS[run()], name = $("name").value || "stack", { scrollTop } = $("preview");
+  for (const el of document.querySelectorAll("[data-run]")) el.hidden = el.dataset.run !== run();
+  $("download").textContent = `Download ${name}.${way.suffix}`;
+  $("commands").textContent = way.commands(name);
+  $("endpoints").textContent = `olab endpoints ${name}`;
+  $("preview-name").textContent = `Show ${way.shows(name)}`;
+  $("preview").textContent = texts?.[way.text] ?? "";
+  $("preview").scrollTop = scrollTop;
+}
+
 function draw() {
   const ids = picked();
   for (const part of Object.values(parts)) {
@@ -305,7 +369,6 @@ function showError(error) {
   const sum = f => picked().reduce((n, id) => n + Number(state.sizes[id][f]), 0);
   $("memory").textContent = error ? "–" : `${sum("memory")} GiB`;
   $("cpu").textContent = error ? "–" : sum("cpu");
-  if (error) $("preview").textContent = "";
 }
 
 // POST the choices. Returns {res} with a good response, or {error} with a message to show.
@@ -326,20 +389,16 @@ async function post(what, body) {
 async function refresh() {
   const request = ++latest;
   const { res, error } = await post("preview", choices());
-  const compose = res ? (await res.json()).compose : null;
+  const answer = res ? await res.json() : null;
   if (request !== latest) return;
   showError(error);
-  if (compose !== null) {
-    const { scrollTop } = $("preview");
-    $("preview").textContent = compose;
-    $("preview").scrollTop = scrollTop;
-  }
+  texts = answer;
+  drawResult();
 }
 
 function changed() {
-  $("start").hidden = true;
-  $("download").textContent = `Download ${$("name").value || "stack"}.tar.gz`;
   draw();
+  drawResult();
   // From here on an answer to an older request no longer fits the form.
   latest++;
   clearTimeout(timer);
@@ -347,15 +406,13 @@ function changed() {
 }
 
 async function download() {
-  const body = choices();
-  const { res, error } = await post("archive", body);
+  const what = run(), body = choices();
+  const { res, error } = await post(what, body);
   if (error) return showError(error);
   const url = URL.createObjectURL(await res.blob());
-  element("a", { href: url, download: `${body.name}.tar.gz` }).click();
+  element("a", { href: url, download: `${body.name}.${RUNS[what].suffix}` }).click();
   // Safari reads the URL after the click has returned.
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  $("commands").textContent = `tar xpzf ${body.name}.tar.gz\ncd ${body.name}\ndocker compose up -d --wait`;
-  $("start").hidden = false;
 }
 
 async function load() {
@@ -381,6 +438,7 @@ async function load() {
   $("provider").addEventListener("change", changed);
   $("form").addEventListener("submit", e => e.preventDefault());
   $("download").addEventListener("click", download);
+  for (const pick of document.querySelectorAll("[name=run]")) pick.addEventListener("change", drawResult);
   document.querySelector("main").hidden = false;
   changed();
 }

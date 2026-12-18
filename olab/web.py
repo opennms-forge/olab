@@ -479,15 +479,19 @@ class Handler(BaseHTTPRequestHandler):
             )
 
     def _editor_post(self, what: str) -> None:
-        if what not in ("preview", "archive"):
+        if what not in ("preview", "archive", "spec"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         choices = self._body()
         if choices is None:
             return None
         try:
             if what == "preview":
-                return self._json({"compose": editor.preview(choices)})
-            # The name is safe in a header once `archive` has accepted it.
+                texts = {"compose": editor.preview(choices), "spec": editor.spec_file(choices)}
+                return self._json(texts)
+            # The name is safe in a header once the editor has accepted it.
+            if what == "spec":
+                text = editor.spec_file(choices).encode()
+                return self._send(HTTPStatus.OK, text, "application/yaml", f"{choices['name']}.yml")
             stack = editor.archive(choices)
             return self._send(HTTPStatus.OK, stack, "application/gzip", f"{choices['name']}.tar.gz")
         except SpecError as exc:

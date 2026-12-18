@@ -13,8 +13,8 @@ import pytest
 import yaml
 
 from olab.compose import check_spec
-from olab.editor import archive, form, preview, stack_spec
-from olab.spec import SpecError
+from olab.editor import archive, form, preview, spec_file, stack_spec
+from olab.spec import SpecError, load_spec
 
 ROOT = Path(__file__).parent.parent
 BASE = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
@@ -54,6 +54,33 @@ def test_every_download_is_complete(store, picked):
     assert len(passwords) == 2
     for password in passwords:
         assert [n for n, text in files.items() if password in text] == ["opennms/.env"]
+
+
+@pytest.mark.parametrize(("store", "picked"), COMBOS)
+def test_every_spec_file_is_the_stack(store, picked, tmp_path):
+    """`olab up` reads the same components, sizes and networks that the bundle has."""
+    choices = {
+        **BASE,
+        "store": store,
+        "components": list(picked),
+        "sizes": {"core": {"cpu": 3, "memory": 6}},
+    }
+    path = tmp_path / "opennms.yml"
+    path.write_text(spec_file(choices))
+    spec, want = load_spec(path), stack_spec(choices)
+    check_spec(spec)
+    assert (spec.name, spec.components) == (want.name, want.components)
+
+
+@pytest.mark.parametrize("name", ["no", "null", "y"])
+def test_spec_file_keeps_a_name_that_yaml_could_read_as_something_else(name, tmp_path):
+    path = tmp_path / "stack.yml"
+    path.write_text(spec_file({**BASE, "name": name}))
+    assert load_spec(path).name == name
+
+
+def test_spec_file_says_how_to_run_it():
+    assert "olab up -f opennms.yml --provider compose" in spec_file(BASE).splitlines()[0]
 
 
 def test_sizes_start_at_the_minimum_and_can_grow():
@@ -148,7 +175,7 @@ def test_form():
     data = form()
     assert json.loads(json.dumps(data)) == data
     assert data["providers"] == ["compose"]
-    assert data["name"] == "opennms"
+    assert data["name"] == "my-stack"
     rows = {c["id"]: c for c in data["components"]}
     assert {i: (c["cpu"], c["memory"]) for i, c in rows.items()} == {
         "core": (2, 4),

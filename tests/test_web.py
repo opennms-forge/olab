@@ -1354,7 +1354,7 @@ def test_editor_form(server):
 def test_editor_preview(server):
     assert _post(server + "/api/editor/preview", STACK) == (
         200,
-        {"compose": editor.preview(STACK)},
+        {"compose": editor.preview(STACK), "spec": editor.spec_file(STACK)},
     )
 
 
@@ -1372,7 +1372,20 @@ def test_editor_archive(server):
         assert "opennms/compose.yml" in tar.getnames()
 
 
-@pytest.mark.parametrize("what", ["preview", "archive"])
+def test_editor_spec(server):
+    req = urllib.request.Request(
+        server + "/api/editor/spec",
+        data=json.dumps(STACK).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    status, headers, body = _get(req)
+    assert status == 200
+    assert headers["Content-Type"] == "application/yaml"
+    assert headers["Content-Disposition"] == 'attachment; filename="opennms.yml"'
+    assert body.decode() == editor.spec_file(STACK)
+
+
+@pytest.mark.parametrize("what", ["preview", "archive", "spec"])
 def test_editor_refusal_names_the_choice(server, what):
     status, body = _post(f"{server}/api/editor/{what}", {**STACK, "sizes": {"core": {"memory": 1}}})
     assert status == 422

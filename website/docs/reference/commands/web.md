@@ -77,7 +77,7 @@ Reload the page after an `up` or `down`.
 
 ## The stack editor
 
-The page builds an OpenNMS stack from components you pick, and downloads it as a tar.gz that runs with plain Docker Compose.
+The page builds an OpenNMS stack from components you pick, and downloads it as a tar.gz that runs with plain Docker Compose, or as a lab spec for [`olab up`](up.md).
 It needs no config and no container engine, and it leaves nothing in olab's state directory.
 [Build a stack with the editor](../../build-your-own-lab/stack-editor.md) walks through it.
 

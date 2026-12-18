@@ -1,12 +1,12 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-"""The stack editor: what someone can pick, and the bundle their choices become.
+"""The stack editor: what someone can pick, and the bundle or spec file their choices become.
 
 This module knows which components a stack may have, what each one brings in, how small it
 may be and which version it runs. `form` tells the page. The other functions take the
 page's choices:
 
-    {"provider": "compose", "name": "opennms", "store": "victoriametrics",
+    {"provider": "compose", "name": "my-stack", "store": "victoriametrics",
      "components": ["minion"], "sizes": {"core": {"cpu": 2, "memory": 6}}}
 
 `components` holds the picked options, `sizes` the CPUs and GiB that differ from the
@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from ipaddress import IPv4Network
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+import yaml
 
 from olab.allocate import allocate_bundle
 from olab.compose import bundle_ports, check_spec, render_bundle
@@ -92,7 +94,7 @@ _PARTS: dict[str, _Part] = {
     "victoriametrics": _Part(
         kind="victoriametrics",
         label="VictoriaMetrics",
-        about="Keeps metrics for 30 days",
+        about="Keeps metrics for 30 days, or for 1 day in an olab lab",
         group="store",
         version=_VICTORIAMETRICS,
         cpu=1,
@@ -158,7 +160,7 @@ def form() -> dict[str, Any]:
     """What the page offers, as JSON data: the providers, a stack name and the parts."""
     return {
         "providers": [_PROVIDER],
-        "name": "opennms",
+        "name": "my-stack",
         "components": [
             {
                 "id": key,
@@ -213,8 +215,8 @@ def _size(sizes: dict[str, Any], key: str) -> dict[str, Any]:
     return {"cpu": out["cpu"], "memory": f"{out['memory']}Gi"}
 
 
-def stack_spec(choices: dict[str, Any]) -> Spec:
-    """The choices as a spec that the compose provider accepts."""
+def _spec_data(choices: dict[str, Any]) -> dict[str, Any]:
+    """The choices as the content of a spec file."""
     if choices.get("provider") != _PROVIDER:
         raise SpecError("provider", f"must be {_PROVIDER}")
     name = choices.get("name")
@@ -234,24 +236,37 @@ def stack_spec(choices: dict[str, Any]) -> Spec:
         raise SpecError("sizes", "must be a mapping")
     picked = _picked(choices)
     in_use = dict.fromkeys(net for key in picked for net in _PARTS[key].networks or ())
-    spec = parse_spec(
-        {
-            "olab": 2,
-            "name": name,
-            "components": {
-                key: {
-                    "kind": _PARTS[key].kind,
-                    "version": _PARTS[key].version,
-                    "resources": _size(sizes, key),
-                    "networks": list(_PARTS[key].networks or in_use),
-                }
-                for key in picked
-            },
+    return {
+        "olab": 2,
+        "name": name,
+        "components": {
+            key: {
+                "kind": _PARTS[key].kind,
+                "version": _PARTS[key].version,
+                "resources": _size(sizes, key),
+                "networks": list(_PARTS[key].networks or in_use),
+            }
+            for key in picked
         },
-        Path(),
-    )
+    }
+
+
+def stack_spec(choices: dict[str, Any]) -> Spec:
+    """The choices as a spec that the compose provider accepts."""
+    spec = parse_spec(_spec_data(choices), Path())
     check_spec(spec)
     return spec
+
+
+def spec_file(choices: dict[str, Any]) -> str:
+    """The text of a spec file that `olab up` runs as a lab with the same components.
+
+    The lab is not the bundle: it has the ports, passwords and settings of every Compose lab.
+    """
+    name = stack_spec(choices).name
+    # None puts the resources and the networks on one line each, as the catalog has them.
+    data = yaml.safe_dump(_spec_data(choices), sort_keys=False, default_flow_style=None)
+    return f"# Run it with: olab up -f {name}.yml --provider {_PROVIDER}\n---\n{data}"
 
 
 def preview(choices: dict[str, Any]) -> str:
