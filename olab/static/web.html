@@ -36,14 +36,13 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
-  margin: 0;
-  padding: 24px clamp(16px, 4vw, 40px);
   background: var(--ground);
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-header {
+.page-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -131,7 +130,6 @@ a.open {
   text-decoration: none;
   white-space: nowrap;
 }
-a.open + a.open { margin-left: 0; }
 a.open:hover { border-color: var(--focus); }
 a.open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .empty code { color: var(--ink); }
@@ -160,17 +158,68 @@ rect.group { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharra
 .card .name { font-size: 14px; font-weight: 700; fill: var(--ink); }
 .card .kind { font-size: 12px; fill: var(--muted); }
 .card .size { font-size: 12px; fill: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* The page without any deployment: an empty flask and the two steps to a first one. */
+.none { display: grid; justify-items: center; padding: clamp(24px, 8vh, 80px) 0; text-align: center; }
+.none svg { color: var(--line); }
+.none h2 { margin: 20px 0 4px; font-size: 22px; letter-spacing: -0.01em; }
+.none > p { margin: 0; color: var(--muted); }
+.none ol { display: grid; gap: 12px; width: min(100%, 520px); margin: 28px 0 0; padding: 0; list-style: none; counter-reset: step; text-align: left; }
+.none li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  counter-increment: step;
+}
+.none li::before {
+  content: counter(step);
+  grid-row: span 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ground);
+  font-weight: 700;
+}
+.none h3 { margin: 3px 0 0; font-size: 15px; }
+.none li p { margin: 0; color: var(--muted); }
+.none .action { justify-self: start; margin-top: 8px; padding: 6px 12px; border-radius: 6px; background: var(--focus); color: var(--surface); font-weight: 600; text-decoration: none; }
+.none .action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.none .ssh { margin-top: 8px; }
+.none p a { color: var(--focus); }
 </style>
 </head>
 <body>
-<header>
-  <h1 id="title">olab</h1>
+<div class="content">
+<div class="page-head">
+  <h1 id="title">Deployments</h1>
   <span class="meta" id="meta"></span>
   <label class="picker">Deployment <select id="picker"></select></label>
-  <a class="open" href="/setup">Host config</a>
-  <a class="open" href="/editor">Stack editor</a>
-</header>
+</div>
 <p class="notice" id="notice"></p>
+<section class="none" id="none" hidden>
+  <!-- The glass of the logo's flask, without the machines in it. -->
+  <svg width="96" height="96" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M5 1h6v1h-6z M6 2h1v3h-1z M9 2h1v3h-1z M5 5h1v2h-1z M10 5h1v2h-1z M4 7h1v2h-1z M11 7h1v2h-1z M3 9h1v2h-1z M12 9h1v2h-1z M2 11h1v2h-1z M13 11h1v2h-1z M1 13h1v1h-1z M14 13h1v1h-1z M1 14h14v1h-14z"/></svg>
+  <h2>No deployments yet</h2>
+  <p>A lab shows up here once olab has built it.</p>
+  <ol>
+    <li>
+      <h3>Set up a provider</h3>
+      <p>Tell olab where to build labs: Docker on this machine, Proxmox, KVM or vSphere.</p>
+      <a class="action" href="/setup">Open Provider Configuration</a>
+    </li>
+    <li>
+      <h3>Build a lab</h3>
+      <p>Run <code>olab up</code> with a lab spec. The <a href="/editor">Editor</a> makes one for you.</p>
+      <div class="ssh"><code id="first-up">olab up -f my-stack.yml</code><button type="button" id="copy-up">Copy</button></div>
+    </li>
+  </ol>
+</section>
 <main>
   <div class="diagram" id="diagram"></div>
   <aside id="details" hidden></aside>
@@ -185,6 +234,7 @@ rect.group { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-dasharra
     </table>
   </div>
 </section>
+</div>
 <script>
 "use strict";
 const SVG = "http://www.w3.org/2000/svg";
@@ -436,16 +486,7 @@ function showDetails(h) {
     const code = html("code", h.ssh);
     const btn = html("button", "Copy");
     btn.type = "button";
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(h.ssh);
-        btn.textContent = "Copied";
-      } catch {
-        getSelection().selectAllChildren(code);
-        btn.textContent = "Press Ctrl+C";
-      }
-      setTimeout(() => { btn.textContent = "Copy"; }, 1500);
-    });
+    copies(btn, code);
     wrap.append(code, btn);
     aside.append(wrap);
   }
@@ -539,6 +580,20 @@ function showApps(name) {
   }));
 }
 
+// Make `btn` copy the text of `code`, and select that text where the clipboard is closed.
+function copies(btn, code) {
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      btn.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(code);
+      btn.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+  });
+}
+
 function showEmpty(message) {
   model = null;
   $("apps").hidden = true;
@@ -558,15 +613,15 @@ async function load() {
     o.value = d.name;
     return o;
   }));
-  if (!list.length) {
-    $("title").textContent = "olab";
+  // Without a deployment the page is the way to a first one, and nothing else.
+  const none = !list.length;
+  $("none").hidden = !none;
+  document.querySelector("main").hidden = picker.parentElement.hidden = none;
+  if (none) {
+    $("apps").hidden = true;
     $("notice").textContent = "";
-    picker.parentElement.hidden = true;
-    const c = html("code", "olab up -f <spec>");
-    showEmpty(["There are no deployments yet. Run ", c, ", then reload this page."]);
     return;
   }
-  picker.parentElement.hidden = false;
   let name = decodeURIComponent(location.hash.slice(1));
   if (!list.some(d => d.name === name)) name = list[0].name;
   picker.value = name;
@@ -593,6 +648,7 @@ async function load() {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && focus) toggle(null); });
 $("picker").addEventListener("change", e => { location.hash = encodeURIComponent(e.target.value); });
 window.addEventListener("hashchange", load);
+copies($("copy-up"), $("first-up"));
 load().catch(err => showEmpty([`Cannot reach the olab web server: ${err.message}`]));
 </script>
 </body>

@@ -37,7 +37,7 @@ export VSPHERE_PASSWORD='the password'
 olab web
 ```
 
-Open the `/setup` URL it prints and pick vSphere in the Host step.
+Open the URL it prints, click Provider Configuration and pick vSphere in the Host step.
 The steps are Host, Password, SSH access, Placement, Networks, Template and Save.
 Each step checks your values against vCenter.
 Warnings about a missing folder and template are expected before step 3.

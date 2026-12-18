@@ -38,7 +38,7 @@ olab --version
 olab web
 ```
 
-Open the `/setup` URL it prints and pick KVM in the Host step.
+Open the URL it prints, click Provider Configuration and pick KVM in the Host step.
 The steps are Host, SSH access, Pool, Networks, Image and Save.
 Each step checks your values against the host.
 Warnings about a missing base image, and about a libvirt network olab is to create, are expected before step 3.

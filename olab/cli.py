@@ -53,7 +53,7 @@ from olab.tofu import (
     sync_tofu_root,
     tofu_root,
 )
-from olab.web import DEFAULT_PORT, WebServer, list_deployments
+from olab.web import DEFAULT_PORT, WebServer
 
 # The VM resource of each provider root, for a targeted apply of the gateway.
 VM_RESOURCES = {
@@ -760,21 +760,12 @@ def _stop(signum, frame):
     raise KeyboardInterrupt
 
 
-def _needs_setup() -> bool:
-    """Whether olab web should open the setup page: no usable config, or no deployment yet."""
-    try:
-        load_config()
-    except ConfigError:
-        return True
-    return not list_deployments(state_root())
-
-
 def cmd_web(args, runner: Runner) -> int:
     if args.name:
         _existing_dir(args.name)
         page = f"/#{args.name}"
     else:
-        page = "/setup" if _needs_setup() else "/"
+        page = "/"
     server = WebServer(args.bind, args.port, state_root(), runner=runner)
     print(f"olab web: http://127.0.0.1:{server.server_address[1]}{page}", flush=True)
     # olab is PID 1 in the container, where SIGTERM has no default action.

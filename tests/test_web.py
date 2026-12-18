@@ -805,13 +805,13 @@ def test_setup_template_none_or_several(setup_server, fake_api, resources, messa
     assert body == {"template_vm_id": None, "message": message}
 
 
-def test_web_opens_setup_without_config(lab, capsys, monkeypatch):
+def test_web_opens_the_deployments_without_config(lab, capsys, monkeypatch):
     lab["cfg_path"].unlink()
     monkeypatch.setattr(WebServer, "serve_forever", lambda self: None)
     monkeypatch.setattr("olab.cli.signal.signal", lambda *a: None)
     assert cli.main(["web", "--port", "0"]) == 0
     line = capsys.readouterr().out.strip()
-    assert re.fullmatch(r"olab web: http://127\.0\.0\.1:\d+/setup", line), line
+    assert re.fullmatch(r"olab web: http://127\.0\.0\.1:\d+/", line), line
 
 
 def test_setup_check_host_without_endpoint_fails(setup_server):
@@ -1426,13 +1426,41 @@ def test_editor_works_without_config_or_state(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-def test_editor_page_is_linked(server):
-    pages = {p: _get(server + p)[2].decode() for p in ("/", "/setup", "/editor")}
-    assert 'href="/editor"' in pages["/"]
-    assert 'href="/editor"' in pages["/setup"]
-    assert 'href="/"' in pages["/editor"]
-    assert 'href="/setup"' in pages["/editor"]
-    assert "<title>olab stack editor</title>" in pages["/editor"]
+NAV = {"/": "Deployments", "/editor": "Editor", "/setup": "Provider Configuration"}
+
+
+@pytest.mark.parametrize("path", NAV)
+def test_every_page_has_the_header_and_navbar(server, path):
+    page = _get(server + path)[2].decode()
+    links = re.findall(
+        r'<a href="([^"]+)"( aria-current="page")?>.*?<span>(.*?)</span>', page, re.S
+    )
+    assert {href: label for href, _, label in links} == NAV
+    assert [href for href, current, _ in links if current] == [path]
+    assert page.count("<header") == page.count("<h1") == 1
+    assert "<span>OpenLab</span>" in page
+    assert page.startswith("<!doctype html>")
+
+
+def test_header_shows_the_logo_of_the_website(server):
+    logo = (ROOT / "website" / "static" / "img" / "logo.svg").read_text()
+    page = _get(server + "/")[2].decode()
+    drawing = re.findall(r' d="([^"]+)"', logo)
+    assert len(drawing) == 3
+    assert all(f'd="{path}"' in page for path in drawing)
+
+
+def test_deployments_page_shows_the_empty_flask(server):
+    """Without a deployment, the page draws the glass of the logo's flask."""
+    logo = (ROOT / "website" / "static" / "img" / "logo.svg").read_text()
+    glass = re.search(r'fill="#dbe1ea"[^>]*d="([^"]+)"', logo)[1]
+    page = _get(server + "/")[2].decode()
+    assert page.count(f'd="{glass}"') == 2  # in the header logo and on the empty page
+    assert 'href="/setup">Open Provider Configuration</a>' in page
+
+
+def test_editor_page_title(server):
+    assert "<title>olab stack editor</title>" in _get(server + "/editor")[2].decode()
 
 
 def test_editor_page_holds_no_stack_facts(server):

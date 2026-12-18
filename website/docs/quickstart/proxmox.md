@@ -37,7 +37,7 @@ export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 olab web
 ```
 
-Open the `/setup` URL it prints and pick Proxmox VE in the Host step.
+Open the URL it prints, click Provider Configuration and pick Proxmox VE in the Host step.
 The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Save.
 Each step checks your values against the node.
 Save writes `~/.config/olab/config.yml`.

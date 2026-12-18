@@ -38,13 +38,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
-  margin: 0;
-  padding: 24px clamp(16px, 4vw, 40px);
   background: var(--ground);
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-header {
+.page-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -54,18 +52,6 @@ header {
 h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .meta { color: var(--muted); overflow-wrap: anywhere; }
 .meta b { color: var(--ink); font-weight: 600; }
-a.open {
-  margin-left: auto;
-  display: inline-block;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--ink);
-  text-decoration: none;
-  white-space: nowrap;
-}
-a.open + a.open { margin-left: 0; }
-a.open:hover { border-color: var(--focus); }
 .notice {
   margin: 0 0 16px;
   padding: 8px 12px;
@@ -82,7 +68,7 @@ main {
   gap: 24px;
   align-items: start;
 }
-@media (max-width: 680px) {
+@media (max-width: 860px) {
   main { grid-template-columns: minmax(0, 1fr); }
   #rail ol { display: flex; flex-wrap: wrap; gap: 6px; }
   #rail li { margin: 0; }
@@ -228,12 +214,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 </style>
 </head>
 <body>
-<header>
-  <h1>olab setup</h1>
+<div class="content">
+<div class="page-head">
+  <h1>Provider configuration</h1>
   <span class="meta" id="meta"></span>
-  <a class="open" href="/">Deployments</a>
-  <a class="open" href="/editor">Stack editor</a>
-</header>
+</div>
 <p class="notice" id="notice" role="alert"></p>
 <main>
   <nav id="rail" aria-label="Setup steps">
@@ -529,13 +514,16 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
     </section>
 
     <section data-step="save" hidden>
-      <h2 tabindex="-1">Save and next steps</h2>
-      <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost; the diff shows it.</p>
-      <pre id="diff"></pre>
-      <div class="row">
-        <button type="button" class="primary" id="save">Save</button>
+      <h2 tabindex="-1" id="save-title">Save</h2>
+      <!-- Shown while the file would change: the diff and the Save button. -->
+      <div id="pending" hidden>
+        <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost, as the diff shows.</p>
+        <pre id="diff"></pre>
+        <div class="row">
+          <button type="button" class="primary" id="save">Save</button>
+        </div>
       </div>
-      <ul class="results" id="save-result"></ul>
+      <ul class="results" id="save-result" aria-live="polite"></ul>
       <div class="after" id="after" hidden>
         <h3>Next</h3>
         <p data-provider="proxmox">Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
@@ -571,6 +559,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
     </div>
   </div>
 </main>
+</div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -1340,19 +1329,40 @@ async function onCheck() {
 
 // ---- save and after ----
 
+// The Save step has two states. While the file would change, it shows the diff, Save and Back.
+// Once the file holds the checked values, saved now or before, it says so and shows what to
+// run next, with nothing left to press on this step.
 async function planSave() {
-  $("diff").textContent = "Building the diff…";
-  $("save").disabled = true;
+  $("save-title").textContent = "Save";
+  $("pending").hidden = true;
+  $("after").hidden = true;
+  $("save-result").replaceChildren(plainItem("Comparing with the config file…"));
   const current = still("save");
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: true });
   if (!current()) return;
-  if (d === null) {
-    $("diff").textContent = "";
+  $("save-result").replaceChildren();
+  if (d === null) return;
+  if (!d.changed && !d.error) {
+    ready("Every check passed, and the config file already holds these values.");
     return;
   }
-  $("diff").textContent = d.changed ? d.diff : "The file already holds these values. Save writes nothing.";
+  $("save-title").textContent = "Review and save";
+  $("diff").textContent = d.diff || "";
+  $("pending").hidden = false;
   if (d.error) notice(`${d.error.path ? d.error.path + ": " : ""}${d.error.message}`);
   $("save").disabled = Boolean(d.error);
+}
+
+// The file holds the checked values: say so in `message` and show the next steps.
+function ready(message) {
+  $("save-title").textContent = "Your config is ready";
+  $("pending").hidden = true;
+  $("nav").hidden = true;
+  $("save-result").replaceChildren(resultItem({ status: "pass", message }));
+  state.status.save = "pass";
+  state.checked.save = true;
+  renderRail();
+  showCommands();
 }
 
 function showCommands() {
@@ -1373,14 +1383,9 @@ async function onSave() {
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: false });
   $("save").disabled = false;
   if (d === null || !current()) return;
-  const text = d.written
+  ready(d.written
     ? d.backup ? `Saved. The old file is kept as ${d.backup}.` : "Saved."
-    : "Nothing changed. The file already holds these values.";
-  $("save-result").replaceChildren(resultItem({ status: "pass", message: text }));
-  state.status.save = "pass";
-  state.checked.save = true;
-  renderRail();
-  showCommands();
+    : "Nothing changed. The config file already holds these values.");
 }
 
 async function onTemplate() {

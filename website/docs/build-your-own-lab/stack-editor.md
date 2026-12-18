@@ -23,7 +23,7 @@ Use it to try out OpenNMS on your own machine.
 olab web
 ```
 
-Open `http://127.0.0.1:8480/editor`, or click Stack editor on any page of [`olab web`](../reference/commands/web.md).
+Open `http://127.0.0.1:8480/editor`, or click Editor in the navbar on any page of [`olab web`](../reference/commands/web.md).
 
 | Component | In the stack | What it brings in |
 |---|---|---|

@@ -25,13 +25,16 @@ olab web [<name>] [--port <port>] [--bind <address>]
 It prints the URL to open and serves the page until you press Ctrl-C.
 It blocks the shell, so run other olab commands in a second one.
 
-Which page the URL names depends on what exists:
+The URL names the lab view at `/`, `http://127.0.0.1:8480/` by default, which opens on the first deployment or on the one you name.
+The navbar on every page leads to the others:
 
-- Without a name and with no usable config, or with no deployment yet, it is the setup wizard at `/setup`, `http://127.0.0.1:8480/setup` by default.
-- With a deployment, it is the lab view at `/`, opened on the first deployment or on the one you name.
+| Navbar | Page | URL |
+|---|---|---|
+| Deployments | [The lab view](#the-lab-view) | `/` |
+| Editor | [The stack editor](#the-stack-editor) | `/editor` |
+| Provider Configuration | [The setup wizard](#the-setup-wizard) | `/setup` |
 
-The [stack editor](#the-stack-editor) is at `/editor`.
-Every page is always served and links to the others.
+Without a config, start with Provider Configuration.
 
 ### Who can reach the page
 
@@ -62,7 +65,7 @@ A dashed box labelled External Access frames the outside bar, and one labelled I
 Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.
-The Host config link in the header opens the setup wizard in edit mode, prefilled from the config, on the first step whose check fails.
+Provider Configuration in the navbar opens the setup wizard in edit mode, prefilled from the config, on the first step whose check fails.
 
 Below the diagram, an Applications table lists the lab's web apps with their URL and login.
 The rows follow the URLs in the [endpoints file](endpoints.md), through the gateway or the monitoring VM.
@@ -148,6 +151,7 @@ Check template then looks for the template and saves its name in the config.
 
 Save writes `~/.config/olab/config.yml`.
 When the file exists, Save shows the diff first and keeps the old file next to it as `config.yml.<timestamp>`.
+When the file already holds the checked values, the step says the config is ready and shows only the next steps.
 The wizard rewrites the file, so comments in it are lost.
 Save keeps the file's `default_provider`, so editing another hypervisor does not change what a plain `olab up` targets.
 

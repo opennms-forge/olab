@@ -297,8 +297,17 @@ def _config() -> Config | None:
         return None
 
 
-def _page(name: str = "web.html") -> bytes:
-    return resources.files("olab").joinpath(f"static/{name}").read_bytes()
+# The pages by their URL path. The navbar in shell.html links to each.
+PAGES = {"/": "web.html", "/editor": "editor.html", "/setup": "setup.html"}
+
+
+def _page(path: str) -> bytes:
+    """The page at the URL `path`, with the shared header and the navbar that marks it."""
+    static = resources.files("olab").joinpath("static")
+    shell = static.joinpath("shell.html").read_text(encoding="utf-8")
+    shell = shell.replace(f'<a href="{path}">', f'<a href="{path}" aria-current="page">')
+    page = static.joinpath(PAGES[path]).read_text(encoding="utf-8")
+    return page.replace("<body>\n", f"<body>\n{shell}", 1).encode()
 
 
 def _value(raw: Any, provider: str, key: str) -> Any:
@@ -388,12 +397,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         root = self.server.root
-        if path == "/":
-            self._send(HTTPStatus.OK, _page(), "text/html; charset=utf-8")
-        elif path == "/setup":
-            self._send(HTTPStatus.OK, _page("setup.html"), "text/html; charset=utf-8")
-        elif path == "/editor":
-            self._send(HTTPStatus.OK, _page("editor.html"), "text/html; charset=utf-8")
+        if path in PAGES:
+            self._send(HTTPStatus.OK, _page(path), "text/html; charset=utf-8")
         elif path == EDITOR_API:
             self._json(editor.form())
         elif path == SETUP_API:
