@@ -70,8 +70,8 @@ It exits 2 when no deployment has that name, or when the deployment has no endpo
 ## Examples
 
 ```sh
-olab endpoints core-single
-olab endpoints core-single --format yaml
+olab endpoints core
+olab endpoints core --format yaml
 ```
 
 ## See also

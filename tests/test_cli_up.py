@@ -987,7 +987,7 @@ def test_up_compose_twice_reuses_allocation(lab):
 def test_up_compose_refuses_gateway_spec(lab, capsys):
     compose_lab(lab)
     r = engine_runner()
-    spec = ROOT / "catalog" / "core-kafka-gateway.yml"
+    spec = ROOT / "catalog" / "vm-minion-gw.yml"
     assert cli.main(["up", "-f", str(spec), "--provider", "compose"], runner=r) == 2
     assert r.calls == []
     assert "components.gw.kind" in capsys.readouterr().err

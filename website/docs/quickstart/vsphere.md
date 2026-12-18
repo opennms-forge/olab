@@ -65,8 +65,8 @@ Set its name as `template` and create the VM folder by hand.
 ## 4. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml --provider vmware
-olab endpoints core-single
+olab up -f /opt/olab/catalog/core.yml --provider vmware
+olab endpoints core
 ```
 
 `olab up` runs its [checks](../reference/commands/check.md#vsphere) first, then creates the VMs and configures them.
@@ -79,7 +79,7 @@ Your jump host is the SSH jump host.
 ## 5. Tear it down
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 This destroys the VMs, removes the deployment state and frees its addresses.

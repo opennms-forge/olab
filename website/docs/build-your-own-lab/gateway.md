@@ -11,7 +11,7 @@ A gateway has no `networks`.
 It sits on the lab's mgmt network and its outside network only.
 
 Use one when the lab must not sit on your mgmt network, or when the lab's web apps should answer on one address.
-[`core-kafka-gateway`](catalog.md#core-kafka-gateway) in the catalog is a whole lab with one.
+[`vm-minion-gw`](catalog.md#vm-minion-gw) in the catalog is a whole lab with one.
 
 ## What changes in the lab
 

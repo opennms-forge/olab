@@ -229,7 +229,7 @@ def test_check_compose_refuses_a_spec_compose_cannot_run(lab, capsys):
     """As for a spec that does not load: the refusal, and no probe of the engine."""
     lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
     r = FakeRunner(stdout={"docker": fake_engine()})
-    spec = ROOT / "catalog" / "core-kafka-gateway.yml"
+    spec = ROOT / "catalog" / "vm-minion-gw.yml"
     assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 2
     assert "components.gw.kind" in capsys.readouterr().err
     assert r.calls == []

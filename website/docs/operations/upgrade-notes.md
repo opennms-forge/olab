@@ -4,11 +4,28 @@ sidebar_position: 2
 
 # Upgrade notes
 
-## 0.14.0: Compose catalog labs run Horizon 37
+## 0.14.0: new catalog names, and Compose labs run Horizon 37
 
-The Compose catalog specs run Horizon 37.0.0, like the VM specs.
-Bring a running Horizon 36 Compose lab down with `olab down` before you bring up the new spec.
-Its volumes hold the Horizon 36 configuration and database, and an upgrade in place is not tested.
+The catalog specs have [new names](../build-your-own-lab/catalog.md#names) that say where a lab can run:
+
+| Before | Now |
+| --- | --- |
+| `core-single`, `compose-core-single` | `core` |
+| `core-minion-kafka`, `compose-minion-kafka` | `minion` |
+| `compose-flows` | `flows-sentinel` |
+| `core-kafka-monitor` | `vm-minion-monitor` |
+| `core-kafka-gateway` | `vm-minion-gw` |
+| `core-sentinel-flows` | `vm-flows-sentinel-gw` |
+
+A running lab keeps its old name, and a new spec brings up a second lab next to it.
+Bring the old one down by name, for example `olab down core-single`.
+
+`core` and `minion` have the same small sizes on VMs as on Compose.
+The Core gets 2 CPUs and 6 GiB, where the VM specs gave it 4 CPUs and 16 GiB.
+To keep the old sizes, copy the spec and raise its `resources`.
+
+The specs that run on Compose now use Horizon 37.0.0, like the VM specs.
+An upgrade of a Horizon 36 Compose lab in place is not tested.
 
 ## 0.13.0: VM labs run Horizon 37
 

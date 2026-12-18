@@ -10,7 +10,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "compose-check.py"
-SPECS = sorted(p.stem for p in (ROOT / "catalog").glob("compose-*.yml"))
+# In the order the script checks them: by file name.
+SPECS = [p.stem for p in sorted((ROOT / "catalog").glob("*.yml")) if not p.stem.startswith("vm-")]
 # The smallest and the largest stack of the editor, checked after the catalog.
 BUNDLES = ["bundle-small", "bundle-full"]
 
@@ -40,7 +41,7 @@ def run(tmp_path, exit_code=0, catalog=ROOT / "catalog"):
     return r, out, calls
 
 
-def test_renders_and_validates_every_compose_catalog_spec(tmp_path):
+def test_renders_and_validates_every_catalog_spec_compose_runs(tmp_path):
     assert len(SPECS) >= 3
     r, out, calls = run(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -75,12 +76,12 @@ def test_fails_on_a_spec_olab_up_refuses(tmp_path):
     catalog.mkdir()
     for name in SPECS:
         data = yaml.safe_load((ROOT / "catalog" / f"{name}.yml").read_text())
-        if name == "compose-core-single":
+        if name == "core":
             data["post_deploy"] = ["extra.yml"]
         (catalog / f"{name}.yml").write_text(yaml.safe_dump(data))
     r, _, calls = run(tmp_path, catalog=catalog)
     assert r.returncode == 1
-    assert "compose-core-single: post_deploy[0]:" in r.stderr
+    assert "core: post_deploy[0]:" in r.stderr
     assert len(calls) == len(SPECS + BUNDLES) - 1, "the other projects are still checked"
 
 

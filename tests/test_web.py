@@ -652,7 +652,7 @@ def test_setup_page_has_vmware_blocks(server):
     assert b"vmware: [" in body
     assert b"VSPHERE_PASSWORD" in body
     assert b"olab prepare --provider vmware" in body
-    assert b"olab up -f catalog/core-single.yml --provider vmware" in body
+    assert b"olab up -f catalog/core.yml --provider vmware" in body
     assert b"a machine of yours on the management network" in body
 
 

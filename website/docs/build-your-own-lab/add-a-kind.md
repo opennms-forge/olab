@@ -182,7 +182,8 @@ When you added wiring in step 4, add a bullet to the Wiring section of the same 
 Skip this step when no ready-made lab uses the kind.
 
 1. Write `catalog/<name>.yml`, with the file name matching the spec's `name`.
-2. Copy it unchanged to `tests/fixtures/<name>.yml`.
+   [Catalog names](catalog.md#names) describes how to pick one.
+2. Add its row to the table in `catalog/README.md`.
 3. Add a section to the [catalog page](catalog.md) that names `catalog/<name>.yml`.
 
 ## 7. Verify

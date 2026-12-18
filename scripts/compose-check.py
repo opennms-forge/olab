@@ -4,7 +4,8 @@
 """Validate the projects olab writes with Compose: the catalog's labs and the editor's stacks.
 
 Usage: compose-check.py CATALOG OUT
-Renders every compose-*.yml of CATALOG and refuses each spec `olab up` would refuse.
+Renders every spec of CATALOG that runs on Compose, skipping the vm-* specs, which run on VMs
+only, and refuses each spec `olab up` would refuse.
 Writes every other lab to OUT/<name>/ (compose.yml and .env), and unpacks the smallest and
 the largest stack of the editor to OUT/bundle-small/ and OUT/bundle-full/. Then runs
 `docker compose config -q` in each.
@@ -60,7 +61,9 @@ def main(catalog: Path, out: Path) -> int:
         # Through the loader, so the provider gets the defaults a `compose: {}` config gets.
         (state / "config.yml").write_text("providers:\n  compose: {}\n")
         provider = load_config(state / "config.yml").provider("compose")
-        for path in sorted(catalog.glob("compose-*.yml")):
+        for path in sorted(catalog.glob("*.yml")):
+            if path.stem.startswith("vm-"):
+                continue
             spec = load_spec(path)
             try:
                 check_spec(spec)

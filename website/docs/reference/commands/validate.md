@@ -20,7 +20,7 @@ olab validate -f <spec>
 
 ## What it does
 
-It loads the [spec](../lab-specs/index.md) the way `olab up` does and prints the lab name and its number of VMs, such as `core-single: 3 nodes`.
+It loads the [spec](../lab-specs/index.md) the way `olab up` does and prints the lab name and its number of VMs, such as `core: 3 nodes`.
 It reads no config and contacts no host, so it works before a hypervisor is set up.
 It does not check that the `post_deploy` playbooks exist.
 `olab up` does that.
@@ -36,7 +36,7 @@ olab: error: lab.yml: components.core.resources.memory: '16G': G is a decimal un
 ## Examples
 
 ```sh
-olab validate -f /opt/olab/catalog/core-single.yml
+olab validate -f /opt/olab/catalog/core.yml
 olab validate -f lab.yml
 ```
 

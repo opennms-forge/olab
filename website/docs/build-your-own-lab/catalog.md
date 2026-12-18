@@ -10,74 +10,81 @@ The [lab spec reference](../reference/lab-specs/index.md) lists every field.
 The olab image carries every spec under `/opt/olab/catalog/`, so the in-image path works from any directory.
 
 ```sh
-olab validate -f /opt/olab/catalog/core-single.yml
-olab up -f /opt/olab/catalog/core-single.yml
+olab validate -f /opt/olab/catalog/core.yml
+olab up -f /opt/olab/catalog/core.yml
 ```
 
 Run `olab up` again to re-apply a spec, for example after changing a version or `vars`.
 Changing the components, their `count` or their networks needs `olab down` first.
 
-## core-single
+## Names
 
-`catalog/core-single.yml` runs PostgreSQL 18, OpenNMS Horizon Core 37.0.0 and the nl6 network simulator.
+The [table in the repository](https://code.no42.org/no42/olab/src/branch/main/catalog/README.md) lists the CPUs, memory and disk of every spec.
+
+A name is `[vm-|compose-]<lab>[-<extra>]`.
+The prefix tells you where the lab can run:
+
+| Name starts with | Runs on |
+| --- | --- |
+| no prefix | VMs and Compose |
+| `vm-` | VMs only: Proxmox, KVM or vSphere |
+| `compose-` | Compose only |
+
+The lab is `core`, `minion` or `flows`, and an extra is one thing added to it.
+Every lab has nl6, so no name mentions it.
+
+The specs without a prefix have the smallest sizes that work on both.
+For a load test, copy the spec and raise its `resources`.
+
+## core
+
+`catalog/core.yml` runs PostgreSQL 18, OpenNMS Horizon Core 37.0.0 and the nl6 network simulator.
 It is the lab the quickstarts bring up.
+The Core gets 2 CPUs and 6 GiB, PostgreSQL and nl6 1 CPU and 1 GiB each.
+On Compose the Core serves its web UI over plain HTTP, published on 127.0.0.1 only.
 
-## core-minion-kafka
+## core-victoria
 
-`catalog/core-minion-kafka.yml` adds Kafka and a Minion.
-Core and Minion talk over Kafka on their own network, and the Minion reaches the nl6 devices at a remote site.
+`catalog/core-victoria.yml` adds VictoriaMetrics to `core`.
+The Core writes its time series there instead of to RRD files.
+It gets the Prometheus remote write plugin from its GitHub release, so the Core needs internet access.
+
+## minion
+
+`catalog/minion.yml` adds Kafka and a Minion to `core`.
+Core and Minion talk over Kafka on their own network.
+The Minion reaches the nl6 devices at a remote site, the Core does not.
 The lab comes up connected but empty.
 Create a requisition in the `minion` location to start polling.
 
-## core-kafka-monitor
+## flows
 
-`catalog/core-kafka-monitor.yml` adds a monitoring VM to that lab.
+`catalog/flows.yml` adds Elasticsearch and VictoriaMetrics to `minion`.
+The Minion receives flows and hands them to Kafka, and the Core persists them to Elasticsearch.
+The Core writes its time series to VictoriaMetrics, with the same plugin as `core-victoria`.
+Elasticsearch runs as a single node without the OpenNMS drift plugin.
+To send flows, create nl6 devices that export to the Minion's `sim` address on port 9999.
+
+## flows-sentinel
+
+`catalog/flows-sentinel.yml` adds a Sentinel to `flows`.
+The Sentinel alone persists the flows to Elasticsearch, and the Core only reads them.
+Everything else is the same, so the two labs show what a Sentinel changes.
+
+## vm-minion-monitor
+
+`catalog/vm-minion-monitor.yml` adds a monitoring VM to `minion`, with bigger VMs.
 It serves Grafana, Prometheus, Pyroscope and, for what the lab has, OpenNMS, nl6, Kafka and pgAdmin.
 All of them sit behind one HTTPS address on the mgmt network.
 
-## core-kafka-gateway
+## vm-minion-gw
 
-`catalog/core-kafka-gateway.yml` is the same lab with a gateway.
+`catalog/vm-minion-gw.yml` is the same lab with a gateway.
 The lab sits on its own isolated mgmt network and everything enters through the gateway.
 It needs an `outside` network in the provider config, see [Add a gateway](gateway.md).
 
-## core-sentinel-flows
+## vm-flows-sentinel-gw
 
-`catalog/core-sentinel-flows.yml` is a lab for a small flow benchmark.
-It runs PostgreSQL, Kafka, Elasticsearch, VictoriaMetrics, a Core, one Sentinel, one Minion, nl6, a monitoring VM and a gateway.
-The Minion receives flows and hands them to Kafka, and the Sentinel alone persists them to Elasticsearch.
-The Core reads flows from Elasticsearch and writes its time series to VictoriaMetrics.
-Elasticsearch 8.18.2 runs without the OpenNMS drift plugin, which the pinned `stub_elasticsearch` role does not install.
-The ten VMs take 25 vCPU, 57 GiB of memory and 340 GiB of disk.
-Like `core-kafka-gateway`, it needs an `outside` network in the provider config, see [Add a gateway](gateway.md).
-
-## compose-core-single
-
-`catalog/compose-core-single.yml` runs the `core-single` lab as containers on the `compose` provider.
-It is sized for a laptop: the Core gets 2 CPUs and 6 GiB, PostgreSQL and nl6 1 CPU and 1 GiB each.
-The Core serves its web UI over plain HTTP, published on 127.0.0.1 only.
-The [Compose quickstart](../quickstart/compose.md) brings it up.
-
-## compose-minion-kafka
-
-`catalog/compose-minion-kafka.yml` runs the `core-minion-kafka` lab as containers on the `compose` provider.
-Kafka gets 1 CPU and 2 GiB, the Minion 1 CPU and 4 GiB.
-The rest is sized as in `compose-core-single`.
-The lab takes 14 GiB of memory.
-Give the engine 16 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
-The Minion reaches the nl6 devices, the Core does not.
-Create a requisition in the `minion` location to start polling.
-
-## compose-flows
-
-`catalog/compose-flows.yml` runs the `core-sentinel-flows` lab as containers on the `compose` provider, without the monitoring VM and the gateway.
-The Minion receives flows and hands them to Kafka, and the Sentinel alone persists them to Elasticsearch.
-The Core reads flows from Elasticsearch and writes its time series to VictoriaMetrics.
-Elasticsearch runs as a single node without security and without the OpenNMS drift plugin.
-The Core gets 2 CPUs and 5 GiB.
-The Minion and the Sentinel get 1 CPU and 4 GiB each, Kafka and Elasticsearch 1 CPU and 2 GiB each.
-Every other container gets 1 CPU and 1 GiB.
-The lab takes 20 GiB of memory.
-Give the engine 22 GiB, as the [Compose quickstart](../quickstart/compose.md#before-you-start) explains.
-The Core downloads the Prometheus remote write plugin from its GitHub release on first start, so the engine needs internet access.
-To send flows, create nl6 devices that export to the Minion's `sim` address on port 9999.
+`catalog/vm-flows-sentinel-gw.yml` is a lab for a small flow benchmark.
+It is `flows-sentinel` with bigger VMs, a monitoring VM and a gateway.
+Like `vm-minion-gw`, it needs an `outside` network in the provider config.

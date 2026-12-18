@@ -9,7 +9,7 @@ Record each run in the History table at the end.
 
 - [ ] `make check` passes on the release commit.
 - [ ] In `ansible/requirements.yml`, the `labmonkeys.nl6` pin is the commit SHA of an nl6 release tag, with the tag in the trailing comment.
-- [ ] In `catalog/core-single.yml`, the nl6 component version is that nl6 release.
+- [ ] In every `catalog/*.yml`, the nl6 component version is that nl6 release.
 - [ ] `website/docs/operations/known-limitations.md` still lists the KVM libvirt SSH host-key limitation.
 - [ ] Your config has a section for the provider under test, `PROXMOX_VE_API_TOKEN` is exported for Proxmox, and `VSPHERE_PASSWORD` for vSphere.
 - [ ] `jq` is installed on the controller, for step 6.
@@ -58,7 +58,7 @@ Run every step with `--provider $P` if it is not your default.
    Save.
    In a second shell, run the `export` line for `VSPHERE_PASSWORD` and `olab prepare --provider vmware` as the page prints them.
    Press Check template and confirm it saves the template name.
-   The next step runs `olab up -f catalog/core-single.yml --provider vmware` with this config.
+   The next step runs `olab up -f catalog/core.yml --provider vmware` with this config.
 
    Stop `olab web`.
    Keep the written config and the second shell for the rest of the run.
@@ -70,14 +70,14 @@ Run every step with `--provider $P` if it is not your default.
    Put your own config back after the run.
 3. [ ] Bring up the first lab.
    ```
-   olab up -f catalog/core-single.yml --provider $P
+   olab up -f catalog/core.yml --provider $P
    ```
 4. [ ] Three components are listed: database, core and nl6.
    ```
-   olab endpoints core-single
+   olab endpoints core
    ```
 5. [ ] Create 5 devices through the nl6 API, then poll one from core.
-   Take the nl6 and core mgmt addresses from `olab endpoints core-single`.
+   Take the nl6 and core mgmt addresses from `olab endpoints core`.
    Run the curl from a host that reaches the nl6 mgmt address, for example over the jump host.
    The devices start at `10.42.0.1`.
    ```
@@ -92,11 +92,11 @@ Run every step with `--provider $P` if it is not your default.
    ssh -J <jump_host> <user>@<core mgmt address> snmpget -v2c -c public 10.42.0.1 1.3.6.1.2.1.1.1.0
    ```
 6. [ ] The OpenNMS URL a user gets answers with 200.
-   `core-single` has no gateway or monitoring VM, so OpenNMS answers on the Core's mgmt address over HTTPS with a self-signed certificate.
-   Set `NAME` to the lab's name, `core-single` or your renamed copy.
+   `core` has no gateway or monitoring VM, so OpenNMS answers on the Core's mgmt address over HTTPS with a self-signed certificate.
+   Set `NAME` to the lab's name, `core` or your renamed copy.
    The `olab up` summary prints the URL under the Core line, and the endpoints record it on the `opennms-core` component.
    ```
-   NAME=core-single
+   NAME=core
    URL=$(olab endpoints $NAME | jq -r '.components[] | select(.kind == "opennms-core") | .urls.opennms')
    echo "$URL"
    curl -fsSk -o /dev/null -w '%{http_code}\n' "${URL:?}login.jsp"
@@ -111,7 +111,7 @@ Run every step with `--provider $P` if it is not your default.
    The Applications table has one row, OpenNMS, with `$URL` and login `admin`.
    In a browser that reaches the mgmt subnet, Open loads the OpenNMS login page once the browser accepts the certificate.
 7. [ ] On Proxmox and KVM only, VMs are pinned to a NUMA node.
-   Add a `numa` list to the provider config first, then bring up a fresh `core-single`.
+   Add a `numa` list to the provider config first, then bring up a fresh `core`.
    `olab up` prints a `numa node` line per VM.
    On the host, run these for each VM's QEMU pid.
    `numastat` shows at least 95% of the memory on the printed node.
@@ -125,16 +125,16 @@ Run every step with `--provider $P` if it is not your default.
    The name comes from the spec, so copy the catalog file to a scratch file below the current directory and rename it.
    ```
    mkdir -p scratch
-   sed 's/^name: core-single$/name: core-single-b/' catalog/core-single.yml > scratch/core-single-b.yml
-   olab up -f scratch/core-single-b.yml --provider $P
-   olab endpoints core-single-b
+   sed 's/^name: core$/name: core-b/' catalog/core.yml > scratch/core-b.yml
+   olab up -f scratch/core-b.yml --provider $P
+   olab endpoints core-b
    ```
-   Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show core-single` and `olab show core-single-b`.
+   Compare mgmt and internal addresses, VM ids and VLANs of both deployments with `olab show core` and `olab show core-b`.
    The raw values are in `allocation.json` under `~/.local/share/olab/deployments/<name>/`.
 9. [ ] Tear down both and check nothing is left.
    ```
-   olab down core-single
-   olab down core-single-b
+   olab down core
+   olab down core-b
    ```
    No VMs, volumes, networks or VLANs from either deployment remain on the host.
 
@@ -144,18 +144,18 @@ Run this once per provider, after the steps above.
 Run it from a controller on the provider's mgmt subnet.
 That is the case that broke 0.6.0, where the controller reached the outside address through the router and the replies came back directly over mgmt.
 Set `P` as above and set the provider's `outside` in your config.
-Use a copy of the spec with a different `name:` when `core-kafka-gateway` already exists.
+Use a copy of the spec with a different `name:` when `vm-minion-gw` already exists.
 
-1. [ ] Bring up the gateway variant of `core-kafka-monitor`.
+1. [ ] Bring up the gateway variant of `vm-minion-monitor`.
    ```
-   olab up -f catalog/core-kafka-gateway.yml --provider $P
+   olab up -f catalog/vm-minion-gw.yml --provider $P
    ```
    `olab up` applies the gateway first and prints its outside address and one URL per line.
 2. [ ] Leave the lab idle for more than 100 s, then run `olab up` again.
    The second run must finish.
    This catches a router that drops idle connections.
 3. [ ] Every lab VM reaches the internet through the gateway.
-   Take the addresses from `olab endpoints core-kafka-gateway` and run this on each VM through the gateway.
+   Take the addresses from `olab endpoints vm-minion-gw` and run this on each VM through the gateway.
    ```
    ssh -J olab@<gateway outside address> <user>@<mgmt address> "curl -fsS -o /dev/null -w '%{http_code}\n' https://example.com"
    ```
@@ -169,12 +169,12 @@ Use a copy of the spec with a different `name:` when `core-kafka-gateway` alread
    ```
    ping -c 3 -W 2 <mgmt address>
    ```
-6. [ ] `olab web core-kafka-gateway` shows the gateway lab as recorded.
-   Open the URL it prints, `http://127.0.0.1:8480/#core-kafka-gateway`.
+6. [ ] `olab web vm-minion-gw` shows the gateway lab as recorded.
+   Open the URL it prints, `http://127.0.0.1:8480/#vm-minion-gw`.
    The wrapper listens on 127.0.0.1 only, so on a controller without a browser forward the port with `ssh -L 8480:127.0.0.1:8480 <controller>`.
    Do not set `OLAB_WEB_BIND` for this, because the page serves the lab's passwords.
    Check each item:
-   - [ ] The mgmt bar shows the lab's own mgmt network from `olab show core-kafka-gateway`, not the provider's mgmt subnet.
+   - [ ] The mgmt bar shows the lab's own mgmt network from `olab show vm-minion-gw`, not the provider's mgmt subnet.
    - [ ] Clicking the gateway card shows `ssh olab@<gateway outside address>`, with no `-J`.
    - [ ] An outside bar above mgmt joins the gateway at its outside address and is labelled with the provider's `outside` bridge, network or port group.
    - [ ] A dashed box labelled External Access frames the outside bar.
@@ -187,7 +187,7 @@ Use a copy of the spec with a different `name:` when `core-kafka-gateway` alread
    - [ ] Open starts the app in a new tab.
 7. [ ] Tear it down and check nothing is left.
    ```
-   olab down core-kafka-gateway
+   olab down vm-minion-gw
    ```
    No VMs, volumes, networks or VLANs remain, including the isolated mgmt network.
 

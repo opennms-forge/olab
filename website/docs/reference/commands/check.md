@@ -89,7 +89,7 @@ On the `compose` provider it also exits 2 for a spec that a Compose lab cannot r
 ```sh
 olab check
 olab check --provider vmware
-olab check --provider vmware -f catalog/core-sentinel-flows.yml
+olab check --provider vmware -f catalog/vm-flows-sentinel-gw.yml
 ```
 
 ## See also

@@ -1,0 +1,19 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+olab: 2
+name: core
+description: PostgreSQL, Horizon Core and nl6.
+components:
+  database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
+  core:
+    kind: opennms-core
+    version: "37.0.0"
+    resources:
+      cpu: 2
+      memory: 6Gi
+    networks: [db, sim]
+    routes: [{via: nl6}]
+  nl6: {kind: nl6, version: "0.41.0", resources: {cpu: 1, memory: 1Gi}, networks: [sim]}
+external: {}
+post_deploy: []

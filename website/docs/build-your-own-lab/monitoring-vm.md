@@ -7,7 +7,7 @@ sidebar_position: 4
 A spec may hold one component of kind `monitoring`.
 It is a VM with Grafana, Prometheus, Pyroscope and a Traefik reverse proxy.
 pgAdmin, Kafka and OpenNMS and nl6 links appear when the lab has those components.
-[`core-kafka-monitor`](catalog.md#core-kafka-monitor) in the catalog is a whole lab with one.
+[`vm-minion-monitor`](catalog.md#vm-minion-monitor) in the catalog is a whole lab with one.
 
 ## Add the component
 

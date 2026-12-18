@@ -177,7 +177,7 @@ It exits 2 when you name a deployment that does not exist.
 
 ```sh
 olab web
-olab web core-single
+olab web core
 olab web --port 9000
 ```
 

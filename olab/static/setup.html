@@ -1375,12 +1375,12 @@ function showCommands() {
   if (state.provider === "compose") {
     $("cmds").textContent = "olab check --provider compose\nolab up -f my-stack.yml --provider compose";
   } else if (state.provider === "kvm") {
-    $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core-single.yml --provider kvm";
+    $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core.yml --provider kvm";
   } else if (state.provider === "vmware") {
-    $("cmds").textContent = `export ${secretEnv()}='<password>'\nolab prepare --provider vmware\nolab up -f catalog/core-single.yml --provider vmware`;
+    $("cmds").textContent = `export ${secretEnv()}='<password>'\nolab prepare --provider vmware\nolab up -f catalog/core.yml --provider vmware`;
   } else {
     const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
-    $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
+    $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core.yml`;
   }
   $("after").hidden = false;
 }

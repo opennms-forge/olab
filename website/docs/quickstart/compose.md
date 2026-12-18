@@ -17,8 +17,8 @@ A Compose lab needs no hypervisor.
 - The Docker Compose plugin 2.23.1 or newer on your machine, to [restart a routed service](#restart-a-routed-service) and to run a [kept copy](#keep-the-lab-as-a-compose-project) of a lab.
   olab itself uses the Compose in its image.
 - At least as much memory for the engine as the lab's containers add up to.
-  The containers of `compose-core-single` add up to 8 GiB, those of `compose-minion-kafka` to 14 GiB and those of `compose-flows` to 20 GiB.
-  Give the engine 16 GiB for `compose-minion-kafka` and 22 GiB for `compose-flows`.
+  The containers of `core` add up to 8 GiB, those of `minion` to 14 GiB and those of `flows-sentinel` to 21 GiB.
+  Give the engine 16 GiB for `minion` and 23 GiB for `flows-sentinel`.
   `olab up` compares the memory the engine reports with the lab's sum, and Docker Desktop reports a little less than its configured limit.
   `docker info --format '{{.MemTotal}}'` prints the reported value in bytes.
   On macOS the engine runs in a VM, so raise that VM's memory limit in the settings of your engine's app.
@@ -62,8 +62,8 @@ olab check --provider compose
 ## 3. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/compose-core-single.yml --provider compose
-olab endpoints compose-core-single
+olab up -f /opt/olab/catalog/core.yml --provider compose
+olab endpoints core
 ```
 
 `olab up` checks the engine, the Compose version and the engine's memory first.
@@ -72,12 +72,12 @@ Its summary prints the OpenNMS URL, such as `http://127.0.0.1:18000/opennms/`.
 Open it and log in with `admin`/`admin`.
 olab publishes ports on `127.0.0.1` only, from 18000 to 18999, with a block of 100 per lab, so labs run side by side.
 `olab endpoints` lists every container with its addresses and ports.
-The Compose project is named `olab-compose-core-single`, and an engine app such as Docker Desktop or OrbStack shows it as one project.
+The Compose project is named `olab-core`, and an engine app such as Docker Desktop or OrbStack shows it as one project.
 
 ## 4. Tear it down
 
 ```sh
-olab down compose-core-single
+olab down core
 ```
 
 This removes the containers with their networks and volumes, then the deployment state, and frees the subnets and ports.
@@ -89,7 +89,7 @@ A helper service sets that route in the service's network namespace.
 Restart such a service with Compose, from the lab's compose directory:
 
 ```sh
-cd ~/.local/share/olab/deployments/compose-core-single/compose
+cd ~/.local/share/olab/deployments/core/compose
 docker compose restart core
 ```
 
@@ -110,7 +110,7 @@ It is plain Compose with no bind mounts, so a copy runs without olab.
 Copy it while the lab is up, because `olab down` deletes it:
 
 ```sh
-cp -R ~/.local/share/olab/deployments/compose-core-single/compose ~/my-lab
+cp -R ~/.local/share/olab/deployments/core/compose ~/my-lab
 ```
 
 The copy keeps the project name `olab-<name>` from `compose.yml`.
@@ -166,6 +166,6 @@ olab translates these vars:
 
 ## Next
 
-- Pick a bigger Compose lab from the [catalog](../build-your-own-lab/catalog.md#compose-minion-kafka).
+- Pick a bigger Compose lab from the [catalog](../build-your-own-lab/catalog.md#minion).
 - Read what the `compose` block takes in the [config reference](../reference/configuration/config-file.md#compose).
 - Read [how Compose labs work](../build-your-own-lab/compose-labs.md).

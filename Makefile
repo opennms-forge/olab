@@ -136,14 +136,14 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint docker $(IMAGE):$(IMAGE_TAG) compose version
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint python $(IMAGE):$(IMAGE_TAG) -c "import pyVmomi, requests"
-	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core-single.yml
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core.yml
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 -e OLAB_HOST_USER=smoke --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) sh -c 'ssh -G localhost >/dev/null && test "$$USER" = smoke && test "$$(id -un)" = smoke'
 
 # Runs in the image from `make image` or `make image-smoke`, so the check uses the olab, the catalog
 # and the Compose that users run. The script comes in on stdin and renders into the container's /tmp:
 # a job container that drives the host's Docker cannot bind-mount its own checkout.
 # HOME gives the docker CLI a writable config directory.
-compose-check: ## Validate every compose-*.yml of the image's catalog and the stack editor's bundles with the image's docker compose
+compose-check: ## Validate every spec of the image's catalog that runs on Compose and the stack editor's bundles with the image's docker compose
 	$(DOCKER) run --rm -i $(DOCKER_PLATFORM) -e HOME=/tmp --entrypoint python $(IMAGE):$(IMAGE_TAG) - /opt/olab/catalog /tmp/compose < scripts/compose-check.py
 
 # `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline

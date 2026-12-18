@@ -61,8 +61,8 @@ Then press Check image on the wizard's Summary step to confirm, and stop `olab w
 ## 4. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml --provider kvm
-olab endpoints core-single
+olab up -f /opt/olab/catalog/core.yml --provider kvm
+olab endpoints core
 ```
 
 `olab up` runs its [checks](../reference/commands/check.md#kvm) first, then creates the VMs and configures them.
@@ -75,7 +75,7 @@ The host is the SSH jump host.
 ## 5. Tear it down
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 This destroys the VMs, removes the deployment state and frees its addresses.

@@ -13,10 +13,8 @@ olab validate -f lab.yml
 olab up -f lab.yml
 ```
 
-Catalog specs follow the slug scheme of the [opennms-benchmark deployments](https://github.com/opennms-forge/opennms-benchmark/tree/main/deployments): `<focus>-<shape>`.
-The focus is the component that sets the topology apart, such as `vm`, `mimir` or `es`, or `core` when none does.
-The shape is `single`, `min`, `ha` or `cluster`.
-The file name matches the spec's `name`.
+Pick any `name` for your own spec.
+[Catalog names](catalog.md#names) explains the ones olab ships.
 
 olab offers three hooks, and olab code never changes for one lab.
 [Tune a component](#tune-a-component) shows two of them at work.

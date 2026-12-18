@@ -297,7 +297,7 @@ def test_compose_quickstart_config_needs_no_ssh_keys():
 def test_compose_quickstart_commands_name_the_provider():
     lines = [ln for b in fenced_blocks(COMPOSE_QUICKSTART, "sh") for ln in b.splitlines()]
     ups = [ln for ln in lines if ln.startswith("olab up")]
-    assert ups == ["olab up -f /opt/olab/catalog/compose-core-single.yml --provider compose"]
+    assert ups == ["olab up -f /opt/olab/catalog/core.yml --provider compose"]
 
 
 def test_compose_quickstart_says_what_the_socket_gives():

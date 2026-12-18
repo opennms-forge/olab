@@ -36,7 +36,7 @@ It exits 1 when OpenTofu cannot destroy the VMs.
 The deployment is kept then, with its addresses still reserved:
 
 ```
-olab: error: ...; deployment core-single is kept, fix the cause and re-run `olab down core-single`
+olab: error: ...; deployment core is kept, fix the cause and re-run `olab down core`
 ```
 
 It exits 2 when no deployment has that name.
@@ -45,7 +45,7 @@ It also exits 2 when the config cannot be loaded and the deployment still has VM
 ## Examples
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 ## See also

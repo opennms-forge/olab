@@ -372,9 +372,9 @@ def test_sentinel_with_its_own_database_host_keeps_it(tmp_path):
 
 
 def test_catalog_flow_lab_leaves_flow_persistence_to_the_sentinel(tmp_path):
-    catalog = Path(__file__).parent.parent / "catalog" / "core-sentinel-flows.yml"
+    catalog = Path(__file__).parent.parent / "catalog" / "vm-flows-sentinel-gw.yml"
     spec, alloc, _ = _setup(tmp_path, fixture=catalog)
     hv = host_vars(spec, alloc)
-    core, sentinel = hv["core-sentinel-flows-core"], hv["core-sentinel-flows-sentinel"]
+    core, sentinel = hv["vm-flows-sentinel-gw-core"], hv["vm-flows-sentinel-gw-sentinel"]
     assert core["opennms_core_flow_adapters_enabled"] is False
     assert core["opennms_elastic_flows"] == sentinel["opennms_elastic_flows"]

@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 olab: 2
-name: compose-flows
-description: Flows from nl6 through a Minion and Kafka to a Sentinel and Elasticsearch, time series in VictoriaMetrics, at minimum sizes.
+name: flows-sentinel
+description: Flows from nl6 through a Minion and Kafka to a Sentinel and Elasticsearch, time series in VictoriaMetrics.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
   kafka: {kind: kafka, version: "4.4.0", resources: {cpu: 1, memory: 2Gi}, networks: [msgbus]}
-  elasticsearch: {kind: elasticsearch, version: "8.18.2", resources: {cpu: 1, memory: 2Gi}, networks: [es]}
+  elasticsearch: {kind: elasticsearch, version: "8.18.2", resources: {cpu: 1, memory: 3Gi}, networks: [es]}
   metrics: {kind: victoriametrics, version: "1.155.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
   core:
     kind: opennms-core

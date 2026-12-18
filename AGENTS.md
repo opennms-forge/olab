@@ -9,7 +9,7 @@
 - The Makefile is the ci-standard contract: never edit `mk/` or the root Makefile above the `include` line; olab's targets go below it.
 - `make image-smoke`: build the image for the host and check it.
   `PLATFORM=linux/amd64` checks another platform.
-- `make compose-check`: render every Compose catalog spec in the image and validate it with the image's Compose.
+- `make compose-check`: render every catalog spec that runs on Compose in the image and validate it with the image's Compose.
   It needs the image from `make image` or `make image-smoke` first.
 - `make docs` builds the user docs site from `website/`, and `make docs-serve` previews it.
   Both install the site packages on first use, with `npm ci --ignore-scripts`; `make setup` does not, so jobs that never build the site run no npm.
@@ -46,8 +46,9 @@
   Use documentation addresses in tests and docs.
 - Collections are pinned by commit SHA with the release tag as a trailing comment.
   The nl6 version in every catalog spec must match the `labmonkeys.nl6` pin, and a test checks it.
-- `tests/fixtures/core-single.yml` is a copy of `catalog/core-single.yml`.
-  Change both.
+- Catalog names are `[vm-|compose-]<lab>[-<extra>]`, 20 characters at most.
+  No prefix means the spec runs on VMs and on Compose, and `tests/test_catalog.py` checks each prefix and the table in `catalog/README.md`.
+- The specs in `tests/fixtures/` are test inputs, not copies of the catalog.
 - Proxmox guests name NIC n `ens{18+n}` on q35, with `enp6s*` only as an altname.
   KVM guests name it `enp{n+1}s0`.
 - Every new source file starts with the SPDX header `Apache-2.0` and `Copyright <year> Ronny Trommer <ronny@no42.org>`.

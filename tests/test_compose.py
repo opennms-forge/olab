@@ -83,7 +83,7 @@ def test_lab_output_is_unchanged(tmp_path, fixture):
 
 
 def test_refuses_gateway():
-    assert _refused(load_spec(CATALOG / "core-kafka-gateway.yml")) == "components.gw.kind"
+    assert _refused(load_spec(CATALOG / "vm-minion-gw.yml")) == "components.gw.kind"
 
 
 def test_refuses_measurement(tmp_path):
@@ -280,7 +280,7 @@ def test_accepts_heap_and_location_vars(tmp_path):
 
 
 def test_accepts_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-core-single.yml"))
+    check_spec(load_spec(CATALOG / "core.yml"))
 
 
 def test_project_name_and_networks(tmp_path):
@@ -585,7 +585,7 @@ def test_overlay_files_writable_by_owner(tmp_path):
 
 
 def test_accepts_kafka_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-minion-kafka.yml"))
+    check_spec(load_spec(CATALOG / "minion.yml"))
 
 
 def test_minion_bootstrap_servers(tmp_path):
@@ -709,7 +709,7 @@ def test_route_on_minion(tmp_path):
 
 
 def test_kafka_lab_fits_fourteen_gib():
-    spec = load_spec(CATALOG / "compose-minion-kafka.yml")
+    spec = load_spec(CATALOG / "minion.yml")
     assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 14 * 1024
 
 
@@ -723,12 +723,12 @@ def _with_mimir(d):
 
 
 def test_accepts_flows_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-flows.yml"))
+    check_spec(load_spec(CATALOG / "flows-sentinel.yml"))
 
 
-def test_flows_lab_fits_twenty_gib():
-    spec = load_spec(CATALOG / "compose-flows.yml")
-    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 20 * 1024
+def test_flows_lab_fits_twenty_one_gib():
+    spec = load_spec(CATALOG / "flows-sentinel.yml")
+    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 21 * 1024
 
 
 def test_sentinel_persists_flows_to_es(tmp_path):

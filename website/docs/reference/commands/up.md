@@ -60,7 +60,7 @@ It exits 1 when OpenTofu, Ansible or SSH fails.
 Once the work has started, the deployment is partially created and the message says so:
 
 ```
-olab: error: ...; deployment core-single is partially created; re-run `olab up` or run `olab down core-single`
+olab: error: ...; deployment core is partially created; re-run `olab up` or run `olab down core`
 ```
 
 Fix the cause and run `olab up` again, or remove the lab with [`olab down`](down.md).
@@ -79,7 +79,7 @@ That also applies after a partial failure, so the message there names `olab down
 ## Examples
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml
+olab up -f /opt/olab/catalog/core.yml
 olab up -f lab.yml --provider kvm
 ```
 
