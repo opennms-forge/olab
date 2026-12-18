@@ -6,7 +6,7 @@ This module knows which components a stack may have, what each one brings in, ho
 may be and which version it runs. `form` tells the page. The other functions take the
 page's choices:
 
-    {"provider": "compose", "name": "my-stack", "store": "victoriametrics",
+    {"provider": "compose", "name": "my-stack", "store": "rrd",
      "components": ["minion"], "sizes": {"core": {"cpu": 2, "memory": 6}}}
 
 `components` holds the picked options, `sizes` the CPUs and GiB that differ from the
@@ -56,16 +56,19 @@ class _Part:
     `group` is base (always in), store (exactly one), option (picked) or added (comes with
     a part that needs it). `cpu` and `memory`, in GiB, are the minimum and the default.
     `networks` is None for a part on every network of the stack.
+
+    `kind` is None for a part that the Core brings along. It is a choice on the page and no
+    component of the stack, so it has no version, size or network.
     """
 
-    kind: str
+    kind: str | None
     label: str
     about: str
     group: str
-    version: str
-    cpu: int
-    memory: int
-    networks: tuple[str, ...] | None
+    version: str = ""
+    cpu: int = 0
+    memory: int = 0
+    networks: tuple[str, ...] | None = ()
     needs: tuple[str, ...] = ()
 
 
@@ -90,6 +93,13 @@ _PARTS: dict[str, _Part] = {
         cpu=1,
         memory=1,
         networks=("db",),
+    ),
+    # What a Core without a metric store does.
+    "rrd": _Part(
+        kind=None,
+        label="RRDtool",
+        about="Comes with the Core and needs no extra resources. Keeps metrics for a year.",
+        group="store",
     ),
     "victoriametrics": _Part(
         kind="victoriametrics",
@@ -173,7 +183,7 @@ def form() -> dict[str, Any]:
                 "needs": list(part.needs),
                 "ports": [
                     {"label": f"{part.label} {what}", "port": port}
-                    for what, port in bundle_ports(part.kind).items()
+                    for what, port in (bundle_ports(part.kind) if part.kind else {}).items()
                 ],
             }
             for key, part in _PARTS.items()
@@ -186,7 +196,7 @@ def _group(name: str) -> list[str]:
 
 
 def _picked(choices: dict[str, Any]) -> list[str]:
-    """The ids of every part in the stack, in page order, with what the options need."""
+    """The ids of the stack's components, in page order, with what the options need."""
     store, options = choices.get("store"), choices.get("components", [])
     if store not in _group("store"):
         raise SpecError("store", f"pick one of {_group('store')}")
@@ -194,7 +204,7 @@ def _picked(choices: dict[str, Any]) -> list[str]:
         raise SpecError("components", f"must be a list of {_group('option')}")
     picked = {*_group("base"), store, *options}
     picked |= {need for key in picked for need in _PARTS[key].needs}
-    return [key for key in _PARTS if key in picked]
+    return [key for key, part in _PARTS.items() if key in picked and part.kind]
 
 
 def _size(sizes: dict[str, Any], key: str) -> dict[str, Any]:

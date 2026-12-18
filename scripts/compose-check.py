@@ -29,7 +29,7 @@ from olab.secrets import KEYS
 from olab.spec import SpecError, load_spec
 
 BUNDLES = {
-    "bundle-small": {"store": "victoriametrics"},
+    "bundle-small": {"store": "rrd"},
     "bundle-full": {"store": "mimir", "components": ["minion", "sentinel"]},
 }
 

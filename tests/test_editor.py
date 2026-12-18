@@ -18,10 +18,11 @@ from olab.spec import SpecError, load_spec
 
 ROOT = Path(__file__).parent.parent
 BASE = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
+STORES = ("rrd", "victoriametrics", "mimir")
 OPTIONS = ("minion", "elasticsearch", "sentinel")
 COMBOS = [
     (store, picked)
-    for store in ("victoriametrics", "mimir")
+    for store in STORES
     for n in range(len(OPTIONS) + 1)
     for picked in itertools.combinations(OPTIONS, n)
 ]
@@ -31,13 +32,26 @@ COMBOS = [
 def test_every_combination_builds(store, picked):
     spec = stack_spec({**BASE, "store": store, "components": list(picked)})
     check_spec(spec)
-    want = {"core", "postgresql", store, *picked}
+    want = {"core", "postgresql", *picked}
+    if store != "rrd":
+        want.add(store)
     if "minion" in picked or "sentinel" in picked:
         want.add("kafka")
     if "sentinel" in picked:
         want.add("elasticsearch")
     assert set(spec.components) == want
-    assert spec.components["core"].peers["timeseries"][0] == store
+    # A Core without a store writes RRD files.
+    assert spec.components["core"].peers.get("timeseries", ("rrd",))[0] == store
+
+
+def test_rrd_is_the_default_and_adds_nothing():
+    rows = {c["id"]: c for c in form()["components"]}
+    assert next(i for i, c in rows.items() if c["group"] == "store") == "rrd"
+    assert (rows["rrd"]["cpu"], rows["rrd"]["memory"], rows["rrd"]["ports"]) == (0, 0, [])
+    choices = {**BASE, "store": "rrd"}
+    assert set(stack_spec(choices).components) == {"core", "postgresql"}
+    with _open(archive(choices)) as tar:
+        assert not [n for n in tar.getnames() if "timeseries" in n or "prometheus" in n]
 
 
 @pytest.mark.parametrize(("store", "picked"), COMBOS)
@@ -180,6 +194,7 @@ def test_form():
     assert {i: (c["cpu"], c["memory"]) for i, c in rows.items()} == {
         "core": (2, 4),
         "postgresql": (1, 1),
+        "rrd": (0, 0),
         "victoriametrics": (1, 1),
         "mimir": (1, 1),
         "minion": (1, 1),
@@ -188,12 +203,15 @@ def test_form():
         "kafka": (1, 1),
     }
     # Exact, so a release always builds the same stack. Renovate moves the numbers.
-    for row in rows.values():
+    # RRDtool is part of the Core image, so it has no version of its own.
+    assert rows["rrd"]["version"] == ""
+    for row in (r for i, r in rows.items() if i != "rrd"):
         assert re.fullmatch(r"\d+\.\d+(\.\d+)?", row["version"]), row["id"]
     assert rows["postgresql"]["version"].startswith("18.")
     assert list(rows) == [
         "core",
         "postgresql",
+        "rrd",
         "victoriametrics",
         "mimir",
         "minion",
@@ -204,6 +222,7 @@ def test_form():
     assert {i: c["group"] for i, c in rows.items()} == {
         "core": "base",
         "postgresql": "base",
+        "rrd": "store",
         "victoriametrics": "store",
         "mimir": "store",
         "minion": "option",

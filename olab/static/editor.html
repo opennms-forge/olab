@@ -107,7 +107,7 @@ input[aria-invalid=true] { border-color: var(--fail); box-shadow: 0 0 0 1px var(
 .part label b { margin-right: 4px; }
 .part .version { color: var(--muted); font-variant-numeric: tabular-nums; }
 .part .about { display: block; color: var(--muted); font-size: 12px; }
-.part.out .size { visibility: hidden; }
+.part.sizeless .size { visibility: hidden; }
 .part .error { grid-column: 2 / -1; }
 .size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 
@@ -341,7 +341,8 @@ function draw() {
   for (const part of Object.values(parts)) {
     const row = $(`part-${part.id}`), pick = $(`pick-${part.id}`), by = neededBy(part.id);
     const isIn = ids.includes(part.id);
-    row.classList.toggle("out", !isIn);
+    // A part that comes with the Core has no size of its own.
+    row.classList.toggle("sizeless", !isIn || !part.memory);
     pick.checked = isIn;
     if (part.group === "option") pick.disabled = by.length > 0;
     if (part.group === "added") row.hidden = !isIn;

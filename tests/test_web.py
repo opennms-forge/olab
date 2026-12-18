@@ -1439,7 +1439,7 @@ def test_editor_page_holds_no_stack_facts(server):
     """Versions, ports and components come from the server, so they exist once."""
     page = _get(server + "/editor")[2].decode()
     for part in editor.form()["components"]:
-        assert part["version"] not in page
+        assert not part["version"] or part["version"] not in page
         assert part["about"] not in page
         assert not [p for p in part["ports"] if str(p["port"]) in page]
 

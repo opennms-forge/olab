@@ -14,7 +14,8 @@ Use it to try out OpenNMS on your own machine.
 - `olab web` needs no config and no container engine to serve the editor.
 - The machine that runs the stack needs Docker Compose 2.26.1 or newer, and the memory the page shows.
 - On amd64 that machine needs a CPU with AVX2, see [known limitations](../operations/known-limitations.md).
-- The first start needs internet access, for the images and for the plugin that writes metrics to the store.
+- The first start needs internet access for the images.
+  With VictoriaMetrics or Mimir, the Core also downloads the plugin that writes metrics to the store.
 
 ## 1. Pick the components
 
@@ -28,7 +29,7 @@ Open `http://127.0.0.1:8480/editor`, or click Stack editor on any page of [`olab
 |---|---|---|
 | Core | always | |
 | PostgreSQL | always | |
-| VictoriaMetrics or Mimir | exactly one | |
+| RRDtool, VictoriaMetrics or Mimir | exactly one, RRDtool by default | |
 | Minion | optional | Kafka |
 | Elasticsearch | optional | |
 | Sentinel | optional | Kafka and Elasticsearch |
@@ -38,7 +39,14 @@ Raise the CPUs and the memory in its row.
 The Java heap of the Core, the Minion, the Sentinel, Kafka and Elasticsearch is half of their memory.
 
 The versions are fixed for each olab release, so the same olab always builds the same stack.
-VictoriaMetrics keeps metrics for 30 days.
+
+The time series store decides where the metrics go:
+
+| Store | Runs in | Keeps metrics for |
+|---|---|---|
+| RRDtool | The Core, as files in its data volume | A year, with fewer details as they age |
+| VictoriaMetrics | A container of its own | 30 days |
+| Mimir | A container of its own | No limit |
 
 ## 2. Download and start the stack
 
