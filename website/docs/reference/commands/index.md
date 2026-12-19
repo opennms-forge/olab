@@ -16,7 +16,7 @@ sidebar_label: Overview
 | [`olab down`](down.md) | destroy a deployment and free its addresses |
 | [`olab show`](show.md) | list deployments, or show one |
 | [`olab endpoints`](endpoints.md) | print a deployment's endpoints file |
-| [`olab web`](web.md) | serve the setup wizard, or a page that draws a deployment |
+| [`olab web`](web.md) | serve the setup wizard, a page that draws a deployment, and the stack editor |
 
 `olab --version` prints the version and `olab <command> --help` prints the options of one command.
 

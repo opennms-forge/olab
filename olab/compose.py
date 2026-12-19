@@ -10,21 +10,49 @@ no Ansible role reads it.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from olab.allocate import PORT_BLOCK_SIZE, Allocation, Node
-from olab.endpoints import envelope
+from olab.endpoints import GRAFANA_USER, PGADMIN_EMAIL, envelope
 from olab.files import write_atomic
+from olab.monitoring import (
+    JMX_PORT,
+    opennms_datasources,
+    prometheus_datasource,
+    pyroscope_datasource,
+    store_datasource,
+)
 from olab.run import Runner
-from olab.secrets import ensure_secrets
-from olab.spec import Component, Spec, SpecError, gateway_component, routed_cidr
+from olab.secrets import KEYS, ensure_secrets
+from olab.spec import (
+    Component,
+    Spec,
+    SpecError,
+    check_provider,
+    gateway_component,
+    routed_cidr,
+)
 from olab.wiring import derived_vars, peer_address, routes
+
+
+@dataclass(frozen=True)
+class _Init:
+    """A bash script run once in the node's image, with the node's volumes.
+
+    It must succeed before the node starts. It is on none of the lab's networks, so it
+    names its own `network_mode`. Write `$$` for a literal `$`, as in `_Container`.
+    """
+
+    script: str
+    network_mode: str
+    environment: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -35,15 +63,12 @@ class _Container:
     `files` maps a container path to its content, mounted from an inline config.
     Compose interpolates `$` in content and fields: write `$$` for a literal one.
     `volumes` maps a volume name, unique within the node, to its container path.
-    `init` holds the service keys of a one-shot run of the same image with the same
-    volumes, which must succeed before the node starts. It is on none of the lab's
-    networks, so it sets its own `network_mode`.
     """
 
     fields: dict[str, Any]
     files: dict[str, str] = field(default_factory=dict)
     volumes: dict[str, str] = field(default_factory=dict)
-    init: dict[str, Any] | None = None
+    init: _Init | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +85,14 @@ class _Recipe:
     starts_after: tuple[str, ...] = ()
     # The component vars translated on compose, each with the keys of its mapping.
     vars: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The rest applies to a bundle only, see `render_bundle`.
+    # Container ports a bundle publishes on the same host port, by what answers there.
+    bundle_ports: dict[str, int] = field(default_factory=dict)
+    # The container directory that holds all of the recipe's `files`, and the directory
+    # under the node's own that a bundle mounts there, "" for the node's own.
+    config_dir: tuple[str, str] = ("", "")
+    # What a bundle changes on the container.
+    bundle: Callable[[_Container], _Container] = lambda part: part
 
 
 def _properties(props: dict[str, Any]) -> str:
@@ -120,8 +153,8 @@ sed -i -E '/<queue name="(Netflow-5|Netflow-9|IPFIX|SFlow)"/,/<\/queue>/ {
 }' /opt/opennms/etc/telemetryd-configuration.xml
 """
 
-# The release the opennms_core role installs: a test holds this to the pinned role's
-# opennms_remotewrite_version.
+# Horizon 37 ships this release of the remote write plugin; Horizon 36 needs the
+# download. The opennms_core role no longer downloads it, so this pin stands alone.
 _REMOTEWRITE_VERSION = "2.2.0"
 # The sha256 of that release's .kar. A version bump changes both.
 _REMOTEWRITE_SHA256 = "258e674214d5e13962c899c835b69a710b3b4cc93487544622241b96515cc97e"
@@ -198,6 +231,14 @@ def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) ->
     # opennms_core role's default workaround for CVE-2026-114938. Options from the spec
     # come last, so HotSpot lets them win.
     opts += ["-XX:MaxMetaspaceSize=512m", "-XX:-UseBASE64Intrinsics"]
+    env = {}
+    if "profiles" in comp.peers:
+        # The entrypoint starts the JVM itself, so bin/opennms's PYROSCOPE_AGENT_ENABLED
+        # does nothing here. The agent reads the rest from the environment.
+        opts.append("-javaagent:/opt/opennms/agent/pyroscope-agent.jar")
+        server = peer_address(alloc, comp.peers["profiles"])
+        env["PYROSCOPE_APPLICATION_NAME"] = comp.kind.name
+        env["PYROSCOPE_SERVER_ADDRESS"] = f"http://{server}:{_PYROSCOPE_PORT}"
     if "ADDITIONAL_MANAGER_OPTIONS" in jvm:
         opts.append(jvm["ADDITIONAL_MANAGER_OPTIONS"])
     return _Container(
@@ -212,6 +253,8 @@ def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) ->
                 "JAVA_TOOL_OPTIONS": (
                     f"-Dopennms.postgresql.maxVersion={_major(db.version) + 1}.0"
                 ),
+                **_jmx_exporter(spec, alloc, node),
+                **env,
             },
             "healthcheck": {
                 "test": [
@@ -232,15 +275,14 @@ def _opennms_core(spec: Spec, alloc: Allocation, comp: Component, node: Node) ->
         },
         files=overlay,
         volumes=volumes,
-        init={
-            "network_mode": init_network,
-            "entrypoint": ["/bin/bash", "-c"],
-            "command": [init_script],
-            "environment": {
+        init=_Init(
+            script=init_script,
+            network_mode=init_network,
+            environment={
                 "POSTGRES_PASSWORD": _secret("postgres_password"),
                 "OPENNMS_DATASOURCE_DB_PASSWORD": _secret("opennms_datasource_db_password"),
             },
-        },
+        ),
     )
 
 
@@ -266,6 +308,7 @@ def _opennms_minion(spec: Spec, alloc: Allocation, comp: Component, node: Node) 
                 # The image only does so when asked, and on 50000 by default.
                 "FLOWS_LISTENER_ENABLED": "true",
                 "FLOWS_PORT": "9999",
+                **_jmx_exporter(spec, alloc, node),
             },
             "healthcheck": {
                 "test": ["CMD", "/health.sh"],
@@ -325,6 +368,7 @@ def _kafka(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Conta
 
 
 _SENTINEL_CONTROLLER = "opennms_sentinel_controller"
+_SENTINEL_ETC = "/opt/sentinel-etc-overlay"
 
 # The flow adapters the opennms_sentinel role configures by default, by file suffix:
 # the queue and the adapter class.
@@ -348,7 +392,7 @@ def _opennms_sentinel(spec: Spec, alloc: Allocation, comp: Component, node: Node
     # A location from the spec replaces the default, the component name.
     controller = {**derived[_SENTINEL_CONTROLLER], **_spec_var(comp, _SENTINEL_CONTROLLER)}
     heap = f"{comp.size.memory_mib // 2}m"
-    overlay = "/opt/sentinel-etc-overlay"
+    overlay = _SENTINEL_ETC
     kafka = _properties(derived["opennms_sentinel_kafka"])
     # The files the opennms_sentinel role writes. The entrypoint copies the overlay into
     # etc last, so these win over the image's defaults.
@@ -383,6 +427,7 @@ def _opennms_sentinel(spec: Spec, alloc: Allocation, comp: Component, node: Node
                 "JAVA_MAX_MEM": heap,
                 # The opennms_sentinel role's default workaround for CVE-2026-114938.
                 "JAVA_OPTS": "-XX:-UseBASE64Intrinsics",
+                **_jmx_exporter(spec, alloc, node),
             },
             "healthcheck": {
                 "test": ["CMD", "/health.sh"],
@@ -515,6 +560,215 @@ def _nl6(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Contain
     )
 
 
+# The file of the 37.0.0 image without its comments, but listening on every address: the
+# image's shell answers inside the container only. The overlay replaces the whole file.
+_SENTINEL_SHELL = """sshPort = 8301
+sshHost = 0.0.0.0
+sshIdleTimeout = 1800000
+sshRealm = karaf
+sshRole = ssh
+sftpEnabled = false
+hostKey = $${karaf.etc}/host.key
+completionMode = GLOBAL
+disableLogout = false
+disableEofExit = false
+"""
+
+
+def _open_sentinel_shell(part: _Container) -> _Container:
+    shell = {f"{_SENTINEL_ETC}/org.apache.karaf.shell.cfg": _SENTINEL_SHELL}
+    return replace(part, files={**part.files, **shell})
+
+
+def _keep_30_days(part: _Container) -> _Container:
+    flag = "-retentionPeriod="
+    command = [f"{flag}30d" if a.startswith(flag) else a for a in part.fields["command"]]
+    return replace(part, fields={**part.fields, "command": command})
+
+
+def _reach(viewer: Node, target: Node) -> str | None:
+    """The address `viewer` reaches `target` at, on the first network they share, or None."""
+    net = next((n for n in viewer.internal if n in target.internal), None)
+    return None if net is None else str(target.internal[net])
+
+
+def _kind_nodes(spec: Spec, alloc: Allocation, *kinds: str) -> list[Node]:
+    return [n for n in alloc.nodes if spec.components[n.component].kind.name in kinds]
+
+
+# The `app` label Prometheus gives the JMX metrics of each OpenNMS kind, as on a VM.
+_JMX_APPS = {"opennms-core": "core", "opennms-minion": "minion", "opennms-sentinel": "sentinel"}
+_PYROSCOPE_PORT = 4040
+
+
+def _jmx_exporter(spec: Spec, alloc: Allocation, node: Node) -> dict[str, str]:
+    """The environment that has an OpenNMS image's entrypoint start the JMX exporter.
+
+    It answers on JMX_PORT, and only when a prometheus reaches the node.
+    """
+    if not any(_reach(p, node) for p in _kind_nodes(spec, alloc, "prometheus")):
+        return {}
+    return {"PROM_JMX_EXPORTER_ENABLED": "true", "PROM_JMX_EXPORTER_PORT": str(JMX_PORT)}
+
+
+def _wget(url: str) -> dict[str, Any]:
+    """A healthcheck that asks `url` inside the container, for images that carry wget."""
+    return {
+        "test": ["CMD", "wget", "-q", "-O", "/dev/null", url],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "2m",
+        "start_interval": "2s",
+    }
+
+
+def _peer_url(spec: Spec, alloc: Allocation, comp: Component, role: str, port: str) -> str:
+    """http://address:port of the component's peer for `role`, its first node.
+
+    The recipe's ports win, as in the endpoints: the Core serves plain HTTP on 8980 here.
+    """
+    kind = spec.components[comp.peers[role][0]].kind
+    number = {**kind.ports, **_RECIPES[kind.name].ports}[port]
+    return f"http://{peer_address(alloc, comp.peers[role])}:{number}"
+
+
+def _grafana(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    peers = comp.peers
+    sources: list[dict[str, Any]] = []
+    env = {"GF_SECURITY_ADMIN_PASSWORD": _secret("grafana_admin_password")}
+    files = {}
+    if "core" in peers:
+        sources += opennms_datasources(f"{_peer_url(spec, alloc, comp, 'core', 'web')}/opennms")
+        # The OpenNMS app ships the OpenNMS datasources. Grafana downloads it on the first
+        # start, and the app must be switched on.
+        env["GF_INSTALL_PLUGINS"] = "opennms-opennms-app"
+        files["/etc/grafana/provisioning/plugins/opennms.yml"] = yaml.safe_dump(
+            {
+                "apiVersion": 1,
+                "apps": [{"type": "opennms-opennms-app", "org_id": 1, "disabled": False}],
+            }
+        )
+    if "prometheus" in peers:
+        sources.append(prometheus_datasource(_peer_url(spec, alloc, comp, "prometheus", "web")))
+    if "profiles" in peers:
+        sources.append(pyroscope_datasource(_peer_url(spec, alloc, comp, "profiles", "web")))
+    if "timeseries" in peers:
+        store = spec.components[peers["timeseries"][0]]
+        url = f"{_peer_url(spec, alloc, comp, 'timeseries', 'http')}/prometheus"
+        sources.append(store_datasource(store.kind.name, url))
+    files["/etc/grafana/provisioning/datasources/olab.yml"] = yaml.safe_dump(
+        {"apiVersion": 1, "datasources": sources}, sort_keys=False
+    )
+    return _Container(
+        fields={"environment": env, "healthcheck": _wget("http://localhost:3000/api/health")},
+        files=files,
+        volumes={"data": "/var/lib/grafana"},
+    )
+
+
+def _prometheus(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    def job(name: str, kinds: tuple[str, ...], port: int, **labels: str) -> dict[str, Any]:
+        static = [
+            {"targets": [f"{addr}:{port}"], "labels": {"instance": n.hostname, **labels}}
+            for n in _kind_nodes(spec, alloc, *kinds)
+            if (addr := _reach(node, n))
+        ]
+        return {"job_name": name, "static_configs": static}
+
+    jobs = [
+        {
+            "job_name": "prometheus",
+            "static_configs": [
+                {"targets": ["localhost:9090"], "labels": {"instance": node.hostname}}
+            ],
+        },
+        *(job("jmx", (kind,), JMX_PORT, app=app) for kind, app in _JMX_APPS.items()),
+        job("victoriametrics", ("victoriametrics",), 8428),
+        job("mimir", ("mimir",), 8080),
+        job("pyroscope", ("pyroscope",), _PYROSCOPE_PORT),
+        job("grafana", ("grafana",), 3000),
+    ]
+    # One jmx job holds the targets of every OpenNMS kind, as on a VM.
+    jmx = [c for j in jobs if j["job_name"] == "jmx" for c in j["static_configs"]]
+    jobs = [j for j in jobs if j["job_name"] != "jmx" and j["static_configs"]]
+    if jmx:
+        jobs.insert(1, {"job_name": "jmx", "static_configs": jmx})
+    config = {"global": {"scrape_interval": "15s"}, "scrape_configs": jobs}
+    return _Container(
+        fields={"healthcheck": _wget("http://localhost:9090/-/ready")},
+        files={"/etc/prometheus/prometheus.yml": yaml.safe_dump(config, sort_keys=False)},
+        volumes={"data": "/prometheus"},
+    )
+
+
+def _pyroscope(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    # The image has no shell and no wget, so the service has no healthcheck.
+    return _Container(
+        fields={
+            # Arguments replace the image's CMD, so the bundled config file is named again.
+            "command": ["-config.file=/etc/pyroscope/config.yaml", "-usage-stats.enabled=false"],
+        },
+        volumes={
+            "data": "/data",
+            "compactor": "/data-compactor",
+            "metastore": "/data-metastore",
+        },
+    )
+
+
+def _kafbat(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    broker = spec.components[comp.peers["broker"][0]]
+    address = peer_address(alloc, comp.peers["broker"])
+    port = comp.kind.ports["web"]
+    return _Container(
+        fields={
+            "environment": {
+                "KAFKA_CLUSTERS_0_NAME": spec.name,
+                "KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS": f"{address}:{broker.kind.ports['broker']}",
+                # Not the image's 8080, which nl6 takes in a bundle.
+                "SERVER_PORT": str(port),
+            },
+            "healthcheck": _wget(f"http://localhost:{port}/actuator/health"),
+        }
+    )
+
+
+_PGADMIN_DIR = "/etc/olab-pgadmin"
+
+
+def _pgadmin(spec: Spec, alloc: Allocation, comp: Component, node: Node) -> _Container:
+    db = spec.components[comp.peers["database"][0]]
+    port = comp.kind.ports["web"]
+    # pgAdmin reads the file on its first start, as on the monitoring VM.
+    servers = {
+        "Servers": {
+            "1": {
+                "Name": spec.name,
+                "Group": "Servers",
+                "Host": peer_address(alloc, comp.peers["database"]),
+                "Port": db.kind.ports["postgresql"],
+                "MaintenanceDB": "postgres",
+                "Username": "postgres",
+                "SSLMode": "prefer",
+            }
+        }
+    }
+    return _Container(
+        fields={
+            "environment": {
+                "PGADMIN_DEFAULT_EMAIL": PGADMIN_EMAIL,
+                "PGADMIN_DEFAULT_PASSWORD": _secret("pgadmin_admin_password"),
+                "PGADMIN_LISTEN_PORT": str(port),
+                "PGADMIN_SERVER_JSON_FILE": f"{_PGADMIN_DIR}/servers.json",
+            },
+            "healthcheck": _wget(f"http://localhost:{port}/misc/ping"),
+        },
+        files={f"{_PGADMIN_DIR}/servers.json": json.dumps(servers, indent=2) + "\n"},
+        volumes={"data": "/var/lib/pgadmin"},
+    )
+
+
 _RECIPES: dict[str, _Recipe] = {
     "postgresql": _Recipe(image="postgres:{version}", container=_postgresql),
     "opennms-core": _Recipe(
@@ -528,6 +782,8 @@ _RECIPES: dict[str, _Recipe] = {
                 {"JAVA_HEAP_SIZE", "JAVA_INITIAL_HEAP_SIZE", "ADDITIONAL_MANAGER_OPTIONS"}
             )
         },
+        bundle_ports={"web UI": 8980, "Karaf shell": 8101},
+        config_dir=("/opt/opennms-etc-overlay", "etc"),
     ),
     "opennms-minion": _Recipe(
         image="opennms/minion:{version}",
@@ -536,6 +792,8 @@ _RECIPES: dict[str, _Recipe] = {
         # As on a VM, where site.yml installs the Minions after the Core.
         starts_after=("opennms-core",),
         vars={_MINION_CONTROLLER: frozenset({"location"})},
+        bundle_ports={"Karaf shell": 8201},
+        config_dir=("/opt/minion-etc-overlay", "etc"),
     ),
     "opennms-sentinel": _Recipe(
         image="opennms/sentinel:{version}",
@@ -545,23 +803,77 @@ _RECIPES: dict[str, _Recipe] = {
         # the database schema.
         starts_after=("opennms-core",),
         vars={_SENTINEL_CONTROLLER: frozenset({"location"})},
+        bundle_ports={"Karaf shell": 8301},
+        config_dir=(_SENTINEL_ETC, "etc"),
+        bundle=_open_sentinel_shell,
     ),
-    "kafka": _Recipe(image="apache/kafka:{version}", container=_kafka),
+    "kafka": _Recipe(
+        image="apache/kafka:{version}",
+        container=_kafka,
+        config_dir=("/mnt/shared/config", ""),
+    ),
     "elasticsearch": _Recipe(
         image="docker.elastic.co/elasticsearch/elasticsearch:{version}",
         container=_elasticsearch,
         ports={"http": 9200},
+        bundle_ports={"API": 9200},
     ),
     # The release tags carry a v, the spec's version does not.
     "victoriametrics": _Recipe(
         image="victoriametrics/victoria-metrics:v{version}",
         container=_victoriametrics,
         ports={"http": 8428},
+        bundle=_keep_30_days,
     ),
-    "mimir": _Recipe(image="grafana/mimir:{version}", container=_mimir, ports={"http": 8080}),
+    "mimir": _Recipe(
+        image="grafana/mimir:{version}",
+        container=_mimir,
+        ports={"http": 8080},
+        config_dir=("/etc/mimir", ""),
+    ),
     # The release tags carry a v, the spec's version does not.
     "nl6": _Recipe(
-        image="ghcr.io/labmonkeys-space/nl6:v{version}", container=_nl6, ports={"api": 8080}
+        image="ghcr.io/labmonkeys-space/nl6:v{version}",
+        container=_nl6,
+        ports={"api": 8080},
+        bundle_ports={"API": 8080},
+    ),
+    # The apps of the monitoring VM, with the images its role pins.
+    "grafana": _Recipe(
+        image="docker.io/grafana/grafana:{version}",
+        container=_grafana,
+        ports={"web": 3000},
+        bundle_ports={"web UI": 3000},
+        config_dir=("/etc/grafana/provisioning", "provisioning"),
+    ),
+    # The release tags carry a v, the spec's version does not.
+    "prometheus": _Recipe(
+        image="quay.io/prometheus/prometheus:v{version}",
+        container=_prometheus,
+        ports={"web": 9090},
+        bundle_ports={"web UI": 9090},
+        config_dir=("/etc/prometheus", ""),
+    ),
+    "pyroscope": _Recipe(
+        image="docker.io/grafana/pyroscope:{version}",
+        container=_pyroscope,
+        ports={"web": _PYROSCOPE_PORT},
+        bundle_ports={"web UI": _PYROSCOPE_PORT},
+    ),
+    "kafbat": _Recipe(
+        image="ghcr.io/kafbat/kafka-ui:v{version}",
+        container=_kafbat,
+        ports={"web": 8081},
+        waits_for=("broker",),
+        bundle_ports={"web UI": 8081},
+    ),
+    "pgadmin": _Recipe(
+        image="docker.io/dpage/pgadmin4:{version}",
+        container=_pgadmin,
+        ports={"web": 5050},
+        waits_for=("database",),
+        bundle_ports={"web UI": 5050},
+        config_dir=(_PGADMIN_DIR, ""),
     ),
 }
 
@@ -612,15 +924,10 @@ def check_spec(spec: Spec) -> None:
         raise SpecError(
             "post_deploy[0]", "the compose provider runs no Ansible, so it cannot run playbooks"
         )
+    check_provider(spec, "compose")
     for comp in spec.components.values():
         base = f"components.{comp.name}"
-        recipe = _RECIPES.get(comp.kind.name)
-        if recipe is None:
-            raise SpecError(
-                f"{base}.kind",
-                f"{comp.kind.name!r} is not available on the compose provider, "
-                f"use one of {sorted(_RECIPES)}",
-            )
+        recipe = _RECIPES[comp.kind.name]
         # The helper services of node k are k-init and k-route, k-route-2, ... Node keys
         # are the component name or name-NN, so this keeps every service name unique.
         if _HELPER_SUFFIX.search(comp.name):
@@ -746,35 +1053,33 @@ def _route_helpers(node: Node, hops: list[tuple[str, str]]) -> dict[str, dict[st
     return out
 
 
-def render_project(
-    spec: Spec, alloc: Allocation, secrets: dict[str, str]
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """Return the Compose document for a spec that passed `check_spec`, and its `.env`.
+# How one node's volumes, files and init script appear in the project: the keys they add
+# to its service, and the keys of its init service, None without an init.
+_Placement = Callable[[Node, _Container], tuple[dict[str, Any], dict[str, Any] | None]]
 
-    The document names the project `olab-<deployment>`, gives each node one service with
-    the allocation's fixed addresses, and publishes ports on 127.0.0.1 only. It refers to
-    each secret as `${KEY}`, the key upper-cased; the `.env` mapping holds the values.
+
+def _document(
+    spec: Spec,
+    alloc: Allocation,
+    name: str,
+    parts: dict[str, _Container],
+    place: _Placement,
+    ports: dict[str, list[str]],
+) -> dict[str, Any]:
+    """The Compose document named `name` with the containers `parts`, by node key.
+
+    Each node gets one service with the allocation's fixed addresses, its limits, and the
+    order its recipe asks for. `ports` holds the `ports` of each service that has some.
     """
     services: dict[str, dict[str, Any]] = {}
-    configs: dict[str, dict[str, str]] = {}
     volumes: dict[str, dict] = {}
-    ports = published(spec, alloc)
     hops = routes(spec, alloc)
-    # Built first: a node's depends_on looks at whether its peers have a healthcheck.
-    parts: dict[str, _Container] = {}
-    for node in alloc.nodes:
-        comp = spec.components[node.component]
-        parts[node.key] = _RECIPES[comp.kind.name].container(spec, alloc, comp, node)
     for node in alloc.nodes:
         comp = spec.components[node.component]
         recipe = _RECIPES[comp.kind.name]
         part = parts[node.key]
         image = recipe.image.format(version=comp.version)
-        mounts = [
-            {"type": "volume", "source": f"{node.key}-{name}", "target": target}
-            for name, target in part.volumes.items()
-        ]
-        volumes.update((m["source"], {}) for m in mounts)
+        volumes.update((_volume(node, name), {}) for name in part.volumes)
         # The components whose services must be up before this node starts: healthy, or
         # started for an image that has no way to check its health.
         before = [comp.peers[role][0] for role in recipe.waits_for if role in comp.peers]
@@ -788,12 +1093,9 @@ def render_project(
             for name in before
             for peer in _nodes(alloc, name)
         }
-        if part.init is not None:
-            services[f"{node.key}-init"] = {
-                "image": image,
-                **part.init,
-                "volumes": mounts,
-            }
+        placed, init = place(node, part)
+        if init is not None:
+            services[f"{node.key}-init"] = {"image": image, **init}
             depends_on[f"{node.key}-init"] = {"condition": "service_completed_successfully"}
         service: dict[str, Any] = {
             "image": image,
@@ -806,41 +1108,159 @@ def render_project(
                 }
             },
             **part.fields,
+            **placed,
         }
-        if mounts:
-            service["volumes"] = mounts
-        if part.files:
-            service["configs"] = []
-            for target, content in part.files.items():
-                # The whole path, so two files with one basename keep their own config.
-                name = node.key + target.replace("/", "_")
-                configs[name] = {"content": content}
-                # The Core's entrypoint copies the overlay into etc keeping the mode, and
-                # its installer refuses an etc file it cannot write. Compose mounts 0444 by
-                # default. A string keeps the octal mode readable in compose.yml.
-                service["configs"].append({"source": name, "target": target, "mode": "0644"})
         if depends_on:
             service["depends_on"] = depends_on
         if node.key in ports:
-            service["ports"] = [
-                f"127.0.0.1:{ports[node.key][name]}:{container}"
-                for name, container in recipe.ports.items()
-            ]
+            service["ports"] = ports[node.key]
         services[node.key] = service
         services.update(_route_helpers(node, hops[node.hostname]))
     doc: dict[str, Any] = {
-        "name": f"olab-{spec.name}",
+        "name": name,
         "services": services,
         "networks": {
-            name: {"ipam": {"config": [{"subnet": str(net.cidr)}]}}
-            for name, net in alloc.networks.items()
+            net: {"ipam": {"config": [{"subnet": str(n.cidr)}]}}
+            for net, n in alloc.networks.items()
         },
     }
     if volumes:
         doc["volumes"] = volumes
+    return doc
+
+
+def _volume(node: Node, name: str) -> str:
+    """The project's name for the volume `name` of a node."""
+    return f"{node.key}-{name}"
+
+
+def _parts(spec: Spec, alloc: Allocation) -> dict[str, _Container]:
+    """What the recipe of each node adds to its service, by node key."""
+    return {
+        node.key: _RECIPES[comp.kind.name].container(spec, alloc, comp, node)
+        for node in alloc.nodes
+        for comp in [spec.components[node.component]]
+    }
+
+
+def render_project(
+    spec: Spec, alloc: Allocation, secrets: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return the Compose document for a spec that passed `check_spec`, and its `.env`.
+
+    The document names the project `olab-<deployment>`, gives each node one service with
+    the allocation's fixed addresses, and publishes ports on 127.0.0.1 only. It refers to
+    each secret as `${KEY}`, the key upper-cased; the `.env` mapping holds the values.
+    """
+    configs: dict[str, dict[str, str]] = {}
+
+    def inline(node: Node, part: _Container) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Everything in the one document: olab has no path that the engine could mount."""
+        mounts = [
+            {"type": "volume", "source": _volume(node, name), "target": target}
+            for name, target in part.volumes.items()
+        ]
+        keys: dict[str, Any] = {"volumes": mounts} if mounts else {}
+        if part.files:
+            keys["configs"] = []
+        for target, content in part.files.items():
+            # The whole path, so two files with one basename keep their own config.
+            name = node.key + target.replace("/", "_")
+            configs[name] = {"content": content}
+            # The Core's entrypoint copies the overlay into etc keeping the mode, and
+            # its installer refuses an etc file it cannot write. Compose mounts 0444 by
+            # default. A string keeps the octal mode readable in compose.yml.
+            keys["configs"].append({"source": name, "target": target, "mode": "0644"})
+        if part.init is None:
+            return keys, None
+        return keys, {
+            "network_mode": part.init.network_mode,
+            "entrypoint": ["/bin/bash", "-c"],
+            "command": [part.init.script],
+            "environment": part.init.environment,
+            "volumes": mounts,
+        }
+
+    host = published(spec, alloc)
+    ports = {
+        node.key: [
+            f"127.0.0.1:{host[node.key][name]}:{container}"
+            for name, container in _RECIPES[spec.components[node.component].kind.name].ports.items()
+        ]
+        for node in alloc.nodes
+        if node.key in host
+    }
+    doc = _document(spec, alloc, f"olab-{spec.name}", _parts(spec, alloc), inline, ports)
     if configs:
         doc["configs"] = configs
     return doc, {key.upper(): value for key, value in secrets.items()}
+
+
+def bundle_ports(kind: str) -> dict[str, int]:
+    """The ports a bundle publishes for a component of `kind`, by what answers there.
+
+    Each is the same on the host and in the container. {} for a kind it keeps internal.
+    """
+    recipe = _RECIPES.get(kind)
+    return {} if recipe is None else recipe.bundle_ports
+
+
+def render_bundle(spec: Spec, alloc: Allocation, secrets: dict[str, str]) -> dict[str, str]:
+    """The files of a directory that runs the spec with plain Docker Compose, by path.
+
+    For someone who runs the stack without olab: the config is in files they can edit,
+    mounted from `<node>/`, and the ports are the standard ones, on 127.0.0.1. `.env`
+    holds the secrets, and no other file does. The project has the name of the spec.
+    Takes a spec that passed `check_spec` and an allocation from `allocate_bundle`.
+    """
+    files: dict[str, str] = {}
+
+    def recipe(node: Node) -> _Recipe:
+        return _RECIPES[spec.components[node.component].kind.name]
+
+    def mounted(node: Node, part: _Container) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        container_dir, sub = recipe(node).config_dir
+        host_dir = f"{node.key}/{sub}".rstrip("/")
+        for target, content in part.files.items():
+            files[host_dir + target.removeprefix(container_dir)] = _literal(content)
+        volumes = [f"{_volume(node, name)}:{target}" for name, target in part.volumes.items()]
+        # z lets the containers read the files on a host with SELinux.
+        config = [f"./{host_dir}:{container_dir}:ro,z"] if part.files else []
+        keys = {"volumes": [*volumes, *config]} if volumes or config else {}
+        if part.init is None:
+            return keys, None
+        script = f"{node.key}/init.sh"
+        files[script] = _literal(part.init.script)
+        return keys, {
+            "network_mode": part.init.network_mode,
+            "entrypoint": ["/bin/bash", "/init.sh"],
+            "environment": part.init.environment,
+            "volumes": [*volumes, f"./{script}:/init.sh:ro,z"],
+        }
+
+    parts = _parts(spec, alloc)
+    parts = {node.key: recipe(node).bundle(parts[node.key]) for node in alloc.nodes}
+    ports = {
+        node.key: [f"127.0.0.1:{port}:{port}" for port in recipe(node).bundle_ports.values()]
+        for node in alloc.nodes
+        if recipe(node).bundle_ports
+    }
+    doc = _document(spec, alloc, spec.name, parts, mounted, ports)
+    # Wide enough that no option list is folded over two lines.
+    compose = yaml.safe_dump(doc, sort_keys=False, width=1000)
+    env = {key.upper(): value for key, value in secrets.items()}
+    return {"compose.yml": compose, ".env": _dotenv(env), **files}
+
+
+def _literal(content: str) -> str:
+    """Recipe content as a file of its own, where Compose does not turn `$$` into `$`."""
+    return content.replace("$$", "$")
+
+
+def _dotenv(env: dict[str, str]) -> str:
+    # Single quotes keep the values literal: Compose interpolates `$` in unquoted and
+    # double-quoted ones.
+    return "".join(f"{k}='{v}'\n" for k, v in env.items())
 
 
 # Where each kind's web app answers behind its published port, by the app's endpoint name.
@@ -850,15 +1270,22 @@ _URLS = {
     "elasticsearch": ("elasticsearch", "http", "/"),
     "victoriametrics": ("victoriametrics", "http", "/vmui/"),
     "mimir": ("mimir", "http", "/"),
+    "grafana": ("grafana", "web", "/"),
+    "prometheus": ("prometheus", "web", "/"),
+    "pyroscope": ("pyroscope", "web", "/"),
+    "kafbat": ("kafka", "web", "/"),
+    "pgadmin": ("pgadmin", "web", "/"),
 }
+# The login name of the apps that have one. The passwords are in the secrets file.
+_LOGINS = {"grafana": GRAFANA_USER, "pgadmin": PGADMIN_EMAIL}
 
 
 def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
     """The endpoints file of a compose lab, in the shape `build_endpoints` gives VM labs.
 
     Hosts have their container addresses and no mgmt address. A component's `ports` are
-    the container ports on its networks. The Core, nl6 and the stores have URLs on
-    127.0.0.1, at the host ports `published` gives.
+    the container ports on its networks. Each kind in _URLS has a URL on 127.0.0.1, at
+    the host port `published` gives, and an app with a login names it in `logins`.
     """
     ports = published(spec, alloc)
     components: dict[str, Any] = {}
@@ -880,10 +1307,19 @@ def endpoints(spec: Spec, alloc: Allocation) -> dict[str, Any]:
         if comp.kind.name in _URLS:
             app, port, path = _URLS[comp.kind.name]
             entry["urls"] = {app: f"http://127.0.0.1:{ports[nodes[0].key][port]}{path}"}
+        if comp.kind.name in _LOGINS:
+            entry["logins"] = {_URLS[comp.kind.name][0]: _LOGINS[comp.kind.name]}
         components[name] = entry
     # check_spec refuses measurement labs, external hosts and gateways, so the lab has
     # no measurement mark, no external hosts and no jump host.
     return envelope(spec, alloc, components)
+
+
+def secret_keys(spec: Spec) -> tuple[str, ...]:
+    """The keys of the passwords the lab's services read: the database's, and the admin
+    password of each app that has a login."""
+    kinds = {c.kind.name for c in spec.components.values()}
+    return KEYS + tuple(f"{kind}_admin_password" for kind in _LOGINS if kind in kinds)
 
 
 def _compose(project: Path, *args: str) -> list[str]:
@@ -939,7 +1375,7 @@ def deploy(
     docker CLI runs in.
     """
     project = _project(d)
-    write_project(spec, alloc, ensure_secrets(d), project)
+    write_project(spec, alloc, ensure_secrets(d, secret_keys(spec)), project)
     runner.run(_compose(project, "up", "-d", "--wait", "--remove-orphans"), env=env)
     return endpoints(spec, alloc)
 
@@ -953,9 +1389,8 @@ def write_project(spec: Spec, alloc: Allocation, secrets: dict[str, str], projec
     doc, dotenv = render_project(spec, alloc, secrets)
     project.mkdir(parents=True, exist_ok=True)
     write_atomic(project / "compose.yml", yaml.safe_dump(doc, sort_keys=False))
-    # write_atomic creates the file with mode 0600. Single quotes keep the values
-    # literal: Compose interpolates `$` in unquoted and double-quoted ones.
-    write_atomic(project / ".env", "".join(f"{k}='{v}'\n" for k, v in dotenv.items()))
+    # write_atomic creates the file with mode 0600.
+    write_atomic(project / ".env", _dotenv(dotenv))
 
 
 def destroy(runner: Runner, d: Path, env: dict[str, str] | None) -> None:

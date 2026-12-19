@@ -228,20 +228,6 @@ def test_kafka_properties_match_the_pinned_role_defaults():
     assert KAFKA_SERVER_PROPERTIES == role
 
 
-def test_remotewrite_version_matches_the_pinned_role_default():
-    """The Compose Core downloads the remote write plugin the opennms_core role installs."""
-    import yaml
-
-    from olab.compose import _REMOTEWRITE_VERSION
-
-    collection = Path(__file__).parent.parent / "build/collections/ansible_collections"
-    defaults = collection / "indigo423/opennms/roles/opennms_core/defaults/main.yml"
-    if not defaults.exists():
-        pytest.skip("run `make setup` to install the pinned collection")
-    role = yaml.safe_load(defaults.read_text())["opennms_remotewrite_version"]
-    assert _REMOTEWRITE_VERSION == str(role), "bump _REMOTEWRITE_SHA256 with the version"
-
-
 def test_nic_name_vmware():
     assert [nic_name("vmware", i) for i in range(4)] == ["ens160", "ens192", "ens224", "ens256"]
 
@@ -386,9 +372,9 @@ def test_sentinel_with_its_own_database_host_keeps_it(tmp_path):
 
 
 def test_catalog_flow_lab_leaves_flow_persistence_to_the_sentinel(tmp_path):
-    catalog = Path(__file__).parent.parent / "catalog" / "core-sentinel-flows.yml"
+    catalog = Path(__file__).parent.parent / "catalog" / "vm-flows-sentinel-gw.yml"
     spec, alloc, _ = _setup(tmp_path, fixture=catalog)
     hv = host_vars(spec, alloc)
-    core, sentinel = hv["core-sentinel-flows-core"], hv["core-sentinel-flows-sentinel"]
+    core, sentinel = hv["vm-flows-sentinel-gw-core"], hv["vm-flows-sentinel-gw-sentinel"]
     assert core["opennms_core_flow_adapters_enabled"] is False
     assert core["opennms_elastic_flows"] == sentinel["opennms_elastic_flows"]

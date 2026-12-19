@@ -53,6 +53,18 @@
       "datasourceTemplate": "docker"
     },
     {
+      "description": "Image versions of the stack editor. The version is extracted from the tag, so VictoriaMetrics loses its v, and release candidates, variants and build tags do not count",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)olab/editor\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<currentValue>[^\"]+)\"  # renovate: docker=(?<depName>\\S+)"
+      ],
+      "datasourceTemplate": "docker",
+      "extractVersionTemplate": "^v?(?<version>\\d+\\.\\d+(\\.\\d+)?)$"
+    },
+    {
       "description": "OpenTofu in the Dockerfile: the release tag and the per-architecture SHA-256 of the release tarball, read from the release's SHA256SUMS file. Each checksum is one dependency, grouped below",
       "customType": "regex",
       "managerFilePatterns": [
@@ -82,6 +94,16 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Horizon 37 supports PostgreSQL up to 18. Raise the cap when the Horizon of the stack editor supports more",
+      "matchFileNames": [
+        "olab/editor.py"
+      ],
+      "matchDepNames": [
+        "postgres"
+      ],
+      "allowedVersions": "<19"
+    },
     {
       "matchUpdateTypes": [
         "major"
@@ -135,7 +157,7 @@
         "labmonkeys-space/nl6"
       ],
       "prBodyNotes": [
-        "This PR fails `test_core_single_nl6_matches_collection_pin` until the nl6 version in `catalog/core-single.yml`, `tests/fixtures/core-single.yml`, `tests/test_catalog.py` and `tests/test_wiring.py` follows. Run the release checklist before merging."
+        "This PR fails `test_catalog_nl6_matches_collection_pin` until the nl6 version in every `catalog/*.yml` follows. Run the release checklist before merging."
       ]
     },
     {

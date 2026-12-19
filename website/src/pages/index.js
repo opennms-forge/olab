@@ -15,10 +15,10 @@ const SESSION = [
   '$ olab check',
   'ok    providers.kvm.jump_host  virsh answers',
   'ok    providers.kvm.jump_host  /dev/kvm present',
-  '$ olab up -f core-single.yml',
-  'core-single is up on kvm (jump host 192.0.2.10)',
-  '$ olab down core-single',
-  'core-single is down',
+  '$ olab up -f core.yml',
+  'core is up on kvm (jump host 192.0.2.10)',
+  '$ olab down core',
+  'core is down',
 ];
 
 // A passed check starts with "ok". The mark gets the logo's violet.

@@ -1,0 +1,183 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: olab-compose-core-single
+services:
+  database:
+    image: postgres:18
+    networks:
+      db:
+        ipv4_address: 198.18.0.10
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test:
+      - CMD
+      - pg_isready
+      - -U
+      - postgres
+      - -h
+      - 127.0.0.1
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+    - type: volume
+      source: database-data
+      target: /var/lib/postgresql
+  core-init:
+    image: opennms/horizon:37.0.0
+    network_mode: none
+    entrypoint:
+    - /bin/bash
+    - -c
+    command:
+    - 'set -e
+
+      cd /opt/opennms/bin
+
+      ./runjava -s
+
+      printf %s "$$POSTGRES_PASSWORD" | ./scvcli set --from-stdin postgres-admin postgres
+
+      printf %s "$$OPENNMS_DATASOURCE_DB_PASSWORD" | ./scvcli set --from-stdin postgres
+      opennms
+
+      '
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      OPENNMS_DATASOURCE_DB_PASSWORD: ${OPENNMS_DATASOURCE_DB_PASSWORD}
+    volumes: &id001
+    - type: volume
+      source: core-etc
+      target: /opt/opennms/etc
+    - type: volume
+      source: core-data
+      target: /opennms-data
+  core:
+    image: opennms/horizon:37.0.0
+    networks:
+      db:
+        ipv4_address: 198.18.0.11
+      sim:
+        ipv4_address: 198.18.1.11
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 6144M
+    command:
+    - -s
+    environment:
+      POSTGRES_HOST: 198.18.0.10
+      POSTGRES_PORT: '5432'
+      JAVA_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=512m -XX:-UseBASE64Intrinsics
+      JAVA_TOOL_OPTIONS: -Dopennms.postgresql.maxVersion=19.0
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - http://localhost:8980/opennms/login.jsp
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+      start_interval: 5s
+    volumes: *id001
+    configs:
+    - source: core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot
+      target: /opt/opennms-etc-overlay/featuresBoot.d/disable-datachoices.boot
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/usage-data-collection.properties
+      mode: '0644'
+    depends_on:
+      database:
+        condition: service_healthy
+      core-init:
+        condition: service_completed_successfully
+    ports:
+    - 127.0.0.1:18000:8980
+  core-route:
+    image: busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+    network_mode: service:core
+    cap_add:
+    - NET_ADMIN
+    depends_on:
+      core:
+        condition: service_started
+        restart: true
+    command:
+    - sh
+    - -c
+    - ip route replace 10.42.0.0/16 via 198.18.1.12 && exec sleep infinity
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - ip route show 10.42.0.0/16 | grep -q 'via 198.18.1.12 '
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+    stop_signal: SIGKILL
+    restart: 'no'
+  nl6:
+    image: ghcr.io/labmonkeys-space/nl6:v0.41.0
+    networks:
+      sim:
+        ipv4_address: 198.18.1.12
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    cap_add:
+    - NET_ADMIN
+    - SYS_ADMIN
+    security_opt:
+    - apparmor=unconfined
+    devices:
+    - /dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: 1
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - '-'
+      - http://localhost:8080/api/v1/status
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+    - 127.0.0.1:18001:8080
+networks:
+  db:
+    ipam:
+      config:
+      - subnet: 198.18.0.0/24
+  sim:
+    ipam:
+      config:
+      - subnet: 198.18.1.0/24
+volumes:
+  database-data: {}
+  core-etc: {}
+  core-data: {}
+configs:
+  core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot:
+    content: '!datachoices
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties:
+    content: 'opennms.userDataCollection.show=false
+
+      '

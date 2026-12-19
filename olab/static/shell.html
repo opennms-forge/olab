@@ -1,0 +1,111 @@
+<!-- Copyright 2026 Ronny Trommer <ronny@no42.org> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The header and the navbar of every page. olab web puts this file at the start of each
+     page's body and marks the link of that page. It takes its colours from the page. -->
+<style>
+/* Three icons of Material Symbols Outlined 400 (lan, edit, settings), from the npm package
+   @material-symbols/font-400 0.51.0. Copyright 2026 Google LLC, Apache-2.0. Embedded, so
+   the pages load nothing from outside. */
+@font-face {
+  font-family: "olab icons";
+  src: url("data:font/woff2;base64,d09GMgABAAAAAAScABAAAAAAB+gAAARAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHCoGYD9TVEFUYicWAEQvJBEICoQ4hCUwgiIBNgIkAwoLCgAEIAWCUgcgG64GUVRwcgF+FtgN10UoCAwRaCCUsYwEp+un8/Nen7sM8/YP1giVnIf/3+/XPvde3BqJrFFEQiKRtEGlEVmdkGiQ7UUSI1aHNBbyrP/3ddb7yVBIhoyG6LF7CC9OexJ820oHQP77g/7/9yudh5OB1TRiQ2NQ90/ficTGj1O5AbhnqYk7sBtX1xdkAWFtW66ESqihp2nttTQ09e8Emo3okJY8/GggdBxXkAUyHFADwyUlV3FTx6yuOXIkgt/5mlZ3Az3h8nvQP+OiUksZEQEE5CpXGNZHQqOCXjImSevHX4CwekB1QyHOcvLLUJIuUlILUJbV61ZCSNEMQthUFMp4oLiRHgkQcqUCcyiAhHx3LLCQwyg2yp8k3vd+H/8zrlmnVrqX9u39EgACnSShFzS2T94XCleNGhAGBTSiAz+IDloA0w1KXZfKDZZ2XUvo6fHpMflTnBJpqHhoib9tQdJxYARqhiUKipEToukhR8Qk8yNpzEcWJPEBfyYJ+FAAY/QGRmoSpwpHCLEI/xYJjMVTKRqDOTiK8DFpvAR96EybyU9fOJHkOO0CwBVG/7HG2IKfeXRDn85kjE0hfFIOL0FbvW7F4KPtX9XhavrwONRMyOKTMVeuWTLbHuD3+Vrv1txjIhxHCAnztAhtVO3tGTy4f6aOYJ9S4+RYzBLgZzWdNRfy8zcWu44olgrN4JxKhzOA4kChkunbiSVCBliSeHsaU321iv77g/u3ll7m3ICmuBwAjvwToC5QvFJr6H+hZeRceoAMFy8vlwwGG6jm/5CmeNVxAHvxm72fLBcfH6dsun+62XIcocmeJZjNPVOMGWp7RrmZUERFNWCwacwQ69Ugip2kZlI5FJPu4hlu2zgrX98MFbeCi2iJw4whPhsCoAQcAABUAABAEgwBp0ANAh7v0gPw8AoezrPF2Do4pSTrpkCcrQslXhdNtLvnyIuL4eFUwm8q6qiwr6ybp8JgVQ2FSMOpleoMSqwuh0zWXpog3b2yELC5Wgj74xUlciQl4IiSD/xnEEJgnPNX7hrYRQXAEGwiGUSB1z74QpH3NhDQPwSbMEiKsDOouzThwV4nFGjwIKIJEyVcF67/AFEzV39ohptm4QyeeRs0RIO3XjiHWbipmcvVTBR+vF3wIEoIE9GEB6FB4fU6AASA9N+4ZeNrV4ywwz/IxpQr+DU9FAH4tVH+2ROUz8nnAOolEPyIICMuYmaFwPDSry6V1N+BUFw3gFD3a3SELEoTDoGtC1Ox2qTdrU3Q6E4Xmj3oksFzXdbqK2n+Dj8typajVB5MilQFVMxMzKxUPGXLliJDEhU/flwZqahQZcigEpIby1+YhHdPkqdIkkRG/uIUePOYuKzVQpXKFC9bRl8tUKECGTBZz6CKhU2OghNXT1EoQ5w8HrB70dPGuNh8ksBWxiScPh5TJglT0pc1BsiWJzNqCplwFAAAAA==") format("woff2");
+}
+body {
+  display: grid;
+  grid-template: auto 1fr / 57px minmax(0, 1fr);
+  min-height: 100vh;
+  margin: 0;
+}
+.brand {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+/* An icon rail: the label of each icon is its tooltip, and the icon of the open page has the
+   accent colour. The label stays the link's text, so screen readers announce it: it is hidden
+   with opacity, because visibility: hidden would take it out of the link's name. */
+.navbar { border-right: 1px solid var(--line); background: var(--surface); }
+.navbar ul { position: sticky; top: 0; display: grid; gap: 4px; margin: 0; padding: 8px; list-style: none; }
+.navbar a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.navbar i { font: 24px/1 "olab icons"; }
+.navbar a:hover { color: var(--ink); }
+.navbar a[aria-current] { color: var(--focus); }
+.navbar a:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.navbar span {
+  position: absolute;
+  left: calc(100% + 10px);
+  z-index: 10;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+/* After a short pause on hover, so the pointer can cross the rail without a flicker of labels. */
+.navbar a:hover span { opacity: 1; transition: opacity 0.1s 0.4s; }
+.navbar a:focus-visible span { opacity: 1; }
+.content { min-width: 0; padding: 24px clamp(16px, 3vw, 40px); }
+
+/* The logo as the landing page of the website draws it: a small screen, dark in both modes. */
+.logo { flex: none; overflow: hidden; border-radius: 12%; background: #0b0e14; line-height: 0; }
+.logo svg { filter: drop-shadow(0 0 2px #8b8bf5); }
+.logo .glass { fill: #dbe1ea; }
+.logo .machines, .logo .liquid { fill: #a5a5ff; }
+.logo .liquid { fill-opacity: 0.22; animation: shimmer 3.5s ease-in-out infinite; }
+.logo rect { fill: #eeeeff; opacity: 0; animation: rise 4s ease-in infinite; }
+.logo rect:nth-of-type(2) { animation-duration: 4.8s; animation-delay: 1.4s; }
+.logo rect:nth-of-type(3) { animation-duration: 3.5s; animation-delay: 2.5s; }
+@keyframes rise {
+  0% { transform: translate(0, 0); opacity: 0; }
+  10% { opacity: 1; }
+  35% { transform: translate(0.8px, -4px); }
+  60% { transform: translate(0, -8px); }
+  88% { opacity: 0.9; }
+  100% { transform: translate(0.3px, -13px); opacity: 0; }
+}
+@keyframes shimmer {
+  0%, 100% { fill-opacity: 0.16; }
+  50% { fill-opacity: 0.26; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo .liquid, .logo rect { animation: none; }
+}
+</style>
+<header class="brand">
+  <span class="logo"><svg width="40" height="40" viewBox="-3 -3 22 22" shape-rendering="crispEdges" aria-hidden="true">
+    <path class="liquid" d="M4 9h8v2h-8z M3 11h10v2h-10z M2 13h12v1h-12z"/>
+    <path class="machines" d="M6 8h4v1h-4z M5 10h6v1h-6z M4 12h8v1h-8z"/>
+    <path class="glass" d="M5 1h6v1h-6z M6 2h1v3h-1z M9 2h1v3h-1z M5 5h1v2h-1z M10 5h1v2h-1z M4 7h1v2h-1z M11 7h1v2h-1z M3 9h1v2h-1z M12 9h1v2h-1z M2 11h1v2h-1z M13 11h1v2h-1z M1 13h1v1h-1z M14 13h1v1h-1z M1 14h14v1h-14z"/>
+    <rect x="7" y="11" width="1" height="1"/>
+    <rect x="8" y="11" width="1" height="1"/>
+    <rect x="7.5" y="11" width="1" height="1"/>
+  </svg></span>
+  <span>OpenLab</span>
+</header>
+<nav class="navbar" aria-label="Pages">
+  <ul>
+    <li><a href="/"><i aria-hidden="true">&#xeb2f;</i><span>Deployments</span></a></li>
+    <li><a href="/editor"><i aria-hidden="true">&#xe150;</i><span>Editor</span></a></li>
+    <li><a href="/setup"><i aria-hidden="true">&#xe8b8;</i><span>Provider Configuration</span></a></li>
+  </ul>
+</nav>

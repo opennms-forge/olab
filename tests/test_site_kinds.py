@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from olab.kinds import KINDS
+from olab.kinds import KINDS, VM_PROVIDERS
 
 SITE = Path(__file__).parent.parent / "ansible" / "site.yml"
 
@@ -25,10 +25,11 @@ def _roles(play):
 
 @pytest.mark.parametrize(
     "kind",
-    list(KINDS.values()),
+    [k for k in KINDS.values() if k.providers & VM_PROVIDERS],
     ids=lambda k: k.name,
 )
 def test_every_kind_has_a_play(kind):
+    """Each kind a VM provider runs: a compose-only kind has no group or role."""
     plays = [p for p in _plays() if p["hosts"] == kind.group]
     assert plays, f"no play targets {kind.group}"
     assert any(kind.role in _roles(p) for p in plays)

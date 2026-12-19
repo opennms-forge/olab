@@ -1,14 +1,17 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 import copy
+from dataclasses import replace
 
 import yaml
 
 from olab import cli
+from olab.kinds import KINDS
 from olab.run import RunError
 from tests.helpers import (
     EXAMPLE_API,
     EXAMPLE_INVENTORY,
+    FIXTURE,
     GLIBC_ERROR,
     ROOT,
     TOKEN,
@@ -212,7 +215,7 @@ def test_check_compose_spec_without_avx2_fails(lab, capsys):
     assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 1
     out = capsys.readouterr().out
     assert "FAIL  providers.compose.cpu" in out
-    assert "opennms/horizon:36.0.6" in out
+    assert "opennms/horizon:37.0.0" in out
 
 
 def test_check_compose_without_spec_runs_no_probe(lab, capsys):
@@ -226,7 +229,7 @@ def test_check_compose_refuses_a_spec_compose_cannot_run(lab, capsys):
     """As for a spec that does not load: the refusal, and no probe of the engine."""
     lab["cfg_path"].write_text(yaml.safe_dump({"providers": {"compose": {}}}))
     r = FakeRunner(stdout={"docker": fake_engine()})
-    spec = ROOT / "catalog" / "core-kafka-gateway.yml"
+    spec = ROOT / "catalog" / "vm-minion-gw.yml"
     assert cli.main(["check", "--provider", "compose", "-f", str(spec)], runner=r) == 2
     assert "components.gw.kind" in capsys.readouterr().err
     assert r.calls == []
@@ -237,4 +240,12 @@ def test_prepare_compose(lab, capsys):
     r = FakeRunner()
     assert cli.main(["prepare", "--provider", "compose"], runner=r) == 0
     assert "The compose provider needs no preparation" in capsys.readouterr().out
+    assert r.calls == []
+
+
+def test_check_refuses_a_kind_the_provider_does_not_run(lab, monkeypatch, capsys):
+    monkeypatch.setitem(KINDS, "nl6", replace(KINDS["nl6"], providers=frozenset({"compose"})))
+    r = FakeRunner()
+    assert cli.main(["check", "-f", str(FIXTURE)], runner=r) == 2
+    assert "components.nl6.kind" in capsys.readouterr().err
     assert r.calls == []

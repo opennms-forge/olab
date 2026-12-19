@@ -50,7 +50,15 @@ STEPS_VMWARE: tuple[str, ...] = (
     "template",
     "save",
 )
-_STEPS_BY_PROVIDER = {"proxmox": STEPS_PROXMOX, "kvm": STEPS_KVM, "vmware": STEPS_VMWARE}
+# A compose provider has nothing to fill in. olab web runs without the engine's socket, so
+# `olab check --provider compose` checks the engine after Save.
+STEPS_COMPOSE: tuple[str, ...] = ("save",)
+_STEPS_BY_PROVIDER = {
+    "proxmox": STEPS_PROXMOX,
+    "kvm": STEPS_KVM,
+    "vmware": STEPS_VMWARE,
+    "compose": STEPS_COMPOSE,
+}
 
 
 def steps_for(provider: str) -> tuple[str, ...]:

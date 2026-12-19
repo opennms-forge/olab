@@ -38,7 +38,7 @@ It exits 2 when no deployment has that name, or when the deployment has no endpo
 
 ```sh
 olab show
-olab show core-single
+olab show core
 ```
 
 ## See also

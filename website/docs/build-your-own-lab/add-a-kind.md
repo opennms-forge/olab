@@ -54,6 +54,7 @@ Add an entry to `KINDS` in `olab/kinds.py`:
         group="loki",
         role="example.logs.loki",
         version_var="loki_version",
+        providers=VM_PROVIDERS,
         ports={"http": 3100},
         default_disk_gb=50,
         max_count=1,
@@ -63,14 +64,16 @@ Add an entry to `KINDS` in `olab/kinds.py`:
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | yes | | The `kind:` value in a spec. Same as the key in `KINDS`. |
-| `group` | yes | | The inventory group the VMs join. The play in step 3 targets it. |
-| `role` | yes | | The role the play runs, as `<namespace>.<collection>.<role>`. |
-| `version_var` | yes | | The role variable that receives the component's `version`. |
+| `group` | on a VM provider | | The inventory group the VMs join. The play in step 3 targets it. |
+| `role` | on a VM provider | | The role the play runs, as `<namespace>.<collection>.<role>`. |
+| `version_var` | on a VM provider | | The role variable that receives the component's `version`. |
 | `ports` | no | none | Named ports of the service. The endpoints file lists them, and wiring builds a peer's `address:port` from them. |
 | `routed_cidr_var` | no | none | The role variable that holds a network the component routes, such as the simulated devices of `nl6`. |
 | `routed_cidr_default` | no | none | That network when the spec does not set the variable. A route `via` the component uses it as its default `to`. |
 | `default_disk_gb` | no | `20` | The root disk in GiB when the spec sets no `resources.disk`. |
 | `max_count` | no | no limit | The highest `count` a spec may set. `olab validate` rejects a higher one. |
+| `instead` | no | none | The kind that brings the same software to the providers this kind is not on. A provider that refuses the kind names it. |
+| `providers` | yes | | The providers that run the kind: `VM_PROVIDERS`, or `PROVIDERS` for a kind that also runs on compose. Any other provider refuses a spec with the kind. A kind on compose also needs a recipe in `_RECIPES` in `olab/compose.py`. |
 
 A component joins only the networks in `SEGMENTS`, in the same file.
 A kind that needs a network of its own also needs a new entry there, in `olab/schema/spec-v2.json` and in the [networks reference](../reference/lab-specs/networks.md).
@@ -179,7 +182,8 @@ When you added wiring in step 4, add a bullet to the Wiring section of the same 
 Skip this step when no ready-made lab uses the kind.
 
 1. Write `catalog/<name>.yml`, with the file name matching the spec's `name`.
-2. Copy it unchanged to `tests/fixtures/<name>.yml`.
+   [Catalog names](catalog.md#names) describes how to pick one.
+2. Add its row to the table in `catalog/README.md`.
 3. Add a section to the [catalog page](catalog.md) that names `catalog/<name>.yml`.
 
 ## 7. Verify

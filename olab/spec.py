@@ -75,7 +75,8 @@ class Component:
     networks: list[str] = field(default_factory=list)
     routes: list[Route] = field(default_factory=list)
     vars: dict[str, Any] = field(default_factory=dict)
-    # Resolved peers by role (database, broker, flows, timeseries, core, clients):
+    # Resolved peers by role (database, broker, flows, timeseries, core, clients, profiles,
+    # prometheus):
     # the peer's instance name and the network this component reaches it on.
     peers: dict[str, tuple[str, str]] = field(default_factory=dict)
     outside: Outside | None = None
@@ -105,6 +106,22 @@ def monitoring_component(spec: Spec) -> Component | None:
 
 def gateway_component(spec: Spec) -> Component | None:
     return next((c for c in spec.components.values() if c.kind.name == "gateway"), None)
+
+
+def check_provider(spec: Spec, provider: str) -> None:
+    """Raise SpecError at the kind of the first component that `provider` does not run."""
+    for comp in spec.components.values():
+        if provider not in comp.kind.providers:
+            instead = comp.kind.instead
+            cure = (
+                f"use the {instead} kind, which runs it there"
+                if instead and provider in KINDS[instead].providers
+                else f"use one of {sorted(k for k, v in KINDS.items() if provider in v.providers)}"
+            )
+            raise SpecError(
+                f"components.{comp.name}.kind",
+                f"{comp.kind.name!r} is not available on the {provider} provider, {cure}",
+            )
 
 
 def _fmt_path(parts) -> str:
@@ -228,6 +245,20 @@ def _one_peer(
     return cands[0] if cands else None
 
 
+# The peers of the apps that run one container each: role, the kinds that fill it, how an
+# error names them, and whether the app needs one. Each finds its peer on a shared network.
+_APP_PEERS: dict[str, tuple[tuple[str, set[str], str, bool], ...]] = {
+    "grafana": (
+        ("core", {"opennms-core"}, "opennms-core", False),
+        ("timeseries", {"mimir", "victoriametrics"}, "metric store", False),
+        ("prometheus", {"prometheus"}, "prometheus", False),
+        ("profiles", {"pyroscope"}, "pyroscope", False),
+    ),
+    "kafbat": (("broker", {"kafka"}, "kafka", True),),
+    "pgadmin": (("database", {"postgresql"}, "postgresql component", True),),
+}
+
+
 def _resolve_peers(components: dict[str, Component]) -> None:
     cores = [c for c in components.values() if c.kind.name == "opennms-core"]
     minions = [c for c in components.values() if c.kind.name == "opennms-minion"]
@@ -242,6 +273,7 @@ def _resolve_peers(components: dict[str, Component]) -> None:
             ("broker", {"kafka"}, "kafka"),
             ("flows", {"elasticsearch"}, "elasticsearch"),
             ("timeseries", {"mimir", "victoriametrics"}, "metric store"),
+            ("profiles", {"pyroscope"}, "pyroscope"),
         ):
             peer = _one_peer(components, core, kinds, label, False)
             if peer is not None:
@@ -265,6 +297,11 @@ def _resolve_peers(components: dict[str, Component]) -> None:
                     f"components.{mon.name}",
                     f"must reach {db[0]} on {core_db[1]} like the core {core.name}, not on {db[1]}",
                 )
+    for app in components.values():
+        for role, kinds, label, required in _APP_PEERS.get(app.kind.name, ()):
+            peer = _one_peer(components, app, kinds, label, required)
+            if peer is not None:
+                app.peers[role] = peer
     # Cores first: a minion's broker is checked against every core's.
     for minion in minions:
         peer = _one_peer(components, minion, {"kafka"}, "kafka", True)
@@ -418,6 +455,7 @@ def _parse_outside(base: str, kind: Kind, raw: dict) -> Outside | None:
 
 
 def load_spec(path: Path) -> Spec:
+    """Read and check the spec file at `path`. Raises SpecError for the first problem."""
     path = Path(path)
     try:
         data = yaml.safe_load(path.read_text())
@@ -428,6 +466,14 @@ def load_spec(path: Path) -> Spec:
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         problem = getattr(e, "problem", None) or "syntax error"
         raise SpecError("", f"not valid YAML{where}: {problem}") from None
+    return parse_spec(data, path.resolve().parent)
+
+
+def parse_spec(data: Any, base_dir: Path) -> Spec:
+    """Check a spec given as the data of its YAML document. Raises SpecError.
+
+    The `post_deploy` playbooks are relative to `base_dir`.
+    """
     _reject_size_strings(data)
     _check_shape(data)
 
@@ -514,7 +560,6 @@ def load_spec(path: Path) -> Spec:
         n: External(n, e["address"], e["user"], list(e.get("groups", [])), dict(e.get("vars", {})))
         for n, e in data.get("external", {}).items()
     }
-    base_dir = path.resolve().parent
     return Spec(
         name=data["name"],
         description=data.get("description", ""),

@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-from olab.secrets import KEYS, MONITORING_KEYS, ensure_secrets
+from olab.secrets import KEYS, MONITORING_KEYS, ensure_secrets, new_secrets
 
 
 def test_generated_passwords_never_start_with_a_dash(tmp_path, monkeypatch):
@@ -23,3 +23,9 @@ def test_extra_keys_added_to_existing_file_keep_old_values(tmp_path):
     data = ensure_secrets(tmp_path, KEYS + MONITORING_KEYS)
     assert all(data[k] == first[k] for k in KEYS)
     assert set(data) == set(KEYS) | set(MONITORING_KEYS)
+
+
+def test_new_secrets_are_fresh_each_time():
+    a, b = new_secrets(), new_secrets()
+    assert set(a) == set(KEYS)
+    assert not set(a.values()) & set(b.values())

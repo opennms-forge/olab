@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from olab.spec import SpecError, gateway_component, load_spec, monitoring_component
+from olab.spec import (
+    SpecError,
+    gateway_component,
+    load_spec,
+    monitoring_component,
+    parse_spec,
+)
 from tests.helpers import write_modified
 
 FIXTURE = Path(__file__).parent / "fixtures" / "core-single.yml"
@@ -898,3 +904,8 @@ def test_measurement_must_be_a_boolean(tmp_path):
     assert ei.value.path == "measurement"
     # Not "is not a known key": that is what an unpatched schema says for any new key.
     assert ei.value.message != "is not a known key"
+
+
+def test_parse_spec_equals_load_spec():
+    path = FIXTURE.parent / "compose-flows.yml"
+    assert parse_spec(yaml.safe_load(path.read_text()), path.resolve().parent) == load_spec(path)

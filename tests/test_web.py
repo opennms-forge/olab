@@ -1,6 +1,7 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
 import dataclasses
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import urllib.error
 import urllib.request
@@ -18,8 +20,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from olab import cli, setup
+from olab import cli, editor, setup
 from olab.allocate import AllocationError
+from olab.checks import steps_for
 from olab.config import OutsideNet, load_config
 from olab.setup import SSH_DIR_MESSAGE
 from olab.state import state_root
@@ -294,8 +297,9 @@ def test_web_url_without_name_has_no_anchor(state):
         p.wait()
 
 
-def test_page_loads_nothing_from_outside(server):
-    page = _get(server + "/")[2].decode()
+@pytest.mark.parametrize("path", ["/", "/editor"])
+def test_page_loads_nothing_from_outside(server, path):
+    page = _get(server + path)[2].decode()
     # The SVG namespace URI is an identifier, not a request.
     assert not re.search(r"""(src|href|action)\s*=\s*["']?(https?:)?//""", page, re.I)
     assert not re.search(r"""(url\(|@import)\s*["']?(https?:)?//""", page, re.I)
@@ -618,7 +622,7 @@ def test_setup_page_served(server):
 
 def test_setup_page_lists_the_seven_steps(server):
     _, _, body = _get(server + "/setup")
-    for label in ("Host", "API token", "SSH access", "Node", "Networks", "VM ids", "Save"):
+    for label in ("Host", "API token", "SSH access", "Node", "Networks", "VM ids", "Summary"):
         assert label.encode() in body
     assert b"http://" not in body and b"https://" not in body.replace(b"https://<", b"")
 
@@ -627,29 +631,28 @@ def test_setup_page_has_kvm_blocks(server):
     _, _, body = _get(server + "/setup")
     assert b'data-provider="kvm"' in body
     assert b'data-provider="proxmox"' in body
-    for label in ("Host", "SSH access", "Pool", "Networks", "Image", "Save"):
+    for label in ("Host", "SSH access", "Pool", "Networks", "Image", "Summary"):
         assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
     for label in ("API token", "Node and storage", "VM ids"):
         assert label.encode() in body
     assert b"olab prepare --provider kvm" in body
-    assert b'<option value="kvm"' in body
+    assert b'kvm: ["host", "ssh", "pool", "networks", "image", "save"]' in body
 
 
 def test_setup_page_has_vmware_blocks(server):
     _, _, body = _get(server + "/setup")
     assert b'data-provider="vmware"' in body
-    for label in ("Host", "Password", "SSH access", "Placement", "Networks", "Template", "Save"):
+    for label in ("Host", "Password", "SSH access", "Placement", "Networks", "Template", "Summary"):
         assert f">{label}<".encode() in body or f'"{label}"'.encode() in body
     # The Proxmox and KVM steps stay.
     for label in ("API token", "Node and storage", "VM ids", "Pool", "Image"):
         assert label.encode() in body
     assert b'data-provider="proxmox"' in body
     assert b'data-provider="kvm"' in body
-    assert b'<option value="vmware">' in body
     assert b"vmware: [" in body
     assert b"VSPHERE_PASSWORD" in body
     assert b"olab prepare --provider vmware" in body
-    assert b"olab up -f catalog/core-single.yml --provider vmware" in body
+    assert b"olab up -f catalog/core.yml --provider vmware" in body
     assert b"a machine of yours on the management network" in body
 
 
@@ -802,13 +805,13 @@ def test_setup_template_none_or_several(setup_server, fake_api, resources, messa
     assert body == {"template_vm_id": None, "message": message}
 
 
-def test_web_opens_setup_without_config(lab, capsys, monkeypatch):
+def test_web_opens_the_deployments_without_config(lab, capsys, monkeypatch):
     lab["cfg_path"].unlink()
     monkeypatch.setattr(WebServer, "serve_forever", lambda self: None)
     monkeypatch.setattr("olab.cli.signal.signal", lambda *a: None)
     assert cli.main(["web", "--port", "0"]) == 0
     line = capsys.readouterr().out.strip()
-    assert re.fullmatch(r"olab web: http://127\.0\.0\.1:\d+/setup", line), line
+    assert re.fullmatch(r"olab web: http://127\.0\.0\.1:\d+/", line), line
 
 
 def test_setup_check_host_without_endpoint_fails(setup_server):
@@ -1118,10 +1121,28 @@ def test_setup_rehearse_follows_the_body_provider(kvm_setup_server):
 def test_setup_page_names_the_provider_and_keeps_the_default(server):
     _, _, body = _get(server + "/setup")
     assert b"provider: state.provider" in body
-    # default_provider is written only when the file has none, or when this page wrote it.
-    assert body.count(b"state.raw.default_provider = ") == 2
+    # default_provider is written only when the file has none.
+    assert body.count(b"state.raw.default_provider = ") == 1
     assert b"if (!state.raw.default_provider) {" in body
-    assert b"if (state.ownsDefault) state.raw.default_provider = provider;" in body
+
+
+def test_setup_page_picks_the_provider_in_the_header(server):
+    """The header lists every provider the wizard sets up, and none sits in a step."""
+    body = _get(server + "/setup")[2].decode()
+    assert '<select id="provider-pick">' in body
+    assert 'id="hypervisor"' not in body
+    for provider in ("proxmox", "kvm", "vmware", "compose"):
+        assert f"  {provider}: [" in body
+    assert "olab check --provider compose" in body
+
+
+def test_setup_page_has_the_steps_of_each_provider(server):
+    """The page's own list of steps is the server's, for every provider it offers."""
+    body = _get(server + "/setup")[2].decode()
+    table = re.search(r"const STEPS_BY_PROVIDER = \{(.*?)\};", body, re.S)[1]
+    page = {name: json.loads(steps) for name, steps in re.findall(r"(\w+): (\[.*?\])", table)}
+    assert page == {name: list(steps_for(name)) for name in page}
+    assert set(page) == {"proxmox", "kvm", "vmware", "compose"}
 
 
 SERVER = "vcenter.example.net"
@@ -1337,3 +1358,138 @@ def test_model_of_a_compose_lab_without_its_project(lab):
     model = build_model(d, load_config(lab["cfg_path"]).provider("compose"))
     assert model["missing"] == ["compose/compose.yml"]
     assert all(vm["vcpu"] is None for vm in model["vms"])
+
+
+STACK = {"provider": "compose", "name": "opennms", "store": "victoriametrics"}
+
+
+def test_editor_form(server):
+    status, _, body = _get(server + "/api/editor")
+    assert status == 200
+    assert json.loads(body) == editor.form()
+
+
+def test_editor_preview(server):
+    assert _post(server + "/api/editor/preview", STACK) == (
+        200,
+        {"compose": editor.preview(STACK), "spec": editor.spec_file(STACK)},
+    )
+
+
+def test_editor_archive(server):
+    req = urllib.request.Request(
+        server + "/api/editor/archive",
+        data=json.dumps(STACK).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    status, headers, body = _get(req)
+    assert status == 200
+    assert headers["Content-Type"] == "application/gzip"
+    assert headers["Content-Disposition"] == 'attachment; filename="opennms.tar.gz"'
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
+        assert "opennms/compose.yml" in tar.getnames()
+
+
+def test_editor_spec(server):
+    req = urllib.request.Request(
+        server + "/api/editor/spec",
+        data=json.dumps(STACK).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    status, headers, body = _get(req)
+    assert status == 200
+    assert headers["Content-Type"] == "application/yaml"
+    assert headers["Content-Disposition"] == 'attachment; filename="opennms.yml"'
+    assert body.decode() == editor.spec_file(STACK)
+
+
+@pytest.mark.parametrize("what", ["preview", "archive", "spec"])
+def test_editor_refusal_names_the_choice(server, what):
+    status, body = _post(f"{server}/api/editor/{what}", {**STACK, "sizes": {"core": {"memory": 1}}})
+    assert status == 422
+    assert body["error"]["path"] == "sizes.core.memory"
+    assert "4 to 512" in body["error"]["message"]
+
+
+def test_editor_post_rules(server):
+    url = server + "/api/editor/preview"
+    assert _post(url, b"{}", ctype="text/plain")[0] == 415
+    assert _post(url, b"[1]")[0] == 400
+    assert _post(url, STACK, headers={"Host": "attacker.example"})[0] == 403
+    assert _post(server + "/api/editor/nope", STACK)[0] == 404
+    assert _post(server + "/api/editor", STACK)[0] == 404
+    assert _status_as(server + "/editor", "attacker.example") == 403
+
+
+def test_editor_works_without_config_or_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLAB_CONFIG", str(tmp_path / "none.yml"))
+    runner = FakeRunner()
+    root = tmp_path / "state"
+    srv = _serve(root, tmp_path / "none.yml", runner)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert _get(url + "/editor")[0] == 200
+        assert _get(url + "/api/editor")[0] == 200
+        assert _post(url + "/api/editor/preview", STACK)[0] == 200
+        req = urllib.request.Request(
+            url + "/api/editor/archive",
+            data=json.dumps(STACK).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert _get(req)[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert runner.calls == []
+    assert not root.exists()
+
+
+NAV = {"/": "Deployments", "/editor": "Editor", "/setup": "Provider Configuration"}
+
+
+@pytest.mark.parametrize("path", NAV)
+def test_every_page_has_the_header_and_navbar(server, path):
+    page = _get(server + path)[2].decode()
+    links = re.findall(
+        r'<a href="([^"]+)"( aria-current="page")?>.*?<span>(.*?)</span>', page, re.S
+    )
+    assert {href: label for href, _, label in links} == NAV
+    assert [href for href, current, _ in links if current] == [path]
+    assert page.count("<header") == page.count("<h1") == 1
+    assert "<span>OpenLab</span>" in page
+    assert page.startswith("<!doctype html>")
+
+
+def test_header_shows_the_logo_of_the_website(server):
+    logo = (ROOT / "website" / "static" / "img" / "logo.svg").read_text()
+    page = _get(server + "/")[2].decode()
+    drawing = re.findall(r' d="([^"]+)"', logo)
+    assert len(drawing) == 3
+    assert all(f'd="{path}"' in page for path in drawing)
+
+
+def test_deployments_page_shows_the_empty_flask(server):
+    """Without a deployment, the page draws the glass of the logo's flask."""
+    logo = (ROOT / "website" / "static" / "img" / "logo.svg").read_text()
+    glass = re.search(r'fill="#dbe1ea"[^>]*d="([^"]+)"', logo)[1]
+    page = _get(server + "/")[2].decode()
+    assert page.count(f'd="{glass}"') == 2  # in the header logo and on the empty page
+    assert 'href="/setup">Open Provider Configuration</a>' in page
+
+
+def test_editor_page_title(server):
+    assert "<title>olab stack editor</title>" in _get(server + "/editor")[2].decode()
+
+
+def test_editor_page_holds_no_stack_facts(server):
+    """Versions, ports and components come from the server, so they exist once."""
+    page = _get(server + "/editor")[2].decode()
+    for part in editor.form()["components"]:
+        assert not part["version"] or part["version"] not in page
+        assert part["about"] not in page
+        assert not [p for p in part["ports"] if str(p["port"]) in page]
+
+
+def test_editor_page_unpacks_with_the_file_modes(server):
+    """Without p a strict umask shuts the containers out of their config."""
+    assert "tar xpzf" in _get(server + "/editor")[2].decode()

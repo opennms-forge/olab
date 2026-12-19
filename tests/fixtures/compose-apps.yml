@@ -1,0 +1,16 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+---
+olab: 2
+name: compose-apps
+components:
+  database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
+  kafka: {kind: kafka, version: "4.4.0", resources: {cpu: 1, memory: 1Gi}, networks: [msgbus]}
+  vm: {kind: victoriametrics, version: "1.158.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
+  core: {kind: opennms-core, version: "37.0.0", resources: {cpu: 2, memory: 4Gi}, networks: [db, msgbus, metrics]}
+  minion: {kind: opennms-minion, version: "37.0.0", resources: {cpu: 1, memory: 1Gi}, networks: [msgbus]}
+  grafana: {kind: grafana, version: "13.4.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
+  prometheus: {kind: prometheus, version: "3.17.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics, msgbus]}
+  pyroscope: {kind: pyroscope, version: "2.5.1", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
+  kafbat: {kind: kafbat, version: "1.5.1", resources: {cpu: 1, memory: 1Gi}, networks: [msgbus]}
+  pgadmin: {kind: pgadmin, version: "9.20", resources: {cpu: 1, memory: 1Gi}, networks: [db]}

@@ -1,0 +1,340 @@
+# Copyright 2026 Ronny Trommer <ronny@no42.org>
+# SPDX-License-Identifier: Apache-2.0
+name: olab-compose-minion-kafka
+services:
+  database:
+    image: postgres:18
+    networks:
+      db:
+        ipv4_address: 198.18.0.10
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test:
+      - CMD
+      - pg_isready
+      - -U
+      - postgres
+      - -h
+      - 127.0.0.1
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+    - type: volume
+      source: database-data
+      target: /var/lib/postgresql
+  kafka:
+    image: apache/kafka:4.4.0
+    networks:
+      msgbus:
+        ipv4_address: 198.18.1.11
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2048M
+    environment:
+      KAFKA_HEAP_OPTS: -Xms1024m -Xmx1024m
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server
+        localhost:9092 > /dev/null
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    volumes:
+    - type: volume
+      source: kafka-data
+      target: /var/lib/kafka/data
+    configs:
+    - source: kafka_mnt_shared_config_server.properties
+      target: /mnt/shared/config/server.properties
+      mode: '0644'
+  core-init:
+    image: opennms/horizon:37.0.0
+    network_mode: none
+    entrypoint:
+    - /bin/bash
+    - -c
+    command:
+    - 'set -e
+
+      cd /opt/opennms/bin
+
+      ./runjava -s
+
+      printf %s "$$POSTGRES_PASSWORD" | ./scvcli set --from-stdin postgres-admin postgres
+
+      printf %s "$$OPENNMS_DATASOURCE_DB_PASSWORD" | ./scvcli set --from-stdin postgres
+      opennms
+
+      '
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      OPENNMS_DATASOURCE_DB_PASSWORD: ${OPENNMS_DATASOURCE_DB_PASSWORD}
+    volumes: &id001
+    - type: volume
+      source: core-etc
+      target: /opt/opennms/etc
+    - type: volume
+      source: core-data
+      target: /opennms-data
+  core:
+    image: opennms/horizon:37.0.0
+    networks:
+      db:
+        ipv4_address: 198.18.0.12
+      msgbus:
+        ipv4_address: 198.18.1.12
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 6144M
+    command:
+    - -s
+    environment:
+      POSTGRES_HOST: 198.18.0.10
+      POSTGRES_PORT: '5432'
+      JAVA_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=512m -XX:-UseBASE64Intrinsics
+      JAVA_TOOL_OPTIONS: -Dopennms.postgresql.maxVersion=19.0
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - -fsS
+      - -o
+      - /dev/null
+      - http://localhost:8980/opennms/login.jsp
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+      start_interval: 5s
+    volumes: *id001
+    configs:
+    - source: core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot
+      target: /opt/opennms-etc-overlay/featuresBoot.d/disable-datachoices.boot
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/usage-data-collection.properties
+      mode: '0644'
+    - source: core_opt_opennms-etc-overlay_opennms.properties.d_kafka.properties
+      target: /opt/opennms-etc-overlay/opennms.properties.d/kafka.properties
+      mode: '0644'
+    depends_on:
+      database:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      core-init:
+        condition: service_completed_successfully
+    ports:
+    - 127.0.0.1:18000:8980
+  minion:
+    image: opennms/minion:37.0.0
+    networks:
+      msgbus:
+        ipv4_address: 198.18.1.13
+      sim:
+        ipv4_address: 198.18.2.13
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 4096M
+    environment:
+      JAVA_MIN_MEM: 2048m
+      JAVA_MAX_MEM: 2048m
+      JAVA_OPTS: -XX:-UseBASE64Intrinsics
+      FLOWS_LISTENER_ENABLED: 'true'
+      FLOWS_PORT: '9999'
+    healthcheck:
+      test:
+      - CMD
+      - /health.sh
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+      start_interval: 5s
+    configs:
+    - source: minion_opt_minion-etc-overlay_featuresBoot.d_disable-activemq.boot
+      target: /opt/minion-etc-overlay/featuresBoot.d/disable-activemq.boot
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_featuresBoot.d_kafka.boot
+      target: /opt/minion-etc-overlay/featuresBoot.d/kafka.boot
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_org.opennms.core.ipc.kafka.cfg
+      target: /opt/minion-etc-overlay/org.opennms.core.ipc.kafka.cfg
+      mode: '0644'
+    - source: minion_opt_minion-etc-overlay_org.opennms.minion.controller.cfg
+      target: /opt/minion-etc-overlay/org.opennms.minion.controller.cfg
+      mode: '0644'
+    depends_on:
+      kafka:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+  minion-route:
+    image: busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+    network_mode: service:minion
+    cap_add:
+    - NET_ADMIN
+    depends_on:
+      minion:
+        condition: service_started
+        restart: true
+    command:
+    - sh
+    - -c
+    - ip route replace 10.42.0.0/16 via 198.18.2.14 && exec sleep infinity
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - ip route show 10.42.0.0/16 | grep -q 'via 198.18.2.14 '
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+    stop_signal: SIGKILL
+    restart: 'no'
+  nl6:
+    image: ghcr.io/labmonkeys-space/nl6:v0.41.0
+    networks:
+      sim:
+        ipv4_address: 198.18.2.14
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1024M
+    cap_add:
+    - NET_ADMIN
+    - SYS_ADMIN
+    security_opt:
+    - apparmor=unconfined
+    devices:
+    - /dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: 1
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - '-'
+      - http://localhost:8080/api/v1/status
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+    - 127.0.0.1:18001:8080
+networks:
+  db:
+    ipam:
+      config:
+      - subnet: 198.18.0.0/24
+  msgbus:
+    ipam:
+      config:
+      - subnet: 198.18.1.0/24
+  sim:
+    ipam:
+      config:
+      - subnet: 198.18.2.0/24
+volumes:
+  database-data: {}
+  kafka-data: {}
+  core-etc: {}
+  core-data: {}
+configs:
+  kafka_mnt_shared_config_server.properties:
+    content: 'process.roles=broker,controller
+
+      node.id=1
+
+      controller.quorum.voters=1@localhost:9093
+
+      listeners=PLAINTEXT://:9092,CONTROLLER://:9093
+
+      inter.broker.listener.name=PLAINTEXT
+
+      advertised.listeners=PLAINTEXT://198.18.1.11:9092
+
+      controller.listener.names=CONTROLLER
+
+      listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
+
+      num.network.threads=3
+
+      num.io.threads=8
+
+      socket.send.buffer.bytes=102400
+
+      socket.receive.buffer.bytes=102400
+
+      socket.request.max.bytes=104857600
+
+      num.partitions=1
+
+      num.recovery.threads.per.data.dir=1
+
+      offsets.topic.replication.factor=1
+
+      transaction.state.log.replication.factor=1
+
+      transaction.state.log.min.isr=1
+
+      log.retention.hours=168
+
+      log.retention.check.interval.ms=300000
+
+      log.dirs=/var/lib/kafka/data
+
+      '
+  core_opt_opennms-etc-overlay_featuresBoot.d_disable-datachoices.boot:
+    content: '!datachoices
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_usage-data-collection.properties:
+    content: 'opennms.userDataCollection.show=false
+
+      '
+  core_opt_opennms-etc-overlay_opennms.properties.d_kafka.properties:
+    content: 'org.opennms.activemq.broker.disable=True
+
+      org.opennms.core.ipc.strategy=kafka
+
+      org.opennms.core.ipc.sink.initialSleepTime=60000
+
+      org.opennms.core.ipc.kafka.bootstrap.servers=198.18.1.11:9092
+
+      '
+  minion_opt_minion-etc-overlay_featuresBoot.d_disable-activemq.boot:
+    content: '!minion-jms
+
+      !opennms-core-ipc-jms
+
+      '
+  minion_opt_minion-etc-overlay_featuresBoot.d_kafka.boot:
+    content: 'opennms-core-ipc-kafka
+
+      '
+  minion_opt_minion-etc-overlay_org.opennms.core.ipc.kafka.cfg:
+    content: 'bootstrap.servers=198.18.1.11:9092
+
+      '
+  minion_opt_minion-etc-overlay_org.opennms.minion.controller.cfg:
+    content: 'id=compose-minion-kafka-minion
+
+      location=minion
+
+      '

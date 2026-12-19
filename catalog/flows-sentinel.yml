@@ -2,33 +2,33 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 olab: 2
-name: compose-flows
-description: Flows from nl6 through a Minion and Kafka to a Sentinel and Elasticsearch, time series in VictoriaMetrics, sized for a laptop.
+name: flows-sentinel
+description: Flows from nl6 through a Minion and Kafka to a Sentinel and Elasticsearch, time series in VictoriaMetrics.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
-  kafka: {kind: kafka, version: "4.4.0", resources: {cpu: 1, memory: 1Gi}, networks: [msgbus]}
-  elasticsearch: {kind: elasticsearch, version: "8.18.2", resources: {cpu: 1, memory: 2Gi}, networks: [es]}
+  kafka: {kind: kafka, version: "4.4.0", resources: {cpu: 1, memory: 2Gi}, networks: [msgbus]}
+  elasticsearch: {kind: elasticsearch, version: "8.18.2", resources: {cpu: 1, memory: 3Gi}, networks: [es]}
   metrics: {kind: victoriametrics, version: "1.155.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 2
-      memory: 4Gi
+      memory: 5Gi
     networks: [db, msgbus, es, metrics]
   sentinel:
     kind: opennms-sentinel
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 1
-      memory: 1Gi
+      memory: 4Gi
     networks: [db, msgbus, es]
   minion:
     kind: opennms-minion
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 1
-      memory: 1Gi
+      memory: 4Gi
     networks: [msgbus, sim]
     routes: [{via: nl6}]
   nl6: {kind: nl6, version: "0.41.0", resources: {cpu: 1, memory: 1Gi}, networks: [sim]}

@@ -219,6 +219,23 @@ def _opennms_datasource(name: str, type_: str, url: str, default: bool) -> dict[
     return ds
 
 
+def opennms_datasources(url: str) -> list[dict[str, Any]]:
+    """The Grafana datasources of the OpenNMS app for the Core at `url`, ending in /opennms.
+
+    Performance is the default datasource.
+    """
+    return [
+        _opennms_datasource(name, type_, url, i == 0)
+        for i, (name, type_) in enumerate(
+            (
+                ("OpenNMS Performance", "opennms-performance-datasource"),
+                ("OpenNMS Entity", "opennms-entity-datasource"),
+                ("OpenNMS Flow", "opennms-flow-datasource"),
+            )
+        )
+    ]
+
+
 def _prometheus_json(prometheus_type: str) -> dict[str, Any]:
     return {
         "httpMethod": "POST",
@@ -228,31 +245,62 @@ def _prometheus_json(prometheus_type: str) -> dict[str, Any]:
     }
 
 
+def prometheus_datasource(url: str) -> dict[str, Any]:
+    """The Grafana datasource of the Prometheus at `url`."""
+    return {
+        "name": "Prometheus",
+        "type": "prometheus",
+        "orgId": 1,
+        "access": "proxy",
+        "url": url,
+        "jsonData": _prometheus_json("Prometheus"),
+        "editable": True,
+    }
+
+
+def store_datasource(kind: str, url: str) -> dict[str, Any]:
+    """The Grafana datasource of the metric store of `kind` at `url`, its Prometheus API.
+
+    `kind` is victoriametrics or mimir. The datasource's uid is the kind.
+    """
+    name, prom_type = {
+        "victoriametrics": ("VictoriaMetrics", "Prometheus"),
+        "mimir": ("Mimir", "Mimir"),
+    }[kind]
+    return {
+        "name": name,
+        "type": "prometheus",
+        "uid": kind,
+        "orgId": 1,
+        "access": "proxy",
+        "url": url,
+        # OpenNMS collects on a 300 s cycle.
+        "jsonData": {**_prometheus_json(prom_type), "timeInterval": "300s"},
+        "editable": True,
+    }
+
+
+def pyroscope_datasource(url: str) -> dict[str, Any]:
+    """The Grafana datasource of the Pyroscope at `url`, with the uid pyroscope."""
+    return {
+        "name": "Pyroscope",
+        "type": "grafana-pyroscope-datasource",
+        "uid": "pyroscope",
+        "orgId": 1,
+        "access": "proxy",
+        "url": url,
+        "jsonData": {"minStep": "15s"},
+        "editable": True,
+    }
+
+
 def grafana_datasources(spec: Spec, alloc: Allocation) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     cores = _nodes(alloc, "opennms-core", spec)
     if cores:
         port = spec.components[cores[0].component].kind.ports["web"]
-        url = f"https://{cores[0].mgmt}:{port}/opennms"
-        for i, (name, type_) in enumerate(
-            (
-                ("OpenNMS Performance", "opennms-performance-datasource"),
-                ("OpenNMS Entity", "opennms-entity-datasource"),
-                ("OpenNMS Flow", "opennms-flow-datasource"),
-            )
-        ):
-            out.append(_opennms_datasource(name, type_, url, i == 0))
-    out.append(
-        {
-            "name": "Prometheus",
-            "type": "prometheus",
-            "orgId": 1,
-            "access": "proxy",
-            "url": "http://localhost:9090/prometheus",
-            "jsonData": _prometheus_json("Prometheus"),
-            "editable": True,
-        }
-    )
+        out += opennms_datasources(f"https://{cores[0].mgmt}:{port}/opennms")
+    out.append(prometheus_datasource("http://localhost:9090/prometheus"))
     db = _peer_addr(spec, alloc, "database")
     if db is not None:
         out.append(
@@ -274,39 +322,12 @@ def grafana_datasources(spec: Spec, alloc: Allocation) -> list[dict[str, Any]]:
                 "editable": True,
             }
         )
-    out.append(
-        {
-            "name": "Pyroscope",
-            "type": "grafana-pyroscope-datasource",
-            "uid": "pyroscope",
-            "orgId": 1,
-            "access": "proxy",
-            "url": f"http://localhost:{PYROSCOPE_PORT}",
-            "jsonData": {"minStep": "15s"},
-            "editable": True,
-        }
-    )
+    out.append(pyroscope_datasource(f"http://localhost:{PYROSCOPE_PORT}"))
     store = _store(spec, alloc)
     if store is not None:
         kind, node = store
         port = spec.components[node.component].kind.ports["http"]
-        name, prom_type = {
-            "victoriametrics": ("VictoriaMetrics", "Prometheus"),
-            "mimir": ("Mimir", "Mimir"),
-        }[kind]
-        out.append(
-            {
-                "name": name,
-                "type": "prometheus",
-                "uid": kind,
-                "orgId": 1,
-                "access": "proxy",
-                "url": f"http://{node.mgmt}:{port}/prometheus",
-                # OpenNMS collects on a 300 s cycle.
-                "jsonData": {**_prometheus_json(prom_type), "timeInterval": "300s"},
-                "editable": True,
-            }
-        )
+        out.append(store_datasource(kind, f"http://{node.mgmt}:{port}/prometheus"))
     return out
 
 

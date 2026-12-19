@@ -4,7 +4,7 @@ sidebar_position: 9
 
 # olab web
 
-`olab web` serves a local page: the setup wizard that writes the config, or a diagram of a deployment.
+`olab web` serves local pages: the setup wizard that writes the config, a diagram of a deployment, and an editor that builds a Compose stack.
 
 ## Synopsis
 
@@ -25,12 +25,16 @@ olab web [<name>] [--port <port>] [--bind <address>]
 It prints the URL to open and serves the page until you press Ctrl-C.
 It blocks the shell, so run other olab commands in a second one.
 
-Which page the URL names depends on what exists:
+The URL names the lab view at `/`, `http://127.0.0.1:8480/` by default, which opens on the first deployment or on the one you name.
+The navbar on every page leads to the others:
 
-- Without a name and with no usable config, or with no deployment yet, it is the setup wizard at `/setup`, `http://127.0.0.1:8480/setup` by default.
-- With a deployment, it is the lab view at `/`, opened on the first deployment or on the one you name.
+| Navbar | Page | URL |
+|---|---|---|
+| Deployments | [The lab view](#the-lab-view) | `/` |
+| Editor | [The stack editor](#the-stack-editor) | `/editor` |
+| Provider Configuration | [The setup wizard](#the-setup-wizard) | `/setup` |
 
-Both pages are always served, so each is one link away from the other.
+Without a config, start with Provider Configuration.
 
 ### Who can reach the page
 
@@ -61,7 +65,7 @@ A dashed box labelled External Access frames the outside bar, and one labelled I
 Click a card for its ports and a ready-to-copy `ssh -J` command.
 External hosts are dashed cards.
 A picker switches between deployments.
-The Host config link in the header opens the setup wizard in edit mode, prefilled from the config, on the first step whose check fails.
+Provider Configuration in the navbar opens the setup wizard in edit mode, prefilled from the config, on the first step whose check fails.
 
 Below the diagram, an Applications table lists the lab's web apps with their URL and login.
 The rows follow the URLs in the [endpoints file](endpoints.md), through the gateway or the monitoring VM.
@@ -74,17 +78,25 @@ The page draws what olab recorded at `olab up`, from the files in the deployment
 It does not ask the hypervisor, so a VM that was stopped or deleted by hand still shows.
 Reload the page after an `up` or `down`.
 
+## The stack editor
+
+The page builds an OpenNMS stack from components you pick, and downloads it as a tar.gz that runs with plain Docker Compose, or as a lab spec for [`olab up`](up.md).
+It needs no config and no container engine, and it leaves nothing in olab's state directory.
+[Build a stack with the editor](../../build-your-own-lab/stack-editor.md) walks through it.
+
 ## The setup wizard
 
 The wizard writes `~/.config/olab/config.yml` for you.
-Pick the hypervisor in the Host step.
+Pick the provider in the Provider dropdown at the top.
+It lists the providers in the config first, with the default marked, and then the ones you can add.
+Picking another one opens the page for it, after asking when you have unsaved changes.
 Each step checks its values against the host and says what to fix when a check fails.
 Next stays disabled until the step's check passes.
 A warning does not block it.
 
 ### Proxmox VE
 
-The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Save.
+The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Summary.
 
 The page needs the API token once.
 Paste it in the API token step, or export `PROXMOX_VE_API_TOKEN` before `olab web` and the step skips the paste.
@@ -98,7 +110,7 @@ Check template then finds the template VM that `olab prepare` built and saves it
 
 ### KVM
 
-The steps are Host, SSH access, Pool, Networks, Image and Save.
+The steps are Host, SSH access, Pool, Networks, Image and Summary.
 
 The checks run `virsh` and `ip` on the host over SSH.
 The host needs libvirt installed, and iproute2 when the mgmt or outside network is a bridge.
@@ -117,7 +129,7 @@ Check image then looks for the base image in the pool.
 
 ### vSphere
 
-The steps are Host, Password, SSH access, Placement, Networks, Template and Save.
+The steps are Host, Password, SSH access, Placement, Networks, Template and Summary.
 
 The page needs the vCenter password once.
 Paste it in the Password step, or export the variable named in `password_env` before `olab web` and the step skips the paste.
@@ -137,10 +149,17 @@ Until it has run, the Placement step warns that the folder does not exist yet an
 After Save, the page prints the `export` line for the password, `olab prepare --provider vmware` and a first `olab up`.
 Check template then looks for the template and saves its name in the config.
 
-### Save
+### Docker Compose
+
+The only step is Summary, where Save adds `compose: {}` to the config.
+`olab web` runs without the container engine's socket, so it cannot check the engine.
+After Save, the page prints `olab check --provider compose`, which does, and a first `olab up`.
+
+### Summary
 
 Save writes `~/.config/olab/config.yml`.
 When the file exists, Save shows the diff first and keeps the old file next to it as `config.yml.<timestamp>`.
+When the file already holds the checked values, the step says the config is ready and shows only the next steps.
 The wizard rewrites the file, so comments in it are lost.
 Save keeps the file's `default_provider`, so editing another hypervisor does not change what a plain `olab up` targets.
 
@@ -158,7 +177,7 @@ It exits 2 when you name a deployment that does not exist.
 
 ```sh
 olab web
-olab web core-single
+olab web core
 olab web --port 9000
 ```
 

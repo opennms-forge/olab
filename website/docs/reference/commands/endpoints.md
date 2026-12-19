@@ -51,6 +51,9 @@ Prometheus has its remote-write receiver on, and Kafbat is read-write.
 OpenNMS uses `admin`/`admin`.
 In a lab with a gateway or a monitor, every web tool is behind Traefik with a self-signed certificate.
 
+In a Compose lab, each component with a web app has its own `urls` map, with a plain `http://127.0.0.1:<port>/` URL at its published port.
+The `grafana` and `pgadmin` components carry their own `logins`.
+
 ## Reach a VM over SSH
 
 The VMs sit behind the hypervisor, so reach them through the `jump_host` from the config.
@@ -67,8 +70,8 @@ It exits 2 when no deployment has that name, or when the deployment has no endpo
 ## Examples
 
 ```sh
-olab endpoints core-single
-olab endpoints core-single --format yaml
+olab endpoints core
+olab endpoints core --format yaml
 ```
 
 ## See also

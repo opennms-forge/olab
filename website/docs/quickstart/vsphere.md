@@ -24,7 +24,7 @@ olab ships as a container image, run by a small wrapper script that you download
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.13.0/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.0/olab
 chmod 0755 ~/.local/bin/olab
 olab --version
 ```
@@ -36,8 +36,8 @@ export VSPHERE_PASSWORD='the password'
 olab web
 ```
 
-Open the `/setup` URL it prints and pick vSphere in the Host step.
-The steps are Host, Password, SSH access, Placement, Networks, Template and Save.
+Open the URL it prints, click Provider Configuration and pick vSphere in the Provider dropdown at the top.
+The steps are Host, Password, SSH access, Placement, Networks, Template and Summary.
 Each step checks your values against vCenter.
 Warnings about a missing folder and template are expected before step 3.
 Save writes `~/.config/olab/config.yml`.
@@ -54,7 +54,7 @@ olab prepare --provider vmware
 ```
 
 This creates the VM folder, deploys the pinned Ubuntu 26.04 cloud image as a template and prints its name.
-Press Check template on the wizard's Save step to confirm it, then stop `olab web` with Ctrl-C.
+Press Check template on the wizard's Summary step to confirm it, then stop `olab web` with Ctrl-C.
 It uploads the image straight to an ESXi host, so your machine must reach the hosts on TCP 443.
 `olab prepare` has not completed against a real vCenter yet, see [known limitations](../operations/known-limitations.md).
 If it fails, use an existing Ubuntu 26.04 cloud-init template without vApp configuration.
@@ -64,8 +64,8 @@ Set its name as `template` and create the VM folder by hand.
 ## 4. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml --provider vmware
-olab endpoints core-single
+olab up -f /opt/olab/catalog/core.yml --provider vmware
+olab endpoints core
 ```
 
 `olab up` runs its [checks](../reference/commands/check.md#vsphere) first, then creates the VMs and configures them.
@@ -78,7 +78,7 @@ Your jump host is the SSH jump host.
 ## 5. Tear it down
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 This destroys the VMs, removes the deployment state and frees its addresses.

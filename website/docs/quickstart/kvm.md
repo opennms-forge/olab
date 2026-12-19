@@ -26,7 +26,7 @@ olab ships as a container image, run by a small wrapper script that you download
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.13.0/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.0/olab
 chmod 0755 ~/.local/bin/olab
 olab --version
 ```
@@ -37,8 +37,8 @@ olab --version
 olab web
 ```
 
-Open the `/setup` URL it prints and pick KVM in the Host step.
-The steps are Host, SSH access, Pool, Networks, Image and Save.
+Open the URL it prints, click Provider Configuration and pick KVM in the Provider dropdown at the top.
+The steps are Host, SSH access, Pool, Networks, Image and Summary.
 Each step checks your values against the host.
 Warnings about a missing base image, and about a libvirt network olab is to create, are expected before step 3.
 Save writes `~/.config/olab/config.yml`.
@@ -54,14 +54,14 @@ olab prepare --provider kvm
 
 This downloads the pinned Ubuntu 26.04 cloud image into the storage pool.
 It also creates the mgmt libvirt network as NAT when the config names one that does not exist yet.
-Then press Check image on the wizard's Save step to confirm, and stop `olab web` with Ctrl-C.
+Then press Check image on the wizard's Summary step to confirm, and stop `olab web` with Ctrl-C.
 [Prepare](../reference/commands/prepare.md#kvm) lists everything it does.
 
 ## 4. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml --provider kvm
-olab endpoints core-single
+olab up -f /opt/olab/catalog/core.yml --provider kvm
+olab endpoints core
 ```
 
 `olab up` runs its [checks](../reference/commands/check.md#kvm) first, then creates the VMs and configures them.
@@ -74,7 +74,7 @@ The host is the SSH jump host.
 ## 5. Tear it down
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 This destroys the VMs, removes the deployment state and frees its addresses.

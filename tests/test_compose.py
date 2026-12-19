@@ -20,6 +20,7 @@ from olab.compose import (
     render_project,
 )
 from olab.config import ProviderConfig
+from olab.kinds import KINDS
 from olab.spec import SpecError, load_spec
 from tests.helpers import FakeRunner
 
@@ -72,8 +73,17 @@ def _java_opts(doc) -> list[str]:
     return doc["services"]["core"]["environment"]["JAVA_OPTS"].split()
 
 
+@pytest.mark.parametrize("fixture", [FIXTURE, KAFKA_FIXTURE, FLOWS_FIXTURE], ids=lambda p: p.stem)
+def test_lab_output_is_unchanged(tmp_path, fixture):
+    """A change here changes every lab on its next `olab up`, so it must be meant."""
+    _, _, doc, _ = _render(tmp_path, fixture=fixture)
+    golden = (fixture.parent / "rendered" / f"{fixture.stem}.golden").read_text()
+    body = "".join(golden.splitlines(keepends=True)[2:])
+    assert yaml.safe_dump(doc, sort_keys=False) == body
+
+
 def test_refuses_gateway():
-    assert _refused(load_spec(CATALOG / "core-kafka-gateway.yml")) == "components.gw.kind"
+    assert _refused(load_spec(CATALOG / "vm-minion-gw.yml")) == "components.gw.kind"
 
 
 def test_refuses_measurement(tmp_path):
@@ -270,7 +280,7 @@ def test_accepts_heap_and_location_vars(tmp_path):
 
 
 def test_accepts_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-core-single.yml"))
+    check_spec(load_spec(CATALOG / "core.yml"))
 
 
 def test_project_name_and_networks(tmp_path):
@@ -575,7 +585,7 @@ def test_overlay_files_writable_by_owner(tmp_path):
 
 
 def test_accepts_kafka_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-minion-kafka.yml"))
+    check_spec(load_spec(CATALOG / "minion.yml"))
 
 
 def test_minion_bootstrap_servers(tmp_path):
@@ -615,7 +625,7 @@ def test_minion_uses_kafka_ipc(tmp_path):
     _, _, doc, _ = _render(tmp_path, fixture=KAFKA_FIXTURE)
     assert _file(doc, "minion", "kafka.boot") == "opennms-core-ipc-kafka\n"
     assert _file(doc, "minion", "disable-activemq.boot") == "!minion-jms\n!opennms-core-ipc-jms\n"
-    assert doc["services"]["minion"]["image"] == "opennms/minion:36.0.6"
+    assert doc["services"]["minion"]["image"] == "opennms/minion:37.0.0"
 
 
 def test_minion_listens_for_flows_on_9999(tmp_path):
@@ -629,7 +639,7 @@ def test_minion_listens_for_flows_on_9999(tmp_path):
 def test_minion_heap_is_half(tmp_path):
     _, _, doc, _ = _render(tmp_path, fixture=KAFKA_FIXTURE)
     env = doc["services"]["minion"]["environment"]
-    assert env["JAVA_MIN_MEM"] == env["JAVA_MAX_MEM"] == "1024m"
+    assert env["JAVA_MIN_MEM"] == env["JAVA_MAX_MEM"] == "2048m"
 
 
 def test_minion_waits_for_kafka_and_core(tmp_path):
@@ -698,9 +708,9 @@ def test_route_on_minion(tmp_path):
     assert "restart" not in doc["services"]["minion"]
 
 
-def test_kafka_lab_fits_twelve_gib():
-    spec = load_spec(CATALOG / "compose-minion-kafka.yml")
-    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 12 * 1024
+def test_kafka_lab_fits_fourteen_gib():
+    spec = load_spec(CATALOG / "minion.yml")
+    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 14 * 1024
 
 
 def _address(alloc, key: str, net: str) -> str:
@@ -713,12 +723,12 @@ def _with_mimir(d):
 
 
 def test_accepts_flows_catalog_spec():
-    check_spec(load_spec(CATALOG / "compose-flows.yml"))
+    check_spec(load_spec(CATALOG / "flows-sentinel.yml"))
 
 
-def test_flows_lab_fits_twelve_gib():
-    spec = load_spec(CATALOG / "compose-flows.yml")
-    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 12 * 1024
+def test_flows_lab_fits_twenty_one_gib():
+    spec = load_spec(CATALOG / "flows-sentinel.yml")
+    assert sum(c.size.memory_mib * c.count for c in spec.components.values()) == 21 * 1024
 
 
 def test_sentinel_persists_flows_to_es(tmp_path):
@@ -727,7 +737,7 @@ def test_sentinel_persists_flows_to_es(tmp_path):
     cfg = _file(doc, "sentinel", "org.opennms.features.flows.persistence.elastic.cfg")
     assert f"elasticUrl=http://{es}:9200" in cfg.splitlines()
     sentinel = doc["services"]["sentinel"]
-    assert sentinel["image"] == "opennms/sentinel:36.0.6"
+    assert sentinel["image"] == "opennms/sentinel:37.0.0"
     assert sentinel["environment"]["SENTINEL_FLOWS_ENABLED"] == "true"
     assert sentinel["environment"]["SENTINEL_IPC"] == "kafka"
 
@@ -780,7 +790,7 @@ def test_sentinel_location_and_heap(tmp_path):
     assert "location=Fulda" in lines
     assert f"id={sentinel.hostname}" in lines
     env = doc["services"]["sentinel"]["environment"]
-    assert env["JAVA_MIN_MEM"] == env["JAVA_MAX_MEM"] == "512m"
+    assert env["JAVA_MIN_MEM"] == env["JAVA_MAX_MEM"] == "2048m"
 
 
 def test_sentinel_waits_for_core(tmp_path):
@@ -961,7 +971,7 @@ def test_mimir_names_the_address_the_core_reaches(tmp_path):
 
 
 def test_cpu_probe_image_is_the_core_image():
-    assert cpu_probe_image(load_spec(FIXTURE)) == "opennms/horizon:36.0.6"
+    assert cpu_probe_image(load_spec(FIXTURE)) == "opennms/horizon:37.0.0"
 
 
 def test_cpu_probe_image_is_the_first_opennms_component(tmp_path):
@@ -1017,3 +1027,7 @@ def test_overlay_files_with_one_basename_get_their_own_configs(tmp_path, monkeyp
     assert doc["configs"][sources["/etc/b/x.cfg"]]["content"] == "b\n"
     for name in doc["configs"]:
         assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
+
+
+def test_every_kind_compose_runs_has_a_recipe():
+    assert set(compose_module._RECIPES) == {n for n, k in KINDS.items() if "compose" in k.providers}

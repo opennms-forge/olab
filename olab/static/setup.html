@@ -38,13 +38,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
-  margin: 0;
-  padding: 24px clamp(16px, 4vw, 40px);
   background: var(--ground);
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-header {
+.page-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -54,17 +52,8 @@ header {
 h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .meta { color: var(--muted); overflow-wrap: anywhere; }
 .meta b { color: var(--ink); font-weight: 600; }
-a.open {
-  margin-left: auto;
-  display: inline-block;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--ink);
-  text-decoration: none;
-  white-space: nowrap;
-}
-a.open:hover { border-color: var(--focus); }
+.picker { margin-left: auto; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.picker select { width: auto; }
 .notice {
   margin: 0 0 16px;
   padding: 8px 12px;
@@ -81,7 +70,7 @@ main {
   gap: 24px;
   align-items: start;
 }
-@media (max-width: 680px) {
+@media (max-width: 860px) {
   main { grid-template-columns: minmax(0, 1fr); }
   #rail ol { display: flex; flex-wrap: wrap; gap: 6px; }
   #rail li { margin: 0; }
@@ -227,11 +216,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 </style>
 </head>
 <body>
-<header>
-  <h1>olab setup</h1>
+<div class="content">
+<div class="page-head">
+  <h1>Provider configuration</h1>
   <span class="meta" id="meta"></span>
-  <a class="open" href="/">Deployments</a>
-</header>
+  <label class="picker">Provider <select id="provider-pick"></select></label>
+</div>
 <p class="notice" id="notice" role="alert"></p>
 <main>
   <nav id="rail" aria-label="Setup steps">
@@ -244,14 +234,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 
     <section data-step="host" hidden>
       <h2 tabindex="-1">Host</h2>
-      <label class="field"><span>Hypervisor</span>
-        <select id="hypervisor">
-          <option value="proxmox" selected>Proxmox VE</option>
-          <option value="kvm">KVM (libvirt)</option>
-          <option value="vmware">vSphere</option>
-        </select>
-        <small>Changing it starts the later steps over.</small>
-      </label>
       <div data-provider="proxmox">
         <p>The machine olab creates the lab VMs on. olab talks to its API on port 8006 over HTTPS.</p>
         <div class="where">
@@ -507,7 +489,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <p>olab clones every VM from one base image in the storage pool. <code>olab prepare --provider kvm</code> downloads it into the pool. It also creates the mgmt network when you picked a libvirt network that does not exist yet.</p>
       <div class="where">
         <h3>Where it comes from</h3>
-        <p><code>olab prepare</code> reads the saved config, so on a new host the image is not there yet. The check then warns and you go on to Save. Run this there after Save, then press <b>Check image</b> on the Save step.</p>
+        <p><code>olab prepare</code> reads the saved config, so on a new host the image is not there yet. The check then warns and you go on to Summary. Run this there after Save, then press <b>Check image</b> on the Summary step.</p>
         <pre>olab prepare --provider kvm</pre>
       </div>
     </section>
@@ -517,7 +499,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <p>olab clones every VM from one template in vCenter. <code>olab prepare --provider vmware</code> deploys the base image as that template and prints its name.</p>
       <div class="where">
         <h3>Where it comes from</h3>
-        <p><code>olab prepare</code> reads the saved config, so on a new vCenter the template is not there yet. The check then warns and you go on to Save. Run this there after Save, then press <b>Check template</b> on the Save step.</p>
+        <p><code>olab prepare</code> reads the saved config, so on a new vCenter the template is not there yet. The check then warns and you go on to Summary. Run this there after Save, then press <b>Check template</b> on the Summary step.</p>
         <pre>olab prepare --provider vmware</pre>
       </div>
       <label class="field"><span>Template</span>
@@ -527,18 +509,22 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
     </section>
 
     <section data-step="save" hidden>
-      <h2 tabindex="-1">Save and next steps</h2>
-      <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost; the diff shows it.</p>
-      <pre id="diff"></pre>
-      <div class="row">
-        <button type="button" class="primary" id="save">Save</button>
+      <h2 tabindex="-1" id="save-title">Summary</h2>
+      <!-- Shown while the file would change: the diff and the Save button. -->
+      <div id="pending" hidden>
+        <p>Nothing is written until you press Save. The old file is kept as a backup next to it. Comments in the old file are lost, as the diff shows.</p>
+        <pre id="diff"></pre>
+        <div class="row">
+          <button type="button" class="primary" id="save">Save</button>
+        </div>
       </div>
-      <ul class="results" id="save-result"></ul>
+      <ul class="results" id="save-result" aria-live="polite"></ul>
       <div class="after" id="after" hidden>
         <h3>Next</h3>
         <p data-provider="proxmox">Run these in the shell you run olab from. Replace <code>&lt;token&gt;</code> with the token from step 2. <code>olab prepare</code> builds the template VM.</p>
         <p data-provider="kvm">Run these in the shell you run olab from. <code>olab prepare --provider kvm</code> puts the base image into the pool and creates a missing mgmt network.</p>
         <p data-provider="vmware">Run these in the shell you run olab from. Replace <code>&lt;password&gt;</code> with the password from step 2. <code>olab prepare --provider vmware</code> deploys the template and creates the folder.</p>
+        <p data-provider="compose">Run these in the shell you run olab from. <code>olab check --provider compose</code> checks that olab reaches the container engine, which this page cannot do.</p>
         <pre id="cmds"></pre>
         <div class="row" data-provider="proxmox vmware">
           <button type="button" id="template">Check template</button>
@@ -551,11 +537,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
           <span class="hint">after <code>olab prepare --provider kvm</code>: looks for the base image in the pool</span>
         </div>
         <ul class="results" id="image-result" data-provider="kvm"></ul>
-        <div class="row">
+        <div class="row" data-provider="proxmox kvm vmware">
           <button type="button" id="rehearse">Rehearse</button>
           <span class="hint">runs <code>tofu plan</code> for one VM, creates nothing, takes tens of seconds</span>
         </div>
-        <ul class="results" id="rehearse-result"></ul>
+        <ul class="results" id="rehearse-result" data-provider="proxmox kvm vmware"></ul>
       </div>
     </section>
 
@@ -569,6 +555,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
     </div>
   </div>
 </main>
+</div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -577,13 +564,14 @@ const STEPS_BY_PROVIDER = {
   proxmox: ["host", "token", "ssh", "node", "networks", "vm_ids", "save"],
   kvm: ["host", "ssh", "pool", "networks", "image", "save"],
   vmware: ["host", "secret", "ssh", "placement", "networks", "template", "save"],
+  compose: ["save"],
 };
 const LABELS = {
   host: "Host", token: "API token", ssh: "SSH access", node: "Node and storage", pool: "Pool",
-  networks: "Networks", vm_ids: "VM ids", image: "Image", save: "Save",
+  networks: "Networks", vm_ids: "VM ids", image: "Image", save: "Summary",
   secret: "Password", placement: "Placement", template: "Template",
 };
-const PROVIDER_NAMES = { proxmox: "Proxmox VE", kvm: "KVM", vmware: "vSphere" };
+const PROVIDER_NAMES = { proxmox: "Proxmox VE", kvm: "KVM", vmware: "vSphere", compose: "Docker Compose" };
 const PVE = "providers.proxmox";
 const ENDPOINT = `${PVE}.endpoint`;
 const TOKEN_ENV = `${PVE}.api_token_env`;
@@ -609,8 +597,8 @@ const state = {
   provider: "proxmox",
   steps: STEPS_BY_PROVIDER.proxmox,
   supported: true,     // whether this version of the wizard knows the provider
-  created: {},         // provider -> its section was created by this page, not loaded from the file
-  ownsDefault: false,  // this page set default_provider, the file had none, so it follows the provider
+  dirty: false,        // a value changed since the page loaded or saved
+  configured: [],      // the providers the config file has
   kvmMgmt: "bridge",   // "bridge" or "network": what the KVM mgmt network is
   uriTouched: false,   // the person edited the KVM uri, so it no longer follows the jump host
   secretSet: false,
@@ -817,7 +805,6 @@ function fill() {
   for (const el of document.querySelectorAll("[data-key]")) {
     if (active(el)) writeInput(el, getPath(state.raw, keyOf(el)));
   }
-  $("hypervisor").value = state.provider;
   $("address").value = readAddress();
   if (state.provider === "kvm") {
     const outside = $("kvm-outside");
@@ -1060,7 +1047,7 @@ function renderToken() {
 function stepNote(step) {
   if (step === "host" && !state.supported) {
     const name = PROVIDER_NAMES[state.provider] || state.provider;
-    return `The config names ${name}, which this wizard does not set up in this version. Pick Proxmox VE, KVM or vSphere, or edit the file by hand.`;
+    return `The config names ${name}, which this wizard does not set up in this version. Pick another provider above, or edit the file by hand.`;
   }
   return state.notes[step] || "";
 }
@@ -1089,6 +1076,7 @@ function show(i) {
 // The person changed a value of `step`: its last check, and those of the steps
 // after it, no longer count, so the rail cannot jump past them.
 function touched(step) {
+  state.dirty = true;
   state.version[step] = (state.version[step] || 0) + 1;
   for (const s of state.steps.slice(state.steps.indexOf(step))) {
     state.checked[s] = false;
@@ -1110,12 +1098,11 @@ function setSteps(steps) {
   buildRail();
 }
 
-// Give the provider a section to fill, remembering when the page made it.
+// Give the provider a section to fill.
 function ensureSection(provider) {
   const section = getPath(state.raw, `providers.${provider}`);
   if (section && typeof section === "object" && !Array.isArray(section)) return;
   setPath(state.raw, `providers.${provider}`, {});
-  state.created[provider] = true;
 }
 
 function loadKvmState() {
@@ -1124,28 +1111,32 @@ function loadKvmState() {
   state.uriTouched = Boolean(uri) && uri !== uriFor(getPath(state.raw, KVM_JUMP_HOST));
 }
 
-// The person picked another hypervisor in step 1.
-function changeProvider(provider) {
-  const old = state.provider;
-  if (provider === old) return;
-  // A section loaded from the file stays; one this page made for the old provider goes.
-  if (state.created[old]) {
-    setPath(state.raw, `providers.${old}`, undefined);
-    delete state.created[old];
+// The header's dropdown: the providers in the config first, marking the default, then the
+// ones the page can add. Picking one opens the page for it, so nothing of the old one stays.
+function buildProviderPick() {
+  const pick = $("provider-pick"), configured = state.configured, current = state.provider;
+  const group = (label, names, text) => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    g.append(...names.map(n => new Option(text(n), n)));
+    return g;
+  };
+  const known = Object.keys(STEPS_BY_PROVIDER);
+  const inFile = configured.filter(n => known.includes(n));
+  const name = n => PROVIDER_NAMES[n] || n;
+  const groups = [group("In your config", inFile, n => (n === state.raw.default_provider ? `${name(n)} (default)` : name(n)))];
+  const others = known.filter(n => !inFile.includes(n));
+  if (others.length) groups.push(group("Add a provider", others, n => `${name(n)}, new`));
+  pick.replaceChildren(...groups.filter(g => g.children.length));
+  pick.value = current;
+}
+
+function pickProvider(provider) {
+  if (state.dirty && !confirm(`Drop your unsaved changes to ${PROVIDER_NAMES[state.provider] || state.provider}?`)) {
+    $("provider-pick").value = state.provider;
+    return;
   }
-  state.provider = provider;
-  // A default the file set stays, so a plain olab up keeps targeting it.
-  if (state.ownsDefault) state.raw.default_provider = provider;
-  ensureSection(provider);
-  if (provider === "kvm") loadKvmState();
-  // The old provider's results and notes say nothing about this one.
-  state.results = {};
-  state.notes = {};
-  setSteps(STEPS_BY_PROVIDER[provider] || []);
-  applyProvider();
-  applyDefaults("host");
-  fill();
-  $("step-notice").textContent = stepNote("host");
+  location.search = `?provider=${encodeURIComponent(provider)}`;
 }
 
 // A test for an answer that arrives after an await: true while the provider,
@@ -1338,29 +1329,58 @@ async function onCheck() {
 
 // ---- save and after ----
 
+// The Summary step has two states. While the file would change, it shows the diff, Save and Back.
+// Once the file holds the checked values, saved now or before, it says so and shows what to
+// run next, with nothing left to press on this step.
 async function planSave() {
-  $("diff").textContent = "Building the diff…";
-  $("save").disabled = true;
+  $("save-title").textContent = "Summary";
+  $("pending").hidden = true;
+  $("after").hidden = true;
+  $("save-result").replaceChildren(plainItem("Comparing with the config file…"));
   const current = still("save");
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: true });
   if (!current()) return;
-  if (d === null) {
-    $("diff").textContent = "";
+  $("save-result").replaceChildren();
+  if (d === null) return;
+  if (!d.changed && !d.error) {
+    ready("Every check passed, and the config file already holds these values.");
     return;
   }
-  $("diff").textContent = d.changed ? d.diff : "The file already holds these values. Save writes nothing.";
+  $("save-title").textContent = "Review and save";
+  $("diff").textContent = d.diff || "";
+  $("pending").hidden = false;
   if (d.error) notice(`${d.error.path ? d.error.path + ": " : ""}${d.error.message}`);
   $("save").disabled = Boolean(d.error);
 }
 
+// The file holds the checked values: say so in `message` and show the next steps.
+function ready(message) {
+  state.dirty = false;
+  // The file now has this provider, so the header lists it as one of the config's.
+  if (!state.configured.includes(state.provider)) {
+    state.configured.push(state.provider);
+    buildProviderPick();
+  }
+  $("save-title").textContent = "Your config is ready";
+  $("pending").hidden = true;
+  $("nav").hidden = true;
+  $("save-result").replaceChildren(resultItem({ status: "pass", message }));
+  state.status.save = "pass";
+  state.checked.save = true;
+  renderRail();
+  showCommands();
+}
+
 function showCommands() {
-  if (state.provider === "kvm") {
-    $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core-single.yml --provider kvm";
+  if (state.provider === "compose") {
+    $("cmds").textContent = "olab check --provider compose\nolab up -f my-stack.yml --provider compose";
+  } else if (state.provider === "kvm") {
+    $("cmds").textContent = "olab prepare --provider kvm\nolab up -f catalog/core.yml --provider kvm";
   } else if (state.provider === "vmware") {
-    $("cmds").textContent = `export ${secretEnv()}='<password>'\nolab prepare --provider vmware\nolab up -f catalog/core-single.yml --provider vmware`;
+    $("cmds").textContent = `export ${secretEnv()}='<password>'\nolab prepare --provider vmware\nolab up -f catalog/core.yml --provider vmware`;
   } else {
     const env = getPath(state.raw, TOKEN_ENV) || DEFAULT_TOKEN_ENV;
-    $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core-single.yml`;
+    $("cmds").textContent = `export ${env}='<token>'\nolab prepare\nolab up -f catalog/core.yml`;
   }
   $("after").hidden = false;
 }
@@ -1371,14 +1391,9 @@ async function onSave() {
   const d = await post("/api/setup/save", { raw: state.raw, dry_run: false });
   $("save").disabled = false;
   if (d === null || !current()) return;
-  const text = d.written
+  ready(d.written
     ? d.backup ? `Saved. The old file is kept as ${d.backup}.` : "Saved."
-    : "Nothing changed. The file already holds these values.";
-  $("save-result").replaceChildren(resultItem({ status: "pass", message: text }));
-  state.status.save = "pass";
-  state.checked.save = true;
-  renderRail();
-  showCommands();
+    : "Nothing changed. The config file already holds these values.");
 }
 
 async function onTemplate() {
@@ -1504,17 +1519,21 @@ async function load() {
   state.secretServer = s.secret_server || null;
   state.secretProvider = s.secret_provider || null;
   state.imageName = typeof s.image_name === "string" ? s.image_name : "";
-  state.provider = typeof s.provider === "string" && s.provider ? s.provider : "proxmox";
-  const steps = Array.isArray(s.steps) ? s.steps : STEPS_BY_PROVIDER[state.provider] || [];
+  // ?provider= names the one picked in the header; otherwise the config's default.
+  const asked = new URLSearchParams(location.search).get("provider");
+  const fromFile = typeof s.provider === "string" && s.provider ? s.provider : "proxmox";
+  state.provider = asked in STEPS_BY_PROVIDER ? asked : fromFile;
+  const steps = state.provider === fromFile && Array.isArray(s.steps) ? s.steps : STEPS_BY_PROVIDER[state.provider] || [];
   const section = getPath(state.raw, `providers.${state.provider}`);
   const editing = Boolean(s.exists && section && typeof section === "object" && steps.length);
   ensureSection(state.provider);
   // Each request names the provider; default_provider is set only when the file has none.
   if (!state.raw.default_provider) {
     state.raw.default_provider = state.provider;
-    state.ownsDefault = true;
   }
   if (state.provider === "kvm") loadKvmState();
+  state.configured = Array.isArray(s.providers) ? s.providers : [];
+  buildProviderPick();
   setSteps(steps);
   applyProvider();
   let errorStep = -1;
@@ -1526,6 +1545,8 @@ async function load() {
   show(editing ? await editMode(errorStep) : Math.max(errorStep, 0));
 }
 
+$("provider-pick").addEventListener("change", e => pickProvider(e.target.value));
+
 // ---- events ----
 
 document.addEventListener("input", e => {
@@ -1533,9 +1554,7 @@ document.addEventListener("input", e => {
   const section = el.closest && el.closest("[data-step]");
   if (!section) return;
   const step = section.dataset.step;
-  if (el.id === "hypervisor") {
-    changeProvider(el.value);
-  } else if (el.id === "address") {
+  if (el.id === "address") {
     writeAddress(el.value.trim());
   } else if (el.id === "vmware-outside") {
     if (el.value) setPath(state.raw, `${VSPHERE}.outside.portgroup`, el.value);

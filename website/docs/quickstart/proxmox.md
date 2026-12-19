@@ -24,7 +24,7 @@ olab ships as a container image, run by a small wrapper script that you download
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.13.0/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.0/olab
 chmod 0755 ~/.local/bin/olab
 olab --version
 ```
@@ -36,8 +36,8 @@ export PROXMOX_VE_API_TOKEN='olab@pve!olab=00000000-0000-0000-0000-000000000000'
 olab web
 ```
 
-Open the `/setup` URL it prints and pick Proxmox VE in the Host step.
-The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Save.
+Open the URL it prints, click Provider Configuration and pick Proxmox VE in the Provider dropdown at the top.
+The steps are Host, API token, SSH access, Node and storage, Networks, VM ids and Summary.
 Each step checks your values against the node.
 Save writes `~/.config/olab/config.yml`.
 The config stores the name of the token variable, never the token.
@@ -54,15 +54,15 @@ olab prepare --provider proxmox
 
 This downloads the pinned Ubuntu 26.04 cloud image and builds a VM template from it.
 It prints the template id.
-Press Check template on the wizard's Save step to store the id in the config, then stop `olab web` with Ctrl-C.
+Press Check template on the wizard's Summary step to store the id in the config, then stop `olab web` with Ctrl-C.
 olab never changes the node's networking.
 [Prepare](../reference/commands/prepare.md#proxmox-ve) lists everything it does.
 
 ## 4. Bring up the first lab
 
 ```sh
-olab up -f /opt/olab/catalog/core-single.yml --provider proxmox
-olab endpoints core-single
+olab up -f /opt/olab/catalog/core.yml --provider proxmox
+olab endpoints core
 ```
 
 `olab up` runs its [checks](../reference/commands/check.md#proxmox-ve) first, then creates the VMs and configures them.
@@ -75,7 +75,7 @@ The node is the SSH jump host.
 ## 5. Tear it down
 
 ```sh
-olab down core-single
+olab down core
 ```
 
 This destroys the VMs, removes the deployment state and frees its addresses.

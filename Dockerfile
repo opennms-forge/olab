@@ -5,10 +5,10 @@ FROM python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84
 # The single source of the OpenTofu pin, as the release tag; the Makefile reads it for `make tofu`.
 # Renovate moves the version and both checksums from the release's SHA256SUMS file.
 # The comment above the arm64 checksum repeats the version, so each checksum is its own Renovate dependency.
-ARG TOFU_VERSION=v1.13.11
-ARG TOFU_SHA256_AMD64=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
-# OpenTofu v1.13.11 linux_arm64
-ARG TOFU_SHA256_ARM64=f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa
+ARG TOFU_VERSION=v1.13.12
+ARG TOFU_SHA256_AMD64=febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
+# OpenTofu v1.13.12 linux_arm64
+ARG TOFU_SHA256_ARM64=527353c62e14b9204064511e0b41edf01891e920f4ae916bf729513ac850ddc1
 # The Compose plugin runs Compose labs on the engine behind the mounted socket.
 # Renovate moves the Compose version and both checksums from the release's checksums.txt file.
 ARG COMPOSE_VERSION=v5.8.1
@@ -70,7 +70,7 @@ ENV OLAB_HOME=/opt/olab \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Runtime dependencies come from uv.lock, so the image runs the versions CI tested.
-COPY --from=ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY olab olab

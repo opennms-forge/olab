@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 olab: 2
-name: compose-core-single
-description: PostgreSQL 18, Horizon Core 36.0.6 and nl6, sized for a laptop.
+name: core-victoria
+description: PostgreSQL, Horizon Core and nl6, time series in VictoriaMetrics.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 1, memory: 1Gi}, networks: [db]}
+  metrics: {kind: victoriametrics, version: "1.155.0", resources: {cpu: 1, memory: 1Gi}, networks: [metrics]}
   core:
     kind: opennms-core
-    version: "36.0.6"
+    version: "37.0.0"
     resources:
       cpu: 2
       memory: 6Gi
-    networks: [db, sim]
+    networks: [db, sim, metrics]
     routes: [{via: nl6}]
   nl6: {kind: nl6, version: "0.41.0", resources: {cpu: 1, memory: 1Gi}, networks: [sim]}
 external: {}

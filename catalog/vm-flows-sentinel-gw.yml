@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 olab: 2
-name: core-sentinel-flows
+name: vm-flows-sentinel-gw
 description: Flow benchmark lab; a Sentinel persists flows to Elasticsearch, the Core writes time series to VictoriaMetrics, the Minion gets load from nl6.
 components:
   database: {kind: postgresql, version: "18", resources: {cpu: 2, memory: 4Gi, disk: 50Gi}, networks: [db]}

@@ -10,7 +10,7 @@ Each instance becomes one VM named `<name>-<instance>`, or `count` VMs named `<n
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
-| `kind` | yes | string | What the VM runs. See [Kinds](#kinds). |
+| `kind` | yes | string | What the node runs. See [Kinds](#kinds) for the providers that run each kind. |
 | `version` | yes | string | Version handed to the role. Quote it, so `18` stays a string. |
 | `resources` | yes | mapping | CPU, memory and disk, see [Resources](#resources). |
 | `count` | no | integer >= 1 | Number of identical VMs. Default `1`. |
@@ -22,6 +22,34 @@ A `monitoring` component has one more field, see [Monitoring](monitoring.md).
 A `gateway` component has one more field, see [Gateway](gateway.md).
 
 ## Kinds
+
+A provider refuses a spec with a kind it does not run, and names the kind's field.
+
+| Kind | Runs on | What it is |
+| --- | --- | --- |
+| `postgresql` | compose, kvm, proxmox, vmware | The database of the Core and the Sentinels |
+| `opennms-core` | compose, kvm, proxmox, vmware | OpenNMS Horizon Core with the web UI |
+| `opennms-minion` | compose, kvm, proxmox, vmware | A Minion, which monitors from a remote location |
+| `opennms-sentinel` | compose, kvm, proxmox, vmware | A Sentinel, which persists flows |
+| `kafka` | compose, kvm, proxmox, vmware | The message broker between Core, Minions and Sentinels |
+| `elasticsearch` | compose, kvm, proxmox, vmware | The store for flows |
+| `mimir` | compose, kvm, proxmox, vmware | A time series store |
+| `victoriametrics` | compose, kvm, proxmox, vmware | A time series store |
+| `nl6` | compose, kvm, proxmox, vmware | The network simulator |
+| `monitoring` | kvm, proxmox, vmware | Grafana, Prometheus, Pyroscope, Kafbat and pgAdmin on one VM, see [Monitoring](monitoring.md) |
+| `gateway` | kvm, proxmox, vmware | The way into a lab on an isolated network, see [Gateway](gateway.md) |
+| `grafana` | compose | Grafana with the lab's metrics, profiles and OpenNMS |
+| `prometheus` | compose | Prometheus, which scrapes the lab's JVMs |
+| `pyroscope` | compose | Pyroscope, which receives the Core's profiles |
+| `kafbat` | compose | Kafbat, a web UI for Kafka |
+| `pgadmin` | compose | pgAdmin, a web UI for PostgreSQL |
+
+On a VM provider the `monitoring` kind runs Grafana, Prometheus, Pyroscope, Kafbat and pgAdmin on one VM.
+On compose each is a kind of its own.
+
+### On a VM provider
+
+On `kvm`, `proxmox` and `vmware` each node is a VM, and an Ansible role installs the kind.
 
 | Kind | Inventory group | Role | `version` sets | Default disk | Ports in endpoints |
 | --- | --- | --- | --- | --- | --- |
@@ -43,6 +71,45 @@ A `gateway` takes no `networks`.
 `opennms-minion` may have a `count`; all its VMs share one location.
 `opennms-sentinel` may have a `count`; all its VMs share one Kafka consumer group.
 Kafka hands each partition to one of them, and the lab's broker creates topics with one partition, so a second Sentinel stands by until `num.partitions` in the broker's `kafka_server_properties` is raised.
+
+### On compose
+
+On `compose` each node is a container.
+The `version` is the image tag.
+Inventory group, role and disk do not apply.
+olab publishes the container ports below on `127.0.0.1`, each at a host port of the lab's block from 18000 up.
+`olab endpoints` lists the host ports.
+
+| Kind | Image | Published container ports |
+| --- | --- | --- |
+| `postgresql` | `postgres` | none |
+| `opennms-core` | `opennms/horizon` | `web` 8980 |
+| `opennms-minion` | `opennms/minion` | none |
+| `opennms-sentinel` | `opennms/sentinel` | none |
+| `kafka` | `apache/kafka` | none |
+| `elasticsearch` | `docker.elastic.co/elasticsearch/elasticsearch` | `http` 9200 |
+| `victoriametrics` | `victoriametrics/victoria-metrics`, with a `v` before the version | `http` 8428 |
+| `mimir` | `grafana/mimir` | `http` 8080 |
+| `nl6` | `ghcr.io/labmonkeys-space/nl6`, with a `v` before the version | `api` 8080 |
+| `grafana` | `docker.io/grafana/grafana` | `web` 3000 |
+| `prometheus` | `quay.io/prometheus/prometheus`, with a `v` before the version | `web` 9090 |
+| `pyroscope` | `docker.io/grafana/pyroscope` | `web` 4040 |
+| `kafbat` | `ghcr.io/kafbat/kafka-ui`, with a `v` before the version | `web` 8081 |
+| `pgadmin` | `docker.io/dpage/pgadmin4` | `web` 5050 |
+
+Each app finds what it reads on a network it shares with it:
+
+- `grafana` gets a datasource for each of these it reaches: the Core through the OpenNMS app, the metric store, `prometheus` and `pyroscope`.
+  Grafana downloads the OpenNMS app on its first start, so that start needs internet access.
+- `prometheus` scrapes the JMX exporter of every `opennms-core`, `opennms-minion` and `opennms-sentinel` it reaches, and the metric store, `pyroscope` and `grafana`.
+  olab switches the JMX exporter on in each of those JVMs, on port 9299.
+- An `opennms-core` that reaches a `pyroscope` sends its profiles there.
+  The Minion and Sentinel images carry no Pyroscope agent.
+- `kafbat` needs a `kafka` on a shared network.
+- `pgadmin` needs a `postgresql` on a shared network, and has it registered as the user `postgres`.
+
+The Grafana user is `admin`, and the pgAdmin user is `admin@olab.lab`.
+Their passwords are `grafana_admin_password` and `pgadmin_admin_password` in the deployment's `secrets.json`.
 
 ## Resources
 

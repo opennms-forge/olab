@@ -1,0 +1,465 @@
+<!doctype html>
+<!-- Copyright 2026 Ronny Trommer <ronny@no42.org> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>olab stack editor</title>
+<style>
+:root {
+  --ground: #f6f8f9;
+  --surface: #ffffff;
+  --ink: #1e2a36;
+  --muted: #5b6875;
+  --line: #9aa5b1;
+  --focus: #0072b2;
+  --on-focus: #ffffff;
+  --notice: #fff4d6;
+  --notice-ink: #6b4a00;
+  --fail: #b84a00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141b22;
+    --surface: #1d2731;
+    --ink: #e4eaf0;
+    --muted: #9aa7b4;
+    --line: #5e6b78;
+    --focus: #56b4e9;
+    --on-focus: #10202c;
+    --notice: #3a2f12;
+    --notice-ink: #f3d68a;
+    --fail: #ff8f4d;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1 { margin: 0 0 20px; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.notice {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--notice);
+  color: var(--notice-ink);
+}
+.notice:empty { display: none; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.pane {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+#result { position: sticky; top: 24px; }
+@media (max-width: 1100px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #result { position: static; }
+}
+h2 { margin: 24px 0 4px; font-size: 16px; }
+.top { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.field { display: grid; gap: 4px; align-content: start; }
+.field b { font-weight: 600; }
+small { color: var(--muted); font-size: 12px; }
+input[type=text], input[type=number], select {
+  width: 100%;
+  height: 32px;  /* Safari ignores the padding of a select */
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+input[aria-invalid=true] { border-color: var(--fail); box-shadow: 0 0 0 1px var(--fail); }
+.error { color: var(--fail); font-size: 12px; }
+.error:empty { display: none; }
+
+/* One component: pick, name, CPU, memory. */
+.part, .columns { display: grid; grid-template-columns: 20px minmax(0, 1fr) 64px 92px; gap: 2px 12px; }
+.columns { margin: 20px 0 -24px; color: var(--muted); font-size: 12px; }
+.part {
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+.part input[type=checkbox], .part input[type=radio] { width: 16px; height: 16px; margin: 0; accent-color: var(--focus); }
+.part label b { margin-right: 4px; }
+.part .version { color: var(--muted); font-variant-numeric: tabular-nums; }
+.part .about { display: block; color: var(--muted); font-size: 12px; }
+.part.sizeless .size { visibility: hidden; }
+.part .error { grid-column: 2 / -1; }
+.size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+
+/* The sums, under the columns they add up. */
+.total { padding: 12px 0 0; border-top: 2px solid var(--line); font-weight: 600; font-variant-numeric: tabular-nums; }
+.total .about { font-weight: 400; }
+.total .sum { padding-left: 9px; }
+
+/* How to run the stack. Everything below belongs to the picked one. */
+.run { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 8px 0 12px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
+.run label { position: relative; padding: 6px 12px; border-radius: 6px; text-align: center; color: var(--muted); cursor: pointer; }
+.run input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.run label:has(:checked) { background: var(--surface); box-shadow: 0 0 0 1px var(--focus); color: var(--ink); font-weight: 600; }
+.run label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+button {
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--focus);
+  border-radius: 6px;
+  background: var(--focus);
+  color: var(--on-focus);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, pre:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--ground); font-size: 12px; overflow: auto; }
+#preview { max-height: min(52vh, 520px); }
+table { width: 100%; margin: 8px 0 0; border-collapse: collapse; }
+td { padding: 3px 0; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+td:last-child { text-align: right; font-family: ui-monospace, monospace; font-size: 12px; }
+#result h2 { margin: 20px 0 4px; }
+#result > h2:first-child { margin-top: 0; }
+#result p { margin: 8px 0 0; }
+/* A group that starts closed. Its summary names what is picked in it. */
+.section summary { display: flex; align-items: baseline; gap: 8px; margin: 24px 0 4px; list-style: none; }
+.section summary::-webkit-details-marker { display: none; }
+.section summary::before { content: "\25B6"; width: 10px; font-size: 10px; color: var(--muted); transition: transform 0.15s; }
+.section[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .section summary::before { transition: none; } }
+.section h2 { margin: 0; }
+.picks { color: var(--muted); font-weight: 400; }
+#result details { margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+#result details + details { margin-top: 12px; }
+summary { font-weight: 600; cursor: pointer; }
+code { font-size: 12px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div class="content">
+<h1>Stack editor</h1>
+<p class="notice" id="notice" role="alert"></p>
+<main hidden>
+  <form class="pane" id="form">
+    <div class="top">
+      <label class="field"><b>Provider</b><select id="provider"></select></label>
+      <div class="field">
+        <label for="name"><b>Name</b></label>
+        <input type="text" id="name" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="name-error">
+        <span class="error" id="name-error" role="alert"></span>
+      </div>
+    </div>
+    <div class="columns" aria-hidden="true"><span></span><span></span><span>CPU</span><span>Memory</span></div>
+    <h2>Always included</h2>
+    <div data-group="base"></div>
+    <details class="section">
+      <summary><h2>Time series store</h2><span class="picks" data-picks="store"></span></summary>
+      <div data-group="store"></div>
+    </details>
+    <h2>Optional</h2>
+    <div data-group="option"></div>
+    <div data-group="added"></div>
+    <details class="section">
+      <summary><h2>Tooling</h2><span class="picks" data-picks="tooling"></span></summary>
+      <div data-group="tooling"></div>
+    </details>
+    <div class="part total" aria-live="polite">
+      <span></span>
+      <span>Total<span class="about">Your container engine needs at least this much memory.</span></span>
+      <span class="sum" id="cpu"></span>
+      <span class="sum" id="memory"></span>
+    </div>
+  </form>
+
+  <section class="pane" id="result" aria-label="Your stack">
+    <h2 id="run-with">Run it with</h2>
+    <div class="run" role="radiogroup" aria-labelledby="run-with">
+      <label><input type="radio" name="run" value="archive" checked>Docker Compose</label>
+      <label><input type="radio" name="run" value="spec">olab</label>
+    </div>
+    <p data-run="archive">A directory with <code>compose.yml</code>, the config files and generated passwords. It needs Docker Compose and nothing else.</p>
+    <p data-run="spec">A lab spec for <code>olab up</code>. It needs olab, with <code>compose: {}</code> under <code>providers</code> in <code>~/.config/olab/config.yml</code>.</p>
+    <p><button type="button" id="download"></button></p>
+
+    <h2>Start</h2>
+    <pre id="commands"></pre>
+    <p data-run="archive">Then open <code id="url"></code> and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
+    <p data-run="spec">Then open the URL that <code>olab up</code> prints and log in with <code>admin</code> / <code>admin</code>. The first start takes a few minutes.</p>
+
+    <div data-run="archive">
+      <h2>Ports</h2>
+      <table aria-label="Ports"><tbody id="ports"></tbody></table>
+    </div>
+    <div data-run="spec">
+      <h2>Ports</h2>
+      <p>olab picks free ports for each lab. <code id="endpoints"></code> lists them.</p>
+    </div>
+
+    <details data-run="archive">
+      <summary>Change the stack later</summary>
+      <p><b>A setting:</b> edit a file in <code>core/etc</code> and run <code>docker compose restart core</code>.</p>
+      <p><b>CPU or memory:</b> change it and the Java heap in <code>compose.yml</code> and run <code>docker compose up -d --wait</code>. The data stays.</p>
+      <p><b>The components:</b> run <code>docker compose down -v</code> in the old directory first. This deletes the data.</p>
+    </details>
+    <details>
+      <summary id="preview-name"></summary>
+      <pre id="preview" tabindex="0" aria-labelledby="preview-name"></pre>
+    </details>
+  </section>
+</main>
+</div>
+
+<script>
+"use strict";
+const API = "/api/editor";
+const $ = id => document.getElementById(id);
+const FIELDS = ["cpu", "memory"];
+// The ways to run a stack, by the API path of the download: its suffix, the text of the
+// preview answer it shows and that text's file name, and the commands that start the stack.
+const RUNS = {
+  archive: {
+    suffix: "tar.gz", text: "compose", shows: () => "compose.yml",
+    commands: name => `tar xpzf ${name}.tar.gz\ncd ${name}\ndocker compose up -d --wait`,
+  },
+  spec: {
+    suffix: "yml", text: "spec", shows: name => `${name}.yml`,
+    commands: name => `olab up -f ${name}.yml --provider ${$("provider").value}`,
+  },
+};
+
+// The form as the server describes it, its parts by id.
+let parts = {};
+// What the user picked. `sizes` keeps the text of every field, also of a part that is out.
+const state = { store: null, options: new Set(), sizes: {} };
+// The number of the newest preview request. An answer to an older one is dropped.
+let latest = 0;
+let timer = null;
+// The newest preview answer, null while there is an error.
+let texts = null;
+
+function element(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+}
+
+// Whether the picked provider runs the part.
+function fits(part) {
+  return part.providers.includes($("provider").value);
+}
+
+function picked() {
+  const ids = new Set([state.store, ...[...state.options].filter(id => fits(parts[id]))]);
+  for (const part of Object.values(parts)) if (part.group === "base") ids.add(part.id);
+  for (const id of [...ids]) for (const need of parts[id].needs) ids.add(need);
+  return Object.keys(parts).filter(id => ids.has(id));
+}
+
+// The picked parts that bring `id` in.
+function neededBy(id) {
+  return picked().filter(other => parts[other].needs.includes(id)).map(other => parts[other].label);
+}
+
+function choices() {
+  const sizes = {};
+  for (const id of picked()) {
+    sizes[id] = {};
+    // Anything but digits goes out as text, which the server refuses with a message.
+    for (const f of FIELDS) {
+      const text = state.sizes[id][f];
+      sizes[id][f] = /^\d+$/.test(text) ? Number(text) : text;
+    }
+  }
+  return {
+    provider: $("provider").value,
+    name: $("name").value,
+    store: state.store,
+    components: [...state.options].filter(id => fits(parts[id])),
+    sizes,
+  };
+}
+
+function addPart(part) {
+  const type = part.group === "store" ? "radio" : "checkbox";
+  const pick = element("input", { type, id: `pick-${part.id}`, name: type === "radio" ? "store" : "" });
+  pick.disabled = part.group === "base" || part.group === "added";
+  const label = element("label", { htmlFor: pick.id },
+    element("b", { textContent: part.label }), " ",
+    element("span", { className: "version", textContent: part.version }),
+    element("span", { className: "about" }));
+  const sizes = FIELDS.map(f => {
+    const input = element("input", {
+      type: "number", id: `${part.id}-${f}`, min: part[f], step: 1, value: part[f],
+      ariaLabel: `${part.label} ${f === "cpu" ? "CPUs" : "memory in GiB"}`,
+    });
+    input.setAttribute("aria-describedby", `${part.id}-error`);
+    input.addEventListener("input", () => {
+      // A number field has an empty value when its text is not a number.
+      state.sizes[part.id][f] = input.value;
+      changed();
+    });
+    return element("span", { className: "size" }, input, f === "memory" ? "GiB" : "");
+  });
+  pick.addEventListener("change", () => {
+    if (part.group === "store") state.store = part.id;
+    else if (pick.checked) state.options.add(part.id);
+    else state.options.delete(part.id);
+    changed();
+  });
+  const error = element("span", { className: "error", id: `${part.id}-error` });
+  error.setAttribute("role", "alert");
+  const row = element("div", { className: "part", id: `part-${part.id}` }, pick, label, ...sizes, error);
+  document.querySelector(`[data-group=${part.group}]`).append(row);
+}
+
+function run() {
+  return document.querySelector("[name=run]:checked").value;
+}
+
+function drawResult() {
+  const way = RUNS[run()], name = $("name").value || "stack", { scrollTop } = $("preview");
+  for (const el of document.querySelectorAll("[data-run]")) el.hidden = el.dataset.run !== run();
+  $("download").textContent = `Download ${name}.${way.suffix}`;
+  $("commands").textContent = way.commands(name);
+  $("endpoints").textContent = `olab endpoints ${name}`;
+  $("preview-name").textContent = `Show ${way.shows(name)}`;
+  $("preview").textContent = texts?.[way.text] ?? "";
+  $("preview").scrollTop = scrollTop;
+}
+
+function draw() {
+  const ids = picked();
+  for (const part of Object.values(parts)) {
+    const row = $(`part-${part.id}`), pick = $(`pick-${part.id}`), by = neededBy(part.id);
+    const isIn = ids.includes(part.id);
+    // A part that comes with the Core has no size of its own.
+    row.classList.toggle("sizeless", !isIn || !part.memory);
+    pick.checked = isIn;
+    if (part.group === "option") pick.disabled = by.length > 0;
+    row.hidden = !fits(part) || (part.group === "added" && !isIn);
+    const why = by.length ? ` ${part.group === "added" ? "Added for" : "Needed by"} ${by.join(" and ")}.` : "";
+    row.querySelector(".about").textContent = part.about.replace(/\.?$/, why ? "." : "$&") + why;
+  }
+  // A section with no part for the provider goes with its parts.
+  for (const el of document.querySelectorAll(".section")) {
+    el.hidden = ![...el.querySelectorAll(".part")].some(row => !row.hidden);
+  }
+  for (const el of document.querySelectorAll("[data-picks]")) {
+    const names = ids.filter(id => parts[id].group === el.dataset.picks).map(id => parts[id].label);
+    el.textContent = names.join(", ") || "None";
+  }
+  $("ports").replaceChildren(...ids.flatMap(id => parts[id].ports).map(p =>
+    element("tr", {}, element("td", { textContent: p.label }), element("td", { textContent: `127.0.0.1:${p.port}` }))));
+}
+
+// Show the refusal the server sent, or none. `path` names the choice, such as sizes.core.cpu.
+function showError(error) {
+  const [what, id, field] = (error?.path ?? "").split(".");
+  const at = what === "name" ? "name" : what === "sizes" && parts[id] && FIELDS.includes(field) ? `${id}-${field}` : null;
+  for (const input of document.querySelectorAll("[aria-invalid]")) input.removeAttribute("aria-invalid");
+  for (const el of document.querySelectorAll(".error")) el.textContent = "";
+  $("notice").textContent = error && !at ? error.message : "";
+  if (at) {
+    $(at).setAttribute("aria-invalid", "true");
+    const section = $(at).closest("details");
+    if (section) section.open = true;
+    const label = { cpu: "CPU ", memory: "Memory " }[field] ?? "";
+    const text = `${label}${error.message}.`;
+    $(`${what === "name" ? "name" : id}-error`).textContent = text[0].toUpperCase() + text.slice(1);
+  }
+  $("download").disabled = Boolean(error);
+  const sum = f => picked().reduce((n, id) => n + Number(state.sizes[id][f]), 0);
+  $("memory").textContent = error ? "–" : `${sum("memory")} GiB`;
+  $("cpu").textContent = error ? "–" : sum("cpu");
+}
+
+// POST the choices. Returns {res} with a good response, or {error} with a message to show.
+async function post(what, body) {
+  let res;
+  try {
+    res = await fetch(`${API}/${what}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    return { error: { message: "olab web does not answer. Check that it still runs, then change something here." } };
+  }
+  if (res.ok) return { res };
+  const { error } = await res.json().catch(() => ({ error: `olab web answered ${res.status}` }));
+  return { error: typeof error === "string" ? { message: error } : error };
+}
+
+async function refresh() {
+  const request = ++latest;
+  const { res, error } = await post("preview", choices());
+  const answer = res ? await res.json() : null;
+  if (request !== latest) return;
+  showError(error);
+  texts = answer;
+  drawResult();
+}
+
+function changed() {
+  draw();
+  drawResult();
+  // From here on an answer to an older request no longer fits the form.
+  latest++;
+  clearTimeout(timer);
+  timer = setTimeout(refresh, 150);
+}
+
+async function download() {
+  const what = run(), body = choices();
+  const { res, error } = await post(what, body);
+  if (error) return showError(error);
+  const url = URL.createObjectURL(await res.blob());
+  element("a", { href: url, download: `${body.name}.${RUNS[what].suffix}` }).click();
+  // Safari reads the URL after the click has returned.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function load() {
+  let form;
+  try {
+    const res = await fetch(API);
+    if (!res.ok) throw new Error(res.status);
+    form = await res.json();
+  } catch {
+    $("notice").textContent = "olab web does not answer. Check that it still runs, then reload this page.";
+    return;
+  }
+  parts = Object.fromEntries(form.components.map(p => [p.id, p]));
+  $("provider").append(...form.providers.map(p => element("option", { value: p, textContent: p[0].toUpperCase() + p.slice(1) })));
+  $("name").value = form.name;
+  state.store = form.components.find(p => p.group === "store").id;
+  for (const part of form.components) {
+    state.sizes[part.id] = Object.fromEntries(FIELDS.map(f => [f, String(part[f])]));
+    addPart(part);
+  }
+  $("url").textContent = `http://127.0.0.1:${parts.core.ports[0].port}/opennms/`;
+  $("name").addEventListener("input", changed);
+  $("provider").addEventListener("change", changed);
+  $("form").addEventListener("submit", e => e.preventDefault());
+  $("download").addEventListener("click", download);
+  for (const pick of document.querySelectorAll("[name=run]")) pick.addEventListener("change", drawResult);
+  document.querySelector("main").hidden = false;
+  changed();
+}
+
+load();
+</script>
+</body>
+</html>

@@ -64,6 +64,9 @@ TOFU_SHA256_AMD64 := $(shell sed -n 's/^ARG TOFU_SHA256_AMD64=//p' Dockerfile)
 TOFU_SHA256_ARM64 := $(shell sed -n 's/^ARG TOFU_SHA256_ARM64=//p' Dockerfile)
 # A tofu already on PATH wins over the one `make tofu` installs.
 export PATH := $(PATH):$(CURDIR)/build/bin
+# Where trivy gets its vulnerability database. Its default is the first and the last. The first one can list a
+# file it does not have yet, and trivy stops at a registry that answers DENIED, as ghcr.io did, so that one is last.
+export TRIVY_DB_REPOSITORY ?= mirror.gcr.io/aquasec/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
 # Empty builds and runs image-smoke for the host platform; set it to check another, e.g. linux/arm64.
 PLATFORM ?=
 DOCKER_PLATFORM = $(if $(PLATFORM),--platform $(PLATFORM))
@@ -133,14 +136,14 @@ image-smoke: ## Build the image for PLATFORM (default: host) and check olab, tof
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint docker $(IMAGE):$(IMAGE_TAG) compose version
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint sh $(IMAGE):$(IMAGE_TAG) -c "ansible-galaxy collection list | grep -E 'indigo423.opennms|labmonkeys.nl6'"
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --entrypoint python $(IMAGE):$(IMAGE_TAG) -c "import pyVmomi, requests"
-	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core-single.yml
+	$(DOCKER) run --rm $(DOCKER_PLATFORM) $(IMAGE):$(IMAGE_TAG) validate -f /opt/olab/catalog/core.yml
 	$(DOCKER) run --rm $(DOCKER_PLATFORM) --user 12345:12345 -e OLAB_HOST_USER=smoke --entrypoint /usr/local/bin/olab-entrypoint $(IMAGE):$(IMAGE_TAG) sh -c 'ssh -G localhost >/dev/null && test "$$USER" = smoke && test "$$(id -un)" = smoke'
 
 # Runs in the image from `make image` or `make image-smoke`, so the check uses the olab, the catalog
 # and the Compose that users run. The script comes in on stdin and renders into the container's /tmp:
 # a job container that drives the host's Docker cannot bind-mount its own checkout.
 # HOME gives the docker CLI a writable config directory.
-compose-check: ## Render every compose-*.yml of the image's catalog and validate it with the image's docker compose
+compose-check: ## Validate every spec of the image's catalog that runs on Compose and the stack editor's bundles with the image's docker compose
 	$(DOCKER) run --rm -i $(DOCKER_PLATFORM) -e HOME=/tmp --entrypoint python $(IMAGE):$(IMAGE_TAG) - /opt/olab/catalog /tmp/compose < scripts/compose-check.py
 
 # `uv build` drops a .gitignore into dist/, which is not an artifact. The release pipeline
