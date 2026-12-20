@@ -1,6 +1,6 @@
 # Copyright 2026 Ronny Trommer <ronny@no42.org>
 # SPDX-License-Identifier: Apache-2.0
-FROM python:3.14-slim-bookworm@sha256:3289a6ed20ffd20891f4070b935767d83e3d038862a4542d14f62c514c9e5e88
+FROM python:3.14-slim-bookworm@sha256:4d84f2ac464feeb211ba2fdc3e8766446938404b01ab71b16171404119d20b85
 
 # The single source of the OpenTofu pin, as the release tag; the Makefile reads it for `make tofu`.
 # Renovate moves the version and both checksums from the release's SHA256SUMS file.
