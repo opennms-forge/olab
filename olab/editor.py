@@ -37,7 +37,7 @@ from olab.spec import Spec, SpecError, parse_spec
 # The newest release of each image. Every olab release ships the ones it was tested with.
 _HORIZON = "37.0.0"  # renovate: docker=opennms/horizon
 _POSTGRESQL = "18.7"  # renovate: docker=postgres
-_VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metrics
+_VICTORIAMETRICS = "1.159.0"  # renovate: docker=victoriametrics/victoria-metrics
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
 _ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
