@@ -41,7 +41,7 @@ _VICTORIAMETRICS = "1.159.0"  # renovate: docker=victoriametrics/victoria-metric
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
 _ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
-_GRAFANA = "13.4.0"  # renovate: docker=grafana/grafana
+_GRAFANA = "13.4.1"  # renovate: docker=grafana/grafana
 _PROMETHEUS = "3.17.0"  # renovate: docker=quay.io/prometheus/prometheus
 _PYROSCOPE = "2.5.1"  # renovate: docker=grafana/pyroscope
 _KAFBAT = "1.5.1"  # renovate: docker=ghcr.io/kafbat/kafka-ui
