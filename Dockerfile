@@ -5,10 +5,10 @@ FROM python:3.14-slim-bookworm@sha256:4d84f2ac464feeb211ba2fdc3e8766446938404b01
 # The single source of the OpenTofu pin, as the release tag; the Makefile reads it for `make tofu`.
 # Renovate moves the version and both checksums from the release's SHA256SUMS file.
 # The comment above the arm64 checksum repeats the version, so each checksum is its own Renovate dependency.
-ARG TOFU_VERSION=v1.13.12
-ARG TOFU_SHA256_AMD64=febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
-# OpenTofu v1.13.12 linux_arm64
-ARG TOFU_SHA256_ARM64=527353c62e14b9204064511e0b41edf01891e920f4ae916bf729513ac850ddc1
+ARG TOFU_VERSION=v1.13.13
+ARG TOFU_SHA256_AMD64=a3abfbe70027d0fe860b3c47d8fb4cdc7c306a74cc7ffaf1761cd7a99234088f
+# OpenTofu v1.13.13 linux_arm64
+ARG TOFU_SHA256_ARM64=379df860e3b0961bb78d25762a6ef2b670a461cf40df4da9684221b4d9625a8e
 # The Compose plugin runs Compose labs on the engine behind the mounted socket.
 # Renovate moves the Compose version and both checksums from the release's checksums.txt file.
 ARG COMPOSE_VERSION=v5.8.1
