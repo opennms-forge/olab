@@ -39,14 +39,14 @@ Download the wrapper from the release:
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.0/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.1/olab
 chmod 0755 ~/.local/bin/olab
 ```
 
 To check the download, compare it with the checksums of the release:
 
 ```sh
-curl -fsSL -o /tmp/checksums.txt https://github.com/opennms-forge/olab/releases/download/v0.14.0/checksums.txt
+curl -fsSL -o /tmp/checksums.txt https://github.com/opennms-forge/olab/releases/download/v0.14.1/checksums.txt
 (cd ~/.local/bin && grep ' olab$' /tmp/checksums.txt | sha256sum -c -)
 ```
 

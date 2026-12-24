@@ -37,18 +37,18 @@ from olab.spec import Spec, SpecError, parse_spec
 # The newest release of each image. Every olab release ships the ones it was tested with.
 _HORIZON = "37.0.0"  # renovate: docker=opennms/horizon
 _POSTGRESQL = "18.7"  # renovate: docker=postgres
-_VICTORIAMETRICS = "1.158.0"  # renovate: docker=victoriametrics/victoria-metrics
+_VICTORIAMETRICS = "1.159.0"  # renovate: docker=victoriametrics/victoria-metrics
 _MIMIR = "3.2.7"  # renovate: docker=grafana/mimir
 _KAFKA = "4.4.0"  # renovate: docker=apache/kafka
 _ELASTICSEARCH = "9.6.0"  # renovate: docker=docker.elastic.co/elasticsearch/elasticsearch
-_GRAFANA = "13.4.0"  # renovate: docker=grafana/grafana
+_GRAFANA = "13.4.1"  # renovate: docker=grafana/grafana
 _PROMETHEUS = "3.17.0"  # renovate: docker=quay.io/prometheus/prometheus
 _PYROSCOPE = "2.5.1"  # renovate: docker=grafana/pyroscope
 _KAFBAT = "1.5.1"  # renovate: docker=ghcr.io/kafbat/kafka-ui
 _PGADMIN = "9.20"  # renovate: docker=dpage/pgadmin4
 # The release that the labmonkeys.nl6 collection in ansible/requirements.yml pins, as in the
 # catalog. Renovate moves the pin.
-_NL6 = "0.41.0"
+_NL6 = "0.42.0"
 
 _PROVIDER = "compose"
 # Next to the 198.18.0.0/16 that `olab up` takes by default, so a stack and a lab can run

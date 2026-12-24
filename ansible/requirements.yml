@@ -2,11 +2,11 @@
 collections:
   - name: https://github.com/opennms-forge/ansible-opennms.git
     type: git
-    version: 96fa39be4f0be55001ac57d9115f8ec8fb03a6a1  # v0.20.0
+    version: f1559f07b9c9405ccc8c4996d7db8032cf870109  # v0.23.0
 
   - name: https://github.com/labmonkeys-space/nl6.git#/deploy/ansible
     type: git
-    version: 41c30e276ddf611672884f0a0c197c135c7863cb  # v0.41.0
+    version: 847feb5a94f01e62807b3b9eaa78edccd53be830  # v0.42.0
 
   - name: community.postgresql
     version: "5.1.5"
@@ -22,7 +22,7 @@ collections:
 
   # Transitive dependencies, pinned because the install runs with --no-deps.
   - name: indigo423.grafana
-    version: "7.6.0"
+    version: "7.6.1"
   - name: community.grafana
     version: "3.0.0"
   - name: community.library_inventory_filtering_v1

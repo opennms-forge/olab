@@ -235,7 +235,7 @@ def test_database_image_tag_with_suffix(tmp_path):
 
 
 def test_refuses_component_without_networks(tmp_path):
-    lonely = {"kind": "nl6", "version": "0.41.0", "resources": {"cpu": 1, "memory": "1Gi"}}
+    lonely = {"kind": "nl6", "version": "0.42.0", "resources": {"cpu": 1, "memory": "1Gi"}}
     spec = _spec(tmp_path, lambda d: d["components"].update(lonely=lonely))
     assert _refused(spec) == "components.lonely.networks"
 
@@ -458,7 +458,7 @@ def test_no_secret_in_document(tmp_path):
 def test_nl6_privileges(tmp_path):
     _, _, doc, _ = _render(tmp_path)
     nl6 = doc["services"]["nl6"]
-    assert nl6["image"] == "ghcr.io/labmonkeys-space/nl6:v0.41.0"
+    assert nl6["image"] == "ghcr.io/labmonkeys-space/nl6:v0.42.0"
     # The smallest set that works: without SYS_ADMIN nl6 exits, it cannot create its netns.
     assert nl6["cap_add"] == ["NET_ADMIN", "SYS_ADMIN"]
     assert nl6["devices"] == ["/dev/net/tun"]

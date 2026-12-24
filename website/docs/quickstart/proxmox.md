@@ -24,7 +24,7 @@ olab ships as a container image, run by a small wrapper script that you download
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.0/olab
+curl -fsSL -o ~/.local/bin/olab https://github.com/opennms-forge/olab/releases/download/v0.14.1/olab
 chmod 0755 ~/.local/bin/olab
 olab --version
 ```

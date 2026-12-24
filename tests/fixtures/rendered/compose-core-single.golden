@@ -128,7 +128,7 @@ services:
     stop_signal: SIGKILL
     restart: 'no'
   nl6:
-    image: ghcr.io/labmonkeys-space/nl6:v0.41.0
+    image: ghcr.io/labmonkeys-space/nl6:v0.42.0
     networks:
       sim:
         ipv4_address: 198.18.1.12

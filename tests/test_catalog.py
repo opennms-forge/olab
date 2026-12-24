@@ -47,14 +47,14 @@ def test_catalog_specs_validate():
         assert spec.name == name, f"{name}.yml declares name {spec.name}"
 
     kinds = {(c.kind.name, c.version) for c in loaded["core"].components.values()}
-    assert kinds == {("postgresql", "18"), ("opennms-core", "37.0.0"), ("nl6", "0.41.0")}
+    assert kinds == {("postgresql", "18"), ("opennms-core", "37.0.0"), ("nl6", "0.42.0")}
     kinds = {(c.kind.name, c.version) for c in loaded["minion"].components.values()}
     assert kinds == {
         ("postgresql", "18"),
         ("kafka", "4.4.0"),
         ("opennms-core", "37.0.0"),
         ("opennms-minion", "37.0.0"),
-        ("nl6", "0.41.0"),
+        ("nl6", "0.42.0"),
     }
     kinds = {(c.kind.name, c.version) for c in loaded["vm-minion-monitor"].components.values()}
     assert kinds == {
@@ -62,7 +62,7 @@ def test_catalog_specs_validate():
         ("kafka", "4.4.0"),
         ("opennms-core", "37.0.0"),
         ("opennms-minion", "37.0.0"),
-        ("nl6", "0.41.0"),
+        ("nl6", "0.42.0"),
         ("monitoring", "1"),
     }
     flows = loaded["vm-flows-sentinel-gw"]
@@ -74,7 +74,7 @@ def test_catalog_specs_validate():
         ("opennms-core", "37.0.0"),
         ("opennms-sentinel", "37.0.0"),
         ("opennms-minion", "37.0.0"),
-        ("nl6", "0.41.0"),
+        ("nl6", "0.42.0"),
         ("monitoring", "1"),
         ("gateway", "1"),
     }

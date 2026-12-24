@@ -31,6 +31,6 @@ components:
       memory: 4Gi
     networks: [msgbus, sim]
     routes: [{via: nl6}]
-  nl6: {kind: nl6, version: "0.41.0", resources: {cpu: 1, memory: 1Gi}, networks: [sim]}
+  nl6: {kind: nl6, version: "0.42.0", resources: {cpu: 1, memory: 1Gi}, networks: [sim]}
 external: {}
 post_deploy: []
