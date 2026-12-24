@@ -48,7 +48,7 @@ _KAFBAT = "1.5.1"  # renovate: docker=ghcr.io/kafbat/kafka-ui
 _PGADMIN = "9.20"  # renovate: docker=dpage/pgadmin4
 # The release that the labmonkeys.nl6 collection in ansible/requirements.yml pins, as in the
 # catalog. Renovate moves the pin.
-_NL6 = "0.41.0"
+_NL6 = "0.42.0"
 
 _PROVIDER = "compose"
 # Next to the 198.18.0.0/16 that `olab up` takes by default, so a stack and a lab can run
